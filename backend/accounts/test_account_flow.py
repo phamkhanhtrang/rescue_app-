@@ -142,3 +142,38 @@ class AccountFlowTests(TestCase):
         url = '/accounts/profiles/' + str(self.citizen.pk) + '/'
         self.assertEqual(self.client.put(url, {'email': 'new@example.com'}).status_code, 400)
         self.assertEqual(self.client.put(url, {'email': 'new@example.com', 'current_password': 'StrongPass!39'}).status_code, 200)
+
+    def test_ble_credentials_by_role_and_v3_packet(self):
+        import struct
+        from rescue_operations.ble_protocol import compute_packet_mac, crc8, decode_sos_packet, get_ble_offline_key, PacketError
+
+        # Citizen only gets ble_verify_key, never ble_signing_key
+        c_login = self.client.post('/accounts/login/', {'login_input': self.citizen.phone, 'password': 'StrongPass!39'}).data
+        self.assertIn('ble_verify_key', c_login)
+        self.assertNotIn('ble_signing_key', c_login)
+
+        self.auth(self.citizen)
+        c_me = self.client.get('/accounts/me/').data
+        self.assertIn('ble_verify_key', c_me)
+        self.assertNotIn('ble_signing_key', c_me)
+
+        # Active rescuer gets both ble_signing_key and ble_verify_key
+        rescuer = self.register_rescuer()
+        self.auth(self.admin)
+        self.client.post(f'/accounts/profiles/{rescuer.pk}/activate/')
+        self.client.credentials()
+        r_login = self.client.post('/accounts/login/', {'login_input': rescuer.phone, 'password': 'StrongPass!39'}).data
+        self.assertIn('ble_signing_key', r_login)
+        self.assertIn('ble_verify_key', r_login)
+
+        # Build a v3 24-byte SOS packet and verify MAC check
+        key = get_ble_offline_key()
+        body = b'GP' + bytes([0x31]) + struct.pack('>I', 12345) + bytes([(2 << 3) | 0x01, 2]) + struct.pack('>ff', 16.0544, 108.2022) + struct.pack('>H', 5)
+        mac = compute_packet_mac(body, key)
+        raw23 = body + mac
+        pkt_hex = (raw23 + bytes([crc8(raw23)])).hex().upper()
+        decoded = decode_sos_packet(pkt_hex, verify_key=key)
+        self.assertEqual(decoded['version'], 3)
+        self.assertEqual(decoded['sos_id'], 12345)
+        with self.assertRaises(PacketError):
+            decode_sos_packet(pkt_hex, verify_key=b'\x00' * 32)

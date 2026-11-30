@@ -15,9 +15,10 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
+import CustomModal from '../../common/CustomModal';
 
 import API from '../../../services/api';
 import { isEmergencyAlert } from '../../../services/alertPolicy';
@@ -90,6 +91,7 @@ const AlertCard = ({
   onRoute,
   onVoteSuccess
 }) => {
+  const [modalState, setModalState] = useState({ visible: false, type: 'info', title: '', message: '' });
   if (!alert) return null;
   const { id, severity = 'info', category, title, description, source, created_at, hasRoute, verified, zone_name } = alert;
 
@@ -105,14 +107,25 @@ const AlertCard = ({
         verdict: verdict
       };
       await API.alerts.vote(id, payload);
-      Alert.alert('Thành công', 'Đã ghi nhận phản hồi!');
+      setModalState({
+        visible: true,
+        type: 'success',
+        title: 'Thành công',
+        message: 'Đã ghi nhận phản hồi của bạn!',
+      });
       if (onVoteSuccess) onVoteSuccess();
     } catch (err) {
-      Alert.alert('Lỗi', err.message || 'Lỗi khi vote');
+      setModalState({
+        visible: true,
+        type: 'error',
+        title: 'Không thể gửi phản hồi',
+        message: err.message || 'Lỗi khi gửi đánh giá.',
+      });
     }
   };
 
   return (
+    <>
     <TouchableOpacity
       style={[styles.card, { borderLeftColor: cfg.accent }]}
       onPress={onPress}
@@ -182,6 +195,15 @@ const AlertCard = ({
         </View> */}
       </View>
     </TouchableOpacity>
+    <CustomModal
+      visible={modalState.visible}
+      type={modalState.type}
+      title={modalState.title}
+      message={modalState.message}
+      onConfirm={() => setModalState((p) => ({ ...p, visible: false }))}
+      onCancel={() => setModalState((p) => ({ ...p, visible: false }))}
+    />
+    </>
   );
 };
 

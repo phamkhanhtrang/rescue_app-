@@ -512,6 +512,8 @@ def get_rescue_route_api(request):
         return Response({
             'status': 'success',
             'path': result['path'],
+            'steps': result.get('steps', []),
+            'hazards': hazards_list[:40],
             'waypoints': waypoints,
             'google_maps_url': google_maps_url,
             'distance_meters': result['distance_meters'],

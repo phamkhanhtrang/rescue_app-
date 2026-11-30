@@ -12,7 +12,23 @@ from .models import CitizenProfile, RescuerProfile, User, AccountEvent
 from .serializers import (ProfileSerializer, ProfileListSerializer, CitizenProfileSerializer,
                           RescuerProfileSerializer, CitizenRegisterSerializer, RescuerRegisterSerializer, account_status)
 from .authentication import issue_session
+from rescue_operations.ble_protocol import get_ble_offline_key
 from rescue_operations.flow import admin
+
+
+def ble_credentials_for(user):
+    """Cấp khoá BLE v3 theo vai trò: chỉ cứu hộ ACTIVE (hoặc ADMIN) mới nhận khoá ký."""
+    if not user or not user.is_authenticated or account_status(user) != 'ACTIVE':
+        return {}
+    key_hex = get_ble_offline_key().hex()
+    if user.role == 'ADMIN':
+        return {'ble_signing_key': key_hex, 'ble_verify_key': key_hex}
+    if user.role == 'RESCUER':
+        rp = getattr(user, 'rescuer_profile', None)
+        if rp and rp.status == 'ACTIVE':
+            return {'ble_signing_key': key_hex, 'ble_verify_key': key_hex}
+        return {}
+    return {'ble_verify_key': key_hex}
 
 
 class LoginThrottle(AnonRateThrottle):
@@ -52,13 +68,18 @@ def login_api(request):
                     'REJECTED': 'Hồ sơ đăng ký đã bị từ chối.', 'BANNED': 'Tài khoản đã bị khóa.'}
         return Response({'error': messages[state] + (' Lý do: ' + user.account_reason if user.account_reason else ''),
                          'account_status': state}, status=403)
-    return Response({'message': 'Đăng nhập thành công', **issue_session(user), 'user': ProfileSerializer(user).data})
+    return Response({
+        'message': 'Đăng nhập thành công',
+        **issue_session(user),
+        **ble_credentials_for(user),
+        'user': ProfileSerializer(user).data,
+    })
 
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def me(request):
-    return Response(ProfileSerializer(request.user).data)
+    return Response({**ProfileSerializer(request.user).data, **ble_credentials_for(request.user)})
 
 
 @api_view(['GET'])

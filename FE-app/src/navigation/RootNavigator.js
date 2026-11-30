@@ -8,57 +8,107 @@
  *   userRole === 'CITIZEN' → CitizenStack (Người dân)
  *   userRole === 'RESCUER' → RescuerStack (Đội cứu hộ)
  *
- * Sử dụng NavigationContainer để bọc toàn bộ navigation tree.
+ * Tích hợp OfflineBanner & OfflinePromptModal toàn cục dựa trên NetworkContext.
  * ---------------------------------------------------------------------------
  */
 
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import usePushNotifications from '../hooks/usePushNotifications';
 
 import { useAuth } from '../context/AuthContext';
+import { useNetworkStatus } from '../context/NetworkContext';
+import OfflineBanner from '../components/common/OfflineBanner';
+import OfflinePromptModal from '../components/common/OfflinePromptModal';
 import AuthStack from './AuthStack';
 import CitizenStack from './CitizenStack';
 import RescuerStack from './RescuerStack';
 
-// ─── Màn hình Loading ─────────────────────────────────────────────────────────
-
-/**
- * Hiển thị spinner khi đang kiểm tra trạng thái xác thực
- * (ví dụ: đang đọc token từ AsyncStorage khi app khởi động).
- */
 const LoadingScreen = () => (
   <View style={styles.loadingContainer}>
     <ActivityIndicator size="large" color="#B7131A" />
   </View>
 );
 
-// ─── Root Navigator ───────────────────────────────────────────────────────────
+const OFFLINE_SCREEN_NAMES = new Set(['OfflineModeScreen', 'RescuerOfflineScreen']);
 
 const RootNavigator = () => {
   const { userRole, userInfo, isLoading } = useAuth();
+  const { isOffline, justReconnected, isChecking, checkNow } = useNetworkStatus();
   const navigationRef = useNavigationContainerRef();
   const onReady = usePushNotifications(userInfo ? { ...userInfo, role: userRole } : null, navigationRef);
 
-  // Đang kiểm tra auth state (khởi động app, đăng nhập/xuất)
+  const [promptDismissed, setPromptDismissed] = useState(false);
+
+  // Reset trạng thái đóng modal mỗi khi mạng có lại để lần mất mạng sau vẫn nhắc
+  useEffect(() => {
+    if (!isOffline) {
+      setPromptDismissed(false);
+    }
+  }, [isOffline]);
+
+  const navigateToOfflineMode = useCallback(() => {
+    setPromptDismissed(true);
+    if (!navigationRef.isReady()) return;
+
+    if (userRole === 'RESCUER') {
+      navigationRef.navigate('RescuerOfflineScreen');
+    } else if (userRole === 'CITIZEN') {
+      navigationRef.navigate('CitizenTabs', {
+        screen: 'AlertsTab',
+        params: { screen: 'OfflineModeScreen' },
+      });
+    } else {
+      navigationRef.navigate('OfflineModeScreen');
+    }
+  }, [navigationRef, userRole]);
+
   if (isLoading) {
     return <LoadingScreen />;
   }
 
+  const currentRouteName = navigationRef.isReady()
+    ? navigationRef.getCurrentRoute()?.name
+    : null;
+  const alreadyOnOfflineScreen = OFFLINE_SCREEN_NAMES.has(currentRouteName);
+  const showOfflineModal = isOffline && !promptDismissed && !alreadyOnOfflineScreen;
+
   return (
-    <NavigationContainer ref={navigationRef} onReady={onReady}>
-      {/* Phân quyền dựa trên userRole */}
-      {userRole === 'CITIZEN' && <CitizenStack />}
-      {userRole === 'RESCUER' && <RescuerStack />}
-      {!['CITIZEN', 'RESCUER'].includes(userRole) && <AuthStack />}
-    </NavigationContainer>
+    <View style={styles.root}>
+      <OfflineBanner
+        isOffline={isOffline}
+        justReconnected={justReconnected}
+        onOpenOfflineMode={alreadyOnOfflineScreen ? undefined : navigateToOfflineMode}
+      />
+
+      <View style={styles.navContainer}>
+        <NavigationContainer ref={navigationRef} onReady={onReady}>
+          {userRole === 'CITIZEN' && <CitizenStack />}
+          {userRole === 'RESCUER' && <RescuerStack />}
+          {!['CITIZEN', 'RESCUER'].includes(userRole) && <AuthStack />}
+        </NavigationContainer>
+      </View>
+
+      <OfflinePromptModal
+        visible={showOfflineModal}
+        isRescuer={userRole === 'RESCUER'}
+        isChecking={isChecking}
+        onSwitchToOfflineMode={navigateToOfflineMode}
+        onRetry={checkNow}
+        onDismiss={() => setPromptDismissed(true)}
+      />
+    </View>
   );
 };
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  navContainer: {
+    flex: 1,
+  },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',

@@ -81,7 +81,10 @@ const RescuerLoginScreen = ({ navigation }) => {
           shake();
           return;
         }
-        await signIn('RESCUER', user, token, result.refresh);
+        await signIn('RESCUER', user, token, result.refresh, {
+          signingKey: result.ble_signing_key || null,
+          verifyKey: result.ble_verify_key || null,
+        });
       } else {
         const errorMsg = result.error || "Đăng nhập thất bại. Vui lòng kiểm tra lại.";
         setError(errorMsg);

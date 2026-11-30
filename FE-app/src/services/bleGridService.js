@@ -25,6 +25,8 @@ import {
   encodeSOSPacket,
   encodePingPacket,
   encodeMessagePacket,
+  encodeTextChunks,
+  bytesToUtf8,
   decodePacket,
   isAddressedTo,
   generateBeaconId,
@@ -43,11 +45,70 @@ const STORAGE_KEYS = {
 };
 
 const TX_DURATION_MS = 6000; // thời gian phát một lệnh PING / tin nhắn
+const CHUNK_TX_DURATION_MS = 1200; // thời gian phát mỗi mảnh (phát 2 vòng nếu >1 mảnh)
+const SINGLE_CHUNK_TX_DURATION_MS = 2000;
+const TEXT_ASSEMBLY_TTL_MS = 30000;
 const SIGNAL_STALE_MS = 8000; // quá lâu không nghe thấy → đánh dấu mất sóng
 const SIGNAL_DROP_MS = 30000; // quá lâu nữa → bỏ khỏi radar
 const QUEUE_MAX_AGE_MS = 48 * 3600 * 1000;
 const AUTO_SYNC_INTERVAL_MS = 60000;
 const SYNC_BATCH_SIZE = 200;
+const PING_COOLDOWN_MS = 45000; // chống spam hú còi máy nạn nhân
+const RELAY_LOCATION_UPDATE_METERS = 15; // ngưỡng dịch chuyển GPS để sync lại SOS đã PENDING
+const CHAT_MAX_TOTAL = 100;
+
+let bleAuthContext = {
+  enforced: false,
+  role: null,
+  accountStatus: null,
+  rescuerStatus: null,
+  isOfflineSession: false,
+  refreshExp: null,
+  signingKey: null,
+  verifyKey: null,
+};
+
+let lastPingAt = 0;
+let citizenPingMuted = false;
+let bleTestBypass = false;
+
+export function setBleTestBypass(enabled) {
+  bleTestBypass = Boolean(enabled);
+}
+
+export function setBleAuthContext(next = {}) {
+  bleAuthContext = {
+    enforced: next.enforced !== undefined ? Boolean(next.enforced) : true,
+    role: next.role || null,
+    accountStatus: next.accountStatus || null,
+    rescuerStatus: next.rescuerStatus || null,
+    isOfflineSession: Boolean(next.isOfflineSession),
+    refreshExp: next.refreshExp || null,
+    signingKey: next.signingKey || null,
+    verifyKey: next.verifyKey || null,
+  };
+}
+
+export function setCitizenPingMuted(muted) {
+  citizenPingMuted = Boolean(muted);
+}
+
+export function isCitizenPingMuted() {
+  return citizenPingMuted;
+}
+
+function assertRescuerAuthorized() {
+  if (!bleAuthContext.enforced || bleTestBypass) return;
+  if (bleAuthContext.role !== 'RESCUER') {
+    throw new Error('Chỉ tài khoản Đội cứu hộ mới có quyền thực hiện thao tác này.');
+  }
+  if (bleAuthContext.accountStatus !== 'ACTIVE' || bleAuthContext.rescuerStatus !== 'ACTIVE') {
+    throw new Error('Tài khoản cứu hộ chưa được kích hoạt hoặc đang bị khóa.');
+  }
+  if (bleAuthContext.isOfflineSession && bleAuthContext.refreshExp && bleAuthContext.refreshExp <= Date.now()) {
+    throw new Error('Phiên đăng nhập ngoại tuyến đã hết hạn.');
+  }
+}
 
 const listeners = {
   onPulse: new Set(),
@@ -154,12 +215,15 @@ let scanRunning = false;
 let autoSyncTimer = null;
 const seenEvents = new Map(); // khoá sự kiện → thời điểm, để một lệnh PING / tin nhắn chỉ xử lý một lần
 
-function firstTimeSeen(key) {
+function firstTimeSeen(key, ttlMs = 120000) {
   const now = Date.now();
+  const existingAt = seenEvents.get(key);
+  if (existingAt !== undefined && now - existingAt <= ttlMs) {
+    return false;
+  }
   if (seenEvents.size > 300) {
     seenEvents.forEach((at, k) => { if (now - at > 120000) seenEvents.delete(k); });
   }
-  if (seenEvents.has(key)) return false;
   seenEvents.set(key, now);
   return true;
 }
@@ -188,27 +252,72 @@ async function refreshScan() {
 }
 
 let txChain = Promise.resolve();
+let singleAdvertiserMode = false;
 
-/** Phát tạm một gói tin trong vài giây. Promise hoàn tất ngay khi bắt đầu phát được. */
-function transmit(hex, durationMs = TX_DURATION_MS) {
+function isTooManyAdvertisersError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return (
+    code === 'E_BLE_TOO_MANY_ADVERTISERS' ||
+    msg.includes('TOO_MANY_ADVERTISERS') ||
+    msg.includes('mã lỗi 3')
+  );
+}
+
+/**
+ * Phát tạm một gói tin trong vài giây. Promise hoàn tất ngay khi bắt đầu phát được
+ * (trừ trường hợp dùng callback `onFinish` hoặc cần chờ luân phiên).
+ * Tự động fallback tạm dừng slot 'sos' trên máy Android chỉ hỗ trợ 1 BLE advertiser.
+ */
+function transmit(hex, durationMs = TX_DURATION_MS, callbacks = null) {
   return new Promise((resolve, reject) => {
     txChain = txChain.then(async () => {
       const transport = getTransport();
+      let pausedSos = false;
+      const startTx = async () => {
+        if (singleAdvertiserMode && citizen.active) {
+          pausedSos = true;
+          await transport.stopAdvertise('sos').catch(() => {});
+        }
+        try {
+          await transport.advertise('tx', hex, { fast: true });
+        } catch (err) {
+          if (!pausedSos && citizen.active && isTooManyAdvertisersError(err)) {
+            singleAdvertiserMode = true;
+            pausedSos = true;
+            await transport.stopAdvertise('sos').catch(() => {});
+            await transport.advertise('tx', hex, { fast: true });
+          } else {
+            throw err;
+          }
+        }
+      };
+
       try {
-        await transport.advertise('tx', hex, { fast: true });
+        await startTx();
+        try { callbacks?.onStart?.(durationMs); } catch (_) {}
         resolve();
       } catch (e) {
+        if (pausedSos && citizen.active && citizen.hex) {
+          await transport.advertise('sos', citizen.hex, { fast: false }).catch(() => {});
+        }
+        try { callbacks?.onFinish?.(); } catch (_) {}
         reject(e);
         return;
       }
+
       await sleep(durationMs);
       await transport.stopAdvertise('tx').catch(() => {});
+      if (pausedSos && citizen.active && citizen.hex) {
+        await transport.advertise('sos', citizen.hex, { fast: false }).catch(() => {});
+      }
+      try { callbacks?.onFinish?.(); } catch (_) {}
     });
   });
 }
 
 function handlePacket({ hex, rssi }) {
-  const packet = decodePacket(hex);
+  const packet = decodePacket(hex, { verifyKey: bleAuthContext.verifyKey || undefined });
   if (!packet.isValid) return;
 
   if (packet.type === PACKET_TYPE.SOS) {
@@ -220,19 +329,25 @@ function handlePacket({ hex, rssi }) {
 
   if (packet.type === PACKET_TYPE.PING) {
     if (!citizen.active || packet.senderRole !== SENDER_ROLE.RESCUER) return;
+    if (bleAuthContext.verifyKey && (packet.version < 3 || !packet.macValid)) return;
     if (!isAddressedTo(packet, citizen.sosId)) return;
     if (!firstTimeSeen(`ping:${packet.targetId}:${packet.nonce}`)) return;
+    if (citizenPingMuted) return;
+    const now = Date.now();
+    if (now - lastPingAt < PING_COOLDOWN_MS) return;
+    lastPingAt = now;
     let rescuerDistanceM = null;
     if (packet.hasLocation && citizen.config) {
       rescuerDistanceM = Math.round(haversineMeters(citizen.config.lat, citizen.config.lng, packet.lat, packet.lng));
     }
     playAlarmSiren();
-    emit(listeners.onPing, { targetId: packet.targetId, timestamp: Date.now(), rescuerDistanceM });
+    emit(listeners.onPing, { targetId: packet.targetId, timestamp: now, rescuerDistanceM });
     return;
   }
 
   if (packet.type === PACKET_TYPE.MSG) {
     const fromRescuer = packet.senderRole === SENDER_ROLE.RESCUER;
+    if (fromRescuer && bleAuthContext.verifyKey && (packet.version < 3 || !packet.macValid)) return;
     const wanted = fromRescuer
       ? citizen.active && isAddressedTo(packet, citizen.sosId)
       : rescuer.active && packet.senderRole === SENDER_ROLE.CITIZEN;
@@ -247,8 +362,60 @@ function handlePacket({ hex, rssi }) {
       sosId: packet.targetId === BROADCAST_ID ? null : packet.targetId,
       mine: false,
     });
+    return;
+  }
+
+  if (packet.type === PACKET_TYPE.TEXT) {
+    const fromRescuer = packet.senderRole === SENDER_ROLE.RESCUER;
+    if (fromRescuer && bleAuthContext.verifyKey && (packet.version < 3 || !packet.macValid)) return;
+    const wanted = fromRescuer
+      ? citizen.active && isAddressedTo(packet, citizen.sosId)
+      : rescuer.active && packet.senderRole === SENDER_ROLE.CITIZEN;
+    if (!wanted) return;
+
+    const now = Date.now();
+    for (const [k, v] of textAssemblies.entries()) {
+      if (now - v.createdAt > TEXT_ASSEMBLY_TTL_MS) textAssemblies.delete(k);
+    }
+
+    const key = `${packet.senderRole}:${packet.targetId}:${packet.msgId}`;
+    let entry = textAssemblies.get(key);
+    if (!entry || entry.totalChunks !== packet.totalChunks) {
+      entry = {
+        totalChunks: packet.totalChunks,
+        chunks: new Array(packet.totalChunks).fill(null),
+        createdAt: now,
+      };
+      textAssemblies.set(key, entry);
+    }
+    entry.chunks[packet.chunkIndex] = packet.chunkBytes;
+
+    if (entry.chunks.every(Boolean)) {
+      textAssemblies.delete(key);
+      if (!firstTimeSeen(`txt:${key}:${packet.totalChunks}`, TEXT_ASSEMBLY_TTL_MS)) return;
+      const totalLen = entry.chunks.reduce((acc, c) => acc + c.length, 0);
+      const combined = new Uint8Array(totalLen);
+      let offset = 0;
+      for (const c of entry.chunks) {
+        combined.set(c, offset);
+        offset += c.length;
+      }
+      const text = bytesToUtf8(combined).trim();
+      if (!text) return;
+      triggerHaptic('warning');
+      storeChatMessage({
+        id: `rx-txt-${packet.senderRole}-${packet.targetId}-${packet.msgId}`,
+        senderRole: fromRescuer ? 'RESCUER' : 'CITIZEN',
+        code: null,
+        text,
+        sosId: packet.targetId === BROADCAST_ID ? null : packet.targetId,
+        mine: false,
+      });
+    }
   }
 }
+
+const textAssemblies = new Map();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PHÂN HỆ 1: PHAO CỨU SINH (NGƯỜI DÂN)
@@ -442,6 +609,7 @@ function emitSignals() {
 
 /** Bắt đầu quét phao cứu sinh. Ném Error nếu không quét được. */
 export async function startRescuerScanner(onUpdate) {
+  assertRescuerAuthorized();
   const ready = await getTransport().prepare();
   if (!ready.ok) throw new Error(ready.reason);
   await ensureQueueLoaded();
@@ -479,12 +647,14 @@ export function setRescuerPosition(position) {
 
 /** Cứu hộ phát lệnh PING: máy nạn nhân hú còi và chớp đèn. */
 export async function sendRemotePing(targetSosId) {
+  assertRescuerAuthorized();
   triggerHaptic('alarm');
   const packet = encodePingPacket({
     targetId: targetSosId ?? BROADCAST_ID,
     senderRole: SENDER_ROLE.RESCUER,
     lat: rescuer.position?.lat,
     lng: rescuer.position?.lng,
+    signingKey: bleAuthContext.signingKey,
   });
   await transmit(packet.hexString);
   return { success: true, targetId: targetSosId };
@@ -510,7 +680,7 @@ async function storeChatMessage(message) {
   };
   const list = await loadChat();
   if (list.some((m) => m.id === item.id)) return item;
-  chatCache = [item, ...list].slice(0, 30);
+  chatCache = [item, ...list].slice(0, CHAT_MAX_TOTAL);
   AsyncStorage.setItem(STORAGE_KEYS.CHAT_MESSAGES, JSON.stringify(chatCache)).catch(() => {});
   emit(listeners.onChatMessage, item);
   return item;
@@ -521,8 +691,11 @@ async function storeChatMessage(message) {
  * - CITIZEN: phải đang bật phao; tin gắn với ID phao của mình.
  * - RESCUER: gửi tới một phao cụ thể, hoặc tất cả nếu bỏ trống targetSosId.
  */
-export async function sendQuickChatMessage(senderRole, code, targetSosId = null) {
+export async function sendQuickChatMessage(senderRole, code, targetSosId = null, txCallbacks = null) {
   const isCitizen = senderRole === 'CITIZEN';
+  if (!isCitizen) {
+    assertRescuerAuthorized();
+  }
   if (isCitizen && !citizen.active) {
     throw new Error('Hãy kích hoạt phao cứu sinh trước khi gửi tin nhắn.');
   }
@@ -534,8 +707,9 @@ export async function sendQuickChatMessage(senderRole, code, targetSosId = null)
     senderRole: isCitizen ? SENDER_ROLE.CITIZEN : SENDER_ROLE.RESCUER,
     lat: position?.lat,
     lng: position?.lng,
+    signingKey: isCitizen ? null : bleAuthContext.signingKey,
   });
-  await transmit(packet.hexString);
+  await transmit(packet.hexString, TX_DURATION_MS, txCallbacks);
   triggerHaptic('impact');
   return storeChatMessage({
     id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -547,8 +721,61 @@ export async function sendQuickChatMessage(senderRole, code, targetSosId = null)
   });
 }
 
-export async function getQuickChatHistory() {
-  return [...(await loadChat())];
+/**
+ * Gửi tin nhắn chữ tự do (tối đa 50 bytes UTF-8) qua nhiều mảnh BLE Advertising.
+ * Khi có >1 mảnh, phát lặp 2 vòng để giảm tỷ lệ rớt mảnh ngoài thực địa.
+ */
+export async function sendFreeTextChatMessage(senderRole, text, targetSosId = null, txCallbacks = null) {
+  const isCitizen = senderRole === 'CITIZEN';
+  if (!isCitizen) {
+    assertRescuerAuthorized();
+  }
+  if (isCitizen && !citizen.active) {
+    throw new Error('Hãy kích hoạt phao cứu sinh trước khi gửi tin nhắn.');
+  }
+  const targetId = isCitizen ? citizen.sosId : (targetSosId ?? BROADCAST_ID);
+  const encoded = encodeTextChunks({
+    targetId,
+    text,
+    senderRole: isCitizen ? SENDER_ROLE.CITIZEN : SENDER_ROLE.RESCUER,
+    signingKey: isCitizen ? null : bleAuthContext.signingKey,
+  });
+
+  const rounds = encoded.packets.length > 1 ? 2 : 1;
+  const chunkDuration = encoded.packets.length > 1 ? CHUNK_TX_DURATION_MS : SINGLE_CHUNK_TX_DURATION_MS;
+  const totalDurationMs = encoded.packets.length * rounds * chunkDuration;
+  const sequence = [];
+  for (let r = 0; r < rounds; r++) {
+    for (const pkt of encoded.packets) {
+      sequence.push(pkt);
+    }
+  }
+
+  for (let i = 0; i < sequence.length; i++) {
+    const isFirst = i === 0;
+    const isLast = i === sequence.length - 1;
+    await transmit(sequence[i].hexString, chunkDuration, {
+      onStart: isFirst ? () => txCallbacks?.onStart?.(totalDurationMs) : undefined,
+      onFinish: isLast ? () => txCallbacks?.onFinish?.() : undefined,
+    });
+  }
+  triggerHaptic('impact');
+
+  return storeChatMessage({
+    id: `tx-txt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    senderRole,
+    code: null,
+    text: encoded.truncatedText,
+    sosId: targetId === BROADCAST_ID ? null : targetId,
+    mine: true,
+  });
+}
+
+export async function getQuickChatHistory(filterSosId = undefined) {
+  const all = await loadChat();
+  if (filterSosId === undefined) return [...all];
+  if (filterSosId === null) return all.filter((m) => m.sosId == null);
+  return all.filter((m) => m.sosId === filterSosId || m.sosId == null);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -592,11 +819,29 @@ function pendingCount() {
   return Object.values(relayQueue).filter((e) => e.status !== e.syncedStatus).length;
 }
 
+function hasSignificantSosChange(existing, packet) {
+  if (!existing || existing.syncedStatus !== 'PENDING') return false;
+  if (packet.severity != null && existing.syncedSeverity != null && packet.severity !== existing.syncedSeverity) {
+    return true;
+  }
+  if (packet.peopleCount != null && existing.syncedPeopleCount != null && packet.peopleCount !== existing.syncedPeopleCount) {
+    return true;
+  }
+  if (packet.hasLocation) {
+    if (!Number.isFinite(existing.syncedLat) || !Number.isFinite(existing.syncedLng)) return true;
+    if (haversineMeters(existing.syncedLat, existing.syncedLng, packet.lat, packet.lng) > RELAY_LOCATION_UPDATE_METERS) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Ghi nhớ một gói SOS đã nghe được để chuyển tiếp lên máy chủ. */
 function rememberForRelay(packet, rssi) {
   const existing = relayQueue[packet.sosId];
   if (existing?.status === 'RESOLVED') return;
   const isNew = !existing;
+  const dirtyUpdate = hasSignificantSosChange(existing, packet);
   relayQueue[packet.sosId] = {
     sosId: packet.sosId,
     hex_packet: packet.hexString,
@@ -604,10 +849,14 @@ function rememberForRelay(packet, rssi) {
     status: 'PENDING',
     note: existing?.note || '',
     heardAt: Date.now(),
-    syncedStatus: existing?.syncedStatus || null,
+    syncedStatus: dirtyUpdate ? null : (existing?.syncedStatus || null),
+    syncedLat: existing?.syncedLat ?? null,
+    syncedLng: existing?.syncedLng ?? null,
+    syncedSeverity: existing?.syncedSeverity ?? null,
+    syncedPeopleCount: existing?.syncedPeopleCount ?? null,
   };
-  // Gói SOS tới vài lần mỗi giây: chỉ ghi xuống bộ nhớ máy khi có phao mới.
-  if (isNew) {
+  // Gói SOS tới vài lần mỗi giây: chỉ ghi xuống bộ nhớ máy khi có phao mới hoặc có cập nhật cần sync lại.
+  if (isNew || dirtyUpdate) {
     ensureQueueLoaded().then(persistQueue);
   }
 }
@@ -619,6 +868,7 @@ export async function getOfflineQueueCount() {
 
 /** Cứu hộ đánh dấu đã cứu xong một nạn nhân (lưu cục bộ, đồng bộ sau). */
 export async function markVictimResolvedOffline(sosSignal, note = 'Đã đưa lên ca-nô an toàn') {
+  assertRescuerAuthorized();
   triggerHaptic('warning');
   await ensureQueueLoaded();
   const existing = relayQueue[sosSignal.sosId];
@@ -677,6 +927,15 @@ async function runSync() {
       }
       // Nếu trong lúc gửi mục này đã đổi trạng thái (vd. vừa đánh dấu đã cứu) thì lần sau gửi tiếp.
       current.syncedStatus = sent.status;
+      const decoded = decodePacket(sent.hex_packet);
+      if (decoded.isValid && decoded.type === PACKET_TYPE.SOS) {
+        if (decoded.hasLocation) {
+          current.syncedLat = decoded.lat;
+          current.syncedLng = decoded.lng;
+        }
+        current.syncedSeverity = decoded.severity;
+        current.syncedPeopleCount = decoded.peopleCount;
+      }
     });
     persistQueue();
 

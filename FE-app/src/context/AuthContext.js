@@ -1,102 +1,191 @@
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import { AppState, Platform } from 'react-native';
 import API from '../services/api';
-import { apiClient, BASE_URL } from '../services/apiClient';
-import { setAuthSession, setAuthFailureHandler } from '../services/apiClient';
+import { apiClient, BASE_URL, setAuthSession, setAuthFailureHandler } from '../services/apiClient';
 import { unregisterPushDevice, cancelPushRegistration } from '../services/pushSession';
 import { setAlertLocation } from '../services/alertPolicy';
-
-// ─── Định nghĩa Context ───────────────────────────────────────────────────────
+import { setBleAuthContext } from '../services/bleGridService';
+import {
+  buildOfflineSessionMeta,
+  evaluateOfflineSession,
+  canAccessRescuerRadar,
+} from '../services/offlineSession';
 
 const AuthContext = createContext(null);
 
-const decodeJwtPayload = (token) => {
+const SECURE_KEYS = {
+  REFRESH: 'gp_refresh_token_v1',
+  OFFLINE_META: 'gp_offline_meta_v1',
+  BLE_KEYS: 'gp_ble_keys_v1',
+};
+
+const ALL_ASYNC_KEYS = ['userToken', 'refreshToken', 'userData', 'userRole', SECURE_KEYS.OFFLINE_META, SECURE_KEYS.BLE_KEYS];
+
+async function setSecureItem(key, value) {
+  if (Platform.OS !== 'web') {
+    try {
+      if (value == null) await SecureStore.deleteItemAsync(key);
+      else await SecureStore.setItemAsync(key, String(value));
+      return;
+    } catch {}
+  }
+  if (value == null) await AsyncStorage.removeItem(key).catch(() => {});
+  else await AsyncStorage.setItem(key, String(value)).catch(() => {});
+}
+
+async function getSecureItem(key) {
+  if (Platform.OS !== 'web') {
+    try {
+      const val = await SecureStore.getItemAsync(key);
+      if (val != null) return val;
+    } catch {}
+  }
   try {
-    const parts = (token || '').split('.');
-    if (parts.length < 2) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    if (typeof atob === 'function') {
-      return JSON.parse(atob(base64));
-    }
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
-    let str = base64.replace(/=+$/, '');
-    let output = '';
-    for (let bc = 0, bs = 0, buffer, idx = 0; buffer = str.charAt(idx++); ~buffer && (bs = bc % 4 ? bs * 64 + buffer : buffer, bc++ % 4) ? output += String.fromCharCode(255 & bs >> (-2 * bc & 6)) : 0) {
-      buffer = chars.indexOf(buffer);
-    }
-    return JSON.parse(output);
+    return await AsyncStorage.getItem(key);
   } catch {
     return null;
   }
-};
+}
 
-// ─── Provider ─────────────────────────────────────────────────────────────────
+async function clearAllAuthStorage() {
+  await Promise.all([
+    AsyncStorage.multiRemove(ALL_ASYNC_KEYS).catch(() => {}),
+    setSecureItem(SECURE_KEYS.REFRESH, null),
+    setSecureItem(SECURE_KEYS.OFFLINE_META, null),
+    setSecureItem(SECURE_KEYS.BLE_KEYS, null),
+  ]);
+}
 
 export const AuthProvider = ({ children }) => {
   const [userRole, setUserRole] = useState(null); // null | 'CITIZEN' | 'RESCUER'
   const [userInfo, setUserInfo] = useState(null);
   const [userToken, setUserToken] = useState(null);
-  const [isLoading, setIsLoading] = useState(true); // Mặc định là true để kiểm tra token khi khởi động
+  const [offlineMeta, setOfflineMeta] = useState(null);
+  const [bleKeys, setBleKeys] = useState({ signingKey: null, verifyKey: null });
+  const [isOfflineSession, setIsOfflineSession] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
-  /**
-   * Tự động kiểm tra trạng thái đăng nhập khi khởi động ứng dụng
-   */
+  const applyBleContext = useCallback((role, info, meta, keys, offline) => {
+    const accountStatus = info?.account_status || meta?.accountStatus || null;
+    const rescuerStatus = info?.rescuer_profile?.status || meta?.rescuerStatus || null;
+    setBleAuthContext({
+      role,
+      accountStatus,
+      rescuerStatus,
+      isOfflineSession: offline,
+      refreshExp: meta?.refreshExp || null,
+      signingKey: keys?.signingKey || null,
+      verifyKey: keys?.verifyKey || null,
+    });
+  }, []);
+
+  useEffect(() => {
+    applyBleContext(userRole, userInfo, offlineMeta, bleKeys, isOfflineSession);
+  }, [userRole, userInfo, offlineMeta, bleKeys, isOfflineSession, applyBleContext]);
+
   useEffect(() => {
     const loadStorageData = async () => {
       try {
         let storedToken = await AsyncStorage.getItem('userToken');
         const storedRole = await AsyncStorage.getItem('userRole');
         const storedUserData = await AsyncStorage.getItem('userData');
-        let storedRefresh = await AsyncStorage.getItem('refreshToken');
+        let storedRefresh = (await getSecureItem(SECURE_KEYS.REFRESH)) || (await AsyncStorage.getItem('refreshToken'));
+        const rawMeta = await getSecureItem(SECURE_KEYS.OFFLINE_META);
+        const rawBleKeys = await getSecureItem(SECURE_KEYS.BLE_KEYS);
 
-        if (storedToken && storedRole && storedUserData) {
-          const storedInfo = JSON.parse(storedUserData);
-          const payload = decodeJwtPayload(storedToken);
-          if (payload?.role && payload.role !== storedRole) throw new Error('Vai trò phiên không khớp.');
-          if (payload?.exp && payload.exp * 1000 < Date.now()) {
-            if (storedRefresh) {
-              try {
-                const refreshResp = await fetch(`${BASE_URL}/accounts/token/refresh/`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ refresh: storedRefresh }),
-                });
-                const refreshData = await refreshResp.json();
-                if (refreshResp.ok && refreshData.access) {
-                  storedToken = refreshData.access;
-                  if (refreshData.refresh) storedRefresh = refreshData.refresh;
-                  await AsyncStorage.multiSet([
-                    ['userToken', storedToken],
-                    ['refreshToken', storedRefresh],
-                  ]);
-                } else {
-                  throw new Error('Phiên đăng nhập đã hết hạn.');
-                }
-              } catch {
-                throw new Error('Phiên đăng nhập đã hết hạn.');
-              }
-            } else {
-              throw new Error('Phiên đăng nhập đã hết hạn.');
-            }
-          }
-          if (!storedInfo?.id || !['CITIZEN', 'RESCUER'].includes(storedRole)) throw new Error('Phiên lưu không hợp lệ.');
-          setUserToken(storedToken);
-          setUserRole(storedRole);
-          setUserInfo(storedInfo);
-          
-          // QUAN TRỌNG: Thiết lập token cho apiClient
-          setAuthSession(storedToken, storedRefresh);
+        const storedInfo = storedUserData ? JSON.parse(storedUserData) : null;
+        let parsedMeta = rawMeta ? JSON.parse(rawMeta) : null;
+        const parsedBleKeys = rawBleKeys ? JSON.parse(rawBleKeys) : { signingKey: null, verifyKey: null };
+
+        // Tương thích phiên cũ trước khi nâng cấp offlineMeta
+        if (storedToken && storedRole && storedInfo?.id && !parsedMeta) {
+          parsedMeta = buildOfflineSessionMeta({
+            role: storedRole,
+            userInfo: storedInfo,
+            refreshToken: storedRefresh,
+          });
         }
+
+        const evalResult = evaluateOfflineSession({
+          storedToken,
+          storedRefresh,
+          storedRole,
+          storedInfo,
+          offlineMeta: parsedMeta,
+        });
+
+        if (evalResult.status === 'INVALID' || evalResult.status === 'EXPIRED') {
+          if (storedToken || storedRole || storedUserData) {
+            throw new Error(evalResult.reason || 'Phiên đăng nhập không hợp lệ.');
+          }
+          return;
+        }
+
+        let offlineMode = false;
+        if (evalResult.status === 'VALID_OFFLINE') {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 4000);
+          try {
+            const refreshResp = await fetch(`${BASE_URL}/accounts/token/refresh/`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ refresh: storedRefresh }),
+              signal: controller.signal,
+            });
+            const refreshData = await refreshResp.json().catch(() => ({}));
+            if (refreshResp.ok && refreshData.access) {
+              storedToken = refreshData.access;
+              if (refreshData.refresh) storedRefresh = refreshData.refresh;
+              await AsyncStorage.setItem('userToken', storedToken);
+              if (storedRefresh) {
+                await setSecureItem(SECURE_KEYS.REFRESH, storedRefresh);
+                await AsyncStorage.setItem('refreshToken', storedRefresh);
+              }
+              parsedMeta = buildOfflineSessionMeta({
+                role: storedRole,
+                userInfo: storedInfo,
+                refreshToken: storedRefresh,
+              });
+              await setSecureItem(SECURE_KEYS.OFFLINE_META, JSON.stringify(parsedMeta));
+            } else if (refreshResp.status === 401 || refreshResp.status === 403) {
+              throw new Error('Phiên đăng nhập đã hết hạn hoặc bị thu hồi.');
+            } else {
+              offlineMode = true;
+            }
+          } catch (netErr) {
+            if (netErr?.message?.includes('hết hạn') || netErr?.message?.includes('thu hồi')) {
+              throw netErr;
+            }
+            // Mất mạng: giữ phiên ngoại tuyến vì refreshToken & tài khoản vẫn còn hạn hợp lệ
+            offlineMode = true;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
+        setUserToken(storedToken);
+        setUserRole(storedRole);
+        setUserInfo(storedInfo);
+        setOfflineMeta(parsedMeta);
+        setBleKeys(parsedBleKeys);
+        setIsOfflineSession(offlineMode);
+        setAuthSession(storedToken, storedRefresh);
       } catch (e) {
-        if (e.message?.includes('hết hạn')) {
+        if (e.message?.includes('hết hạn') || e.message?.includes('thu hồi')) {
           console.log('ℹ️ Phiên đăng nhập cũ đã hết hạn, vui lòng đăng nhập lại.');
         } else {
-          console.warn('Lỗi khi tải dữ liệu từ AsyncStorage:', e?.message || e);
+          console.warn('Lỗi khi tải dữ liệu phiên:', e?.message || e);
         }
         setAuthSession(null, null);
-        setUserInfo(null); setUserRole(null); setUserToken(null);
-        await AsyncStorage.multiRemove(['userToken', 'refreshToken', 'userData', 'userRole']).catch(() => {});
+        setUserInfo(null);
+        setUserRole(null);
+        setUserToken(null);
+        setOfflineMeta(null);
+        setBleKeys({ signingKey: null, verifyKey: null });
+        setIsOfflineSession(false);
+        await clearAllAuthStorage();
       } finally {
         setIsLoading(false);
       }
@@ -109,84 +198,104 @@ export const AuthProvider = ({ children }) => {
     setAuthFailureHandler(() => {
       cancelPushRegistration();
       setAlertLocation(null);
-      setUserInfo(null); setUserRole(null); setUserToken(null); setIsLoading(false);
+      setUserInfo(null);
+      setUserRole(null);
+      setUserToken(null);
+      setOfflineMeta(null);
+      setBleKeys({ signingKey: null, verifyKey: null });
+      setIsOfflineSession(false);
+      setIsLoading(false);
+      clearAllAuthStorage().catch(() => {});
     });
     return () => setAuthFailureHandler(null);
   }, []);
 
-  /**
-   * Đăng nhập: Lưu token và thông tin vào AsyncStorage
-   */
-  const signIn = useCallback(async (role, info = {}, token, refresh) => {
+  const signIn = useCallback(async (role, info = {}, token, refresh, keys = {}) => {
     setIsLoading(true);
     try {
       if (!token) throw new Error('Không nhận được phiên đăng nhập từ máy chủ.');
-      const payload = decodeJwtPayload(token);
-      if (payload?.role && payload.role !== role) {
-        throw new Error('Vai trò tài khoản không khớp với luồng đăng nhập.');
-      }
+      const nextMeta = buildOfflineSessionMeta({
+        role,
+        userInfo: info,
+        refreshToken: refresh,
+      });
+      const nextBleKeys = {
+        signingKey: keys?.signingKey || info?.ble_signing_key || null,
+        verifyKey: keys?.verifyKey || info?.ble_verify_key || null,
+      };
+
       setUserInfo(info);
       setUserRole(role);
       setUserToken(token);
-      
-      // Thiết lập token cho apiClient
+      setOfflineMeta(nextMeta);
+      setBleKeys(nextBleKeys);
+      setIsOfflineSession(false);
       setAuthSession(token, refresh);
 
       await AsyncStorage.setItem('userToken', token);
       await AsyncStorage.setItem('userData', JSON.stringify(info));
       await AsyncStorage.setItem('userRole', role);
-      if (refresh) await AsyncStorage.setItem('refreshToken', refresh);
-      else await AsyncStorage.removeItem('refreshToken');
+      if (refresh) {
+        await setSecureItem(SECURE_KEYS.REFRESH, refresh);
+        await AsyncStorage.setItem('refreshToken', refresh);
+      } else {
+        await setSecureItem(SECURE_KEYS.REFRESH, null);
+        await AsyncStorage.removeItem('refreshToken');
+      }
+      await setSecureItem(SECURE_KEYS.OFFLINE_META, JSON.stringify(nextMeta));
+      await setSecureItem(SECURE_KEYS.BLE_KEYS, JSON.stringify(nextBleKeys));
     } catch (e) {
       console.error('Lỗi khi lưu thông tin đăng nhập:', e);
       setAuthSession(null, null);
-      setUserInfo(null); setUserRole(null); setUserToken(null);
-      await AsyncStorage.multiRemove(['userToken', 'refreshToken', 'userData', 'userRole']).catch(() => {});
+      setUserInfo(null);
+      setUserRole(null);
+      setUserToken(null);
+      setOfflineMeta(null);
+      setBleKeys({ signingKey: null, verifyKey: null });
+      setIsOfflineSession(false);
+      await clearAllAuthStorage();
       throw e;
     } finally {
       setIsLoading(false);
     }
   }, []);
 
-  /**
-   * Đăng xuất: Xóa sạch dữ liệu khỏi AsyncStorage và State
-   */
   const signOut = useCallback(async () => {
     setIsLoading(true);
     try {
-      await unregisterPushDevice().catch(() => console.warn('Chưa hủy được push do mất kết nối. Nội dung push không chứa chi tiết bản tin.'));
-      const refresh = await AsyncStorage.getItem('refreshToken');
-      if (refresh) await apiClient('/accounts/logout/', { method: 'POST', body: JSON.stringify({ refresh }) }).catch(() => {});
-      setAlertLocation(null);
-      // Xóa token khỏi apiClient
-      setAuthSession(null, null);
-
-      // Xóa các key liên quan đến xác thực
-      const keys = ['userToken', 'refreshToken', 'userData', 'userRole'];
-      await AsyncStorage.multiRemove(keys);
-
-      // Reset state về null
-      setUserInfo(null);
-      setUserRole(null);
-      setUserToken(null);
+      await unregisterPushDevice().catch(() =>
+        console.warn('Chưa hủy được push do mất kết nối. Nội dung push không chứa chi tiết bản tin.')
+      );
+      const refresh = (await getSecureItem(SECURE_KEYS.REFRESH)) || (await AsyncStorage.getItem('refreshToken'));
+      if (refresh) {
+        await apiClient('/accounts/logout/', { method: 'POST', body: JSON.stringify({ refresh }) }).catch(() => {});
+      }
     } catch (e) {
       console.error('Lỗi khi đăng xuất:', e);
     } finally {
       cancelPushRegistration();
       setAlertLocation(null);
       setAuthSession(null, null);
-      setUserInfo(null); setUserRole(null); setUserToken(null);
-      await AsyncStorage.multiRemove(['userToken', 'refreshToken', 'userData', 'userRole']).catch(() => {});
+      setUserInfo(null);
+      setUserRole(null);
+      setUserToken(null);
+      setOfflineMeta(null);
+      setBleKeys({ signingKey: null, verifyKey: null });
+      setIsOfflineSession(false);
+      await clearAllAuthStorage();
       setIsLoading(false);
     }
   }, []);
 
-  const updateUserInfo = useCallback(async (nextInfo) => {
-    const value = typeof nextInfo === 'function' ? nextInfo(userInfo) : nextInfo;
-    if (!value) return;
-    setUserInfo(value);
-    await AsyncStorage.setItem('userData', JSON.stringify(value));
-  }, [userInfo]);
+  const updateUserInfo = useCallback(
+    async (nextInfo) => {
+      const value = typeof nextInfo === 'function' ? nextInfo(userInfo) : nextInfo;
+      if (!value) return;
+      setUserInfo(value);
+      await AsyncStorage.setItem('userData', JSON.stringify(value));
+    },
+    [userInfo]
+  );
 
   useEffect(() => {
     if (!userToken || isLoading) return;
@@ -195,22 +304,65 @@ export const AuthProvider = ({ children }) => {
       try {
         const fresh = await API.auth.me();
         if (!alive) return;
-        if (!['CITIZEN', 'RESCUER'].includes(fresh.role)) { await signOut(); return; }
-        setUserInfo(fresh); setUserRole(fresh.role);
-        await AsyncStorage.multiSet([['userData', JSON.stringify(fresh)], ['userRole', fresh.role]]);
-      } catch { /* API client ends invalid sessions; retain offline access on network failure. */ }
+        const freshStatus = fresh?.account_status || (fresh?.is_active === false ? 'BANNED' : 'ACTIVE');
+        if (!['CITIZEN', 'RESCUER'].includes(fresh.role) || freshStatus !== 'ACTIVE') {
+          await signOut();
+          return;
+        }
+        const storedRefresh = (await getSecureItem(SECURE_KEYS.REFRESH)) || (await AsyncStorage.getItem('refreshToken'));
+        const nextMeta = buildOfflineSessionMeta({
+          role: fresh.role,
+          userInfo: fresh,
+          refreshToken: storedRefresh,
+        });
+        const nextBleKeys = {
+          signingKey: fresh.ble_signing_key || null,
+          verifyKey: fresh.ble_verify_key || null,
+        };
+        setUserInfo(fresh);
+        setUserRole(fresh.role);
+        setOfflineMeta(nextMeta);
+        setBleKeys(nextBleKeys);
+        setIsOfflineSession(false);
+        await AsyncStorage.multiSet([
+          ['userData', JSON.stringify(fresh)],
+          ['userRole', fresh.role],
+        ]);
+        await setSecureItem(SECURE_KEYS.OFFLINE_META, JSON.stringify(nextMeta));
+        await setSecureItem(SECURE_KEYS.BLE_KEYS, JSON.stringify(nextBleKeys));
+      } catch {
+        // Mất mạng: giữ phiên ngoại tuyến hiện tại nếu vẫn còn hạn.
+      }
     };
     sync();
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') sync(); });
-    return () => { alive = false; listener.remove(); };
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') sync();
+    });
+    return () => {
+      alive = false;
+      listener.remove();
+    };
   }, [userToken, isLoading, signOut]);
 
-  // Memoize giá trị context để tránh re-render không cần thiết
+  const canUseRescuerRadar = useMemo(
+    () =>
+      canAccessRescuerRadar({
+        userRole,
+        userInfo,
+        offlineMeta,
+        isOfflineSession,
+      }),
+    [userRole, userInfo, offlineMeta, isOfflineSession]
+  );
+
   const value = useMemo(
     () => ({
       userRole,
       userInfo,
       userToken,
+      offlineMeta,
+      isOfflineSession,
+      canUseRescuerRadar,
       isLoading,
       signIn,
       signOut,
@@ -219,17 +371,22 @@ export const AuthProvider = ({ children }) => {
       isRescuer: userRole === 'RESCUER',
       isAuthenticated: userToken !== null,
     }),
-    [userRole, userInfo, userToken, isLoading, signIn, signOut, updateUserInfo]
+    [
+      userRole,
+      userInfo,
+      userToken,
+      offlineMeta,
+      isOfflineSession,
+      canUseRescuerRadar,
+      isLoading,
+      signIn,
+      signOut,
+      updateUserInfo,
+    ]
   );
 
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
-
-// ─── Custom Hook ──────────────────────────────────────────────────────────────
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
@@ -240,5 +397,3 @@ export const useAuth = () => {
 };
 
 export default AuthContext;
-
-

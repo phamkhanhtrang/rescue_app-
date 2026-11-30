@@ -150,7 +150,7 @@ def fetch_osrm_routes(waypoints, alternatives=True):
     for base_url in OSRM_SERVERS:
         url = (
             f"{base_url.rstrip('/')}/route/v1/driving/{coords_str}"
-            f"?overview=full&geometries=geojson&alternatives={alt_param}&steps=false"
+            f"?overview=full&geometries=geojson&alternatives={alt_param}&steps=true"
         )
         try:
             resp = requests.get(url, timeout=OSRM_TIMEOUT)
@@ -197,6 +197,59 @@ def calculate_bypass_waypoints(hazard, start_coords, target_coords):
     pt_right = (round(h_lat - offset_lat, 6), round(h_lng - offset_lng, 6))
 
     return [pt_left, pt_right]
+
+
+def _translate_maneuver(m_type, modifier, road_name):
+    road = f"vào {road_name}" if road_name else "tiếp tục"
+    if m_type == "depart":
+        return f"Xuất phát {road}".strip()
+    if m_type == "arrive":
+        return "Đã đến điểm cứu nạn"
+    if m_type in ("roundabout", "rotary"):
+        return f"Đi qua vòng xuyến {road}".strip()
+
+    mod_map = {
+        "left": "Rẽ trái",
+        "sharp left": "Rẽ ngoặt trái",
+        "slight left": "Chếch sang trái",
+        "right": "Rẽ phải",
+        "sharp right": "Rẽ ngoặt phải",
+        "slight right": "Chếch sang phải",
+        "uturn": "Quay đầu xe",
+        "straight": "Đi thẳng",
+    }
+    action = mod_map.get(modifier or "", "Đi thẳng")
+    if m_type in ("merge", "on ramp", "off ramp"):
+        action = f"Nhập làn {mod_map.get(modifier or '', '')}".strip()
+    return f"{action} {road}".strip()
+
+
+def _extract_osrm_steps(route_obj):
+    steps_out = []
+    for leg in route_obj.get("legs", []) or []:
+        for st in leg.get("steps", []) or []:
+            maneuver = st.get("maneuver") or {}
+            m_type = maneuver.get("type", "")
+            modifier = maneuver.get("modifier", "")
+            loc = maneuver.get("location") or []
+            road_name = (st.get("name") or "").strip()
+            dist = round(st.get("distance", 0))
+            dur = round(st.get("duration", 0))
+            if dist <= 0 and m_type not in ("depart", "arrive"):
+                continue
+            steps_out.append({
+                "instruction": _translate_maneuver(m_type, modifier, road_name),
+                "road_name": road_name,
+                "distance_meters": dist,
+                "duration_seconds": dur,
+                "maneuver_type": m_type,
+                "modifier": modifier,
+                "location": {
+                    "latitude": round(float(loc[1]), 6),
+                    "longitude": round(float(loc[0]), 6),
+                } if len(loc) >= 2 else None,
+            })
+    return steps_out
 
 
 # =========================================================
@@ -292,10 +345,12 @@ def get_rescue_route(start_coords, target_coords, hazards=None):
             path = [{"latitude": round(lat, 6), "longitude": round(lng, 6)} for lng, lat in coords]
             distance = round(selected_route.get("distance", 0))
             duration = round(selected_route.get("duration", distance / 9.7))  # fallback 35 km/h
+            steps_list = _extract_osrm_steps(selected_route)
 
             return {
                 "status": "success",
                 "path": path,
+                "steps": steps_list,
                 "distance_meters": distance,
                 "eta_seconds": duration,
                 "hazards_avoided": len(hazards),

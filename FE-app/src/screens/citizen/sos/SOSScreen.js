@@ -24,9 +24,11 @@ import * as ImageManipulator from 'expo-image-manipulator';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
 import { useAuth } from '../../../context/AuthContext';
 import API from '../../../services/api';
 import { getDraft, setDraft, remember, clearDraft } from '../../../services/sosStorage';
+import { requestSinglePermission } from '../../../services/permissionService';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
 
 const EMERGENCY_TYPES = [
@@ -48,6 +50,7 @@ const SOSScreen = ({ navigation }) => {
   const [images, setImages] = useState([]);
   const [photoModalVisible, setPhotoModalVisible] = useState(false);
   const [people, setPeople] = useState('1');
+  const [permModal, setPermModal] = useState({ visible: false, list: [], title: '', subtitle: '' });
   const [contactName, setContactName] = useState(userInfo?.full_name || '');
   const [contactPhone, setContactPhone] = useState(userInfo?.phone || '');
   const [locationSource, setLocationSource] = useState('GPS');
@@ -266,9 +269,14 @@ const SOSScreen = ({ navigation }) => {
       showModal('warning', 'Đạt giới hạn ảnh', 'Bạn chỉ có thể gửi tối đa 5 ảnh hiện trường.');
       return;
     }
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== 'granted') {
-      showModal('warning', 'Quyền Camera', 'Ứng dụng cần quyền truy cập camera để chụp ảnh hiện trường.');
+    const perm = await requestSinglePermission('camera');
+    if (!perm.granted) {
+      setPermModal({
+        visible: true,
+        list: [perm],
+        title: 'Cần quyền Camera',
+        subtitle: 'Ứng dụng cần quyền Camera để chụp ảnh hiện trường gửi kèm yêu cầu SOS.',
+      });
       return;
     }
 
@@ -297,9 +305,14 @@ const SOSScreen = ({ navigation }) => {
       showModal('warning', 'Đạt giới hạn ảnh', 'Bạn chỉ có thể gửi tối đa 5 ảnh hiện trường.');
       return;
     }
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      showModal('warning', 'Quyền thư viện ảnh', 'Ứng dụng cần quyền truy cập thư viện để chọn ảnh hiện trường.');
+    const perm = await requestSinglePermission('mediaLibrary');
+    if (!perm.granted) {
+      setPermModal({
+        visible: true,
+        list: [perm],
+        title: 'Cần quyền Thư viện ảnh',
+        subtitle: 'Ứng dụng cần quyền truy cập Thư viện để chọn ảnh hiện trường gửi kèm SOS.',
+      });
       return;
     }
 
@@ -616,6 +629,16 @@ const SOSScreen = ({ navigation }) => {
         title={modalConfig.title}
         message={modalConfig.message}
         onConfirm={modalConfig.onConfirm}
+      />
+
+      <PermissionPromptModal
+        visible={permModal.visible}
+        theme="light"
+        title={permModal.title || 'Cấp quyền truy cập'}
+        subtitle={permModal.subtitle}
+        permissions={permModal.list}
+        onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
+        onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
       />
     </SafeAreaView>
   );
