@@ -28,26 +28,26 @@ L.Icon.Default.mergeOptions({
 // ── Status & Severity helpers ────────────────────────────────────────────────
 
 const SEVERITY_MAP: Record<string, { label: string; bgCard: string; textColor: string; barColor: string }> = {
-  CRITICAL: { label: "🔴 Nguy Hiểm", bgCard: "bg-red-50",    textColor: "text-red-700",  barColor: "bg-red-600" },
-  HIGH:     { label: "🟠 Khẩn Cấp",  bgCard: "bg-orange-50", textColor: "text-orange-700",barColor: "bg-orange-500" },
-  MEDIUM:   { label: "🔵 Trung Bình", bgCard: "bg-blue-50",   textColor: "text-blue-700", barColor: "bg-blue-500" },
-  LOW:      { label: "🟢 Thấp",       bgCard: "bg-green-50",  textColor: "text-green-700",barColor: "bg-green-500" },
+  CRITICAL: { label: "🔴 Nguy Hiểm", bgCard: "bg-red-50", textColor: "text-red-700", barColor: "bg-red-600" },
+  HIGH: { label: "🟠 Khẩn Cấp", bgCard: "bg-orange-50", textColor: "text-orange-700", barColor: "bg-orange-500" },
+  MEDIUM: { label: "🔵 Trung Bình", bgCard: "bg-blue-50", textColor: "text-blue-700", barColor: "bg-blue-500" },
+  LOW: { label: "🟢 Thấp", bgCard: "bg-green-50", textColor: "text-green-700", barColor: "bg-green-500" },
 };
 
 const MISSION_STATUS_MAP: Record<string, { label: string; bg: string; text: string }> = {
-  ACTIVE:      { label: "Đang hoạt động", bg: "bg-green-100",  text: "text-green-700" },
-  ON_MY_WAY:   { label: "Đang đến",       bg: "bg-blue-100",   text: "text-blue-700" },
-  NEEDS_HELP:  { label: "Cần hỗ trợ",     bg: "bg-red-100",    text: "text-red-700" },
-  COMPLETED:   { label: "Hoàn thành",     bg: "bg-slate-100",  text: "text-slate-500" },
-  CANCELLED:   { label: "Đã hủy",         bg: "bg-slate-100",  text: "text-slate-400" },
+  ACTIVE: { label: "Đang hoạt động", bg: "bg-green-100", text: "text-green-700" },
+  ON_MY_WAY: { label: "Đang đến", bg: "bg-blue-100", text: "text-blue-700" },
+  NEEDS_HELP: { label: "Cần hỗ trợ", bg: "bg-red-100", text: "text-red-700" },
+  COMPLETED: { label: "Hoàn thành", bg: "bg-slate-100", text: "text-slate-500" },
+  CANCELLED: { label: "Đã hủy", bg: "bg-slate-100", text: "text-slate-400" },
 };
 
 const SOS_STATUS_MAP: Record<string, { label: string; dot: string }> = {
-  PENDING:     { label: "Chờ xử lý",    dot: "bg-yellow-400" },
-  ACKNOWLEDGED:{ label: "Đã tiếp nhận", dot: "bg-blue-400"   },
-  IN_PROGRESS: { label: "Đang xử lý",   dot: "bg-orange-400" },
-  RESOLVED:    { label: "Đã giải quyết",dot: "bg-green-400"  },
-  CANCELLED:   { label: "Đã hủy",       dot: "bg-slate-300"  },
+  PENDING: { label: "Chờ xử lý", dot: "bg-yellow-400" },
+  ACKNOWLEDGED: { label: "Đã tiếp nhận", dot: "bg-blue-400" },
+  IN_PROGRESS: { label: "Đang xử lý", dot: "bg-orange-400" },
+  RESOLVED: { label: "Đã giải quyết", dot: "bg-green-400" },
+  CANCELLED: { label: "Đã hủy", dot: "bg-slate-300" },
 };
 
 const LEVEL_MAP: Record<string, string> = {
@@ -211,7 +211,7 @@ export default function Page() {
 
             {/* ── HÀNG DƯỚI TIÊU ĐỀ: BẢN ĐỒ (GÓC PHẦN TƯ TRÊN TRÁI) + MỨC ĐỘ & KPI (BÊN PHẢI) ── */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              
+
               {/* Bản đồ hình vuông ở góc phần tư trên trái */}
               <div className="lg:col-span-4">
                 <div className="w-full aspect-square rounded-card overflow-hidden border border-slate-200 shadow-sm relative bg-white">
@@ -296,7 +296,7 @@ export default function Page() {
                 {/* 4 Stat Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                   <StatCard label="Tổng SOS" total={sosList.length} unit="tín hiệu" color="text-brand" />
-                  <StatCard label="Đội Cứu Hộ Có Mặt" total={zone.rescuers_needed || 0} unit="đội" color="text-blue-700" />
+                  <StatCard label="Đội Cứu Hộ Có Mặt" total={`${activeMissions.length} / ${zone.rescuers_needed || 0}`} unit="đội" color="text-blue-700" />
                   <StatCard label="Người Bị Ảnh Hưởng" value={zone.people_affected || 0} total={null} unit="người" color="text-orange-600" />
                   <StatCard
                     label="Ưu Tiên AI"
@@ -356,7 +356,7 @@ export default function Page() {
                                 {m.rescuer_name || 'Cứu hộ viên'}
                               </p>
                               <p className="text-[10px] text-slate-400 font-bold">
-                                {m.role || 'Đội cứu hộ'} · Tham gia {new Date(m.joined_at).toLocaleTimeString('vi-VN', {hour:'2-digit', minute:'2-digit'})}
+                                {m.role || 'Đội cứu hộ'} · Tham gia {new Date(m.joined_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
                               </p>
                             </div>
                           </div>
@@ -447,11 +447,10 @@ export default function Page() {
                     <button
                       key={tab.key}
                       onClick={() => setSosFilter(tab.key as any)}
-                      className={`px-3 py-1.5 rounded-btn font-medium transition-colors text-xs cursor-pointer ${
-                        sosFilter === tab.key
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-600 hover:bg-slate-200/60'
-                      }`}
+                      className={`px-3 py-1.5 rounded-btn font-medium transition-colors text-xs cursor-pointer ${sosFilter === tab.key
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-200/60'
+                        }`}
                     >
                       {tab.label}
                     </button>
@@ -476,21 +475,19 @@ export default function Page() {
                             setSelectedSosId(s.id);
                             setIsSosModalOpen(true);
                           }}
-                          className={`flex items-start gap-3 px-6 py-3.5 transition-colors cursor-pointer group ${
-                            isResolved
-                              ? 'bg-emerald-50/20 hover:bg-emerald-50/50'
-                              : isPending
+                          className={`flex items-start gap-3 px-6 py-3.5 transition-colors cursor-pointer group ${isResolved
+                            ? 'bg-emerald-50/20 hover:bg-emerald-50/50'
+                            : isPending
                               ? 'bg-amber-50/25 hover:bg-amber-50/60'
                               : 'hover:bg-slate-50'
-                          }`}
+                            }`}
                         >
                           <div className={`w-2 h-2 rounded-full ${ss.dot} shrink-0 mt-2`} />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 truncate">
-                                <p className={`text-sm font-semibold truncate transition-colors ${
-                                  isResolved ? 'text-slate-700' : 'text-slate-900 group-hover:text-brand'
-                                }`}>
+                                <p className={`text-sm font-semibold truncate transition-colors ${isResolved ? 'text-slate-700' : 'text-slate-900 group-hover:text-brand'
+                                  }`}>
                                   {s.contact_name || s.citizen_name || 'Người dân'} · {s.signal_type || 'SOS'}
                                 </p>
                                 {isResolved ? (
@@ -509,7 +506,7 @@ export default function Page() {
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
                                 <span className="text-xs text-slate-400">
-                                  {new Date(s.sent_at).toLocaleString('vi-VN', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}
+                                  {new Date(s.sent_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                                 </span>
                                 <ChevronRight size={14} className="text-slate-300 group-hover:text-brand transition-colors" />
                               </div>

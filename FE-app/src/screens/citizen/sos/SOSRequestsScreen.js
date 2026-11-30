@@ -10,6 +10,7 @@ import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Image,
   ActivityIndicator, RefreshControl, SafeAreaView,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
@@ -193,30 +194,44 @@ export default function SOSRequestsScreen({ navigation }) {
                     <View style={[styles.badgeDot, { backgroundColor: color }]} />
                     <Text style={[styles.badgeText, { color }]}>{STATUS[item.status] || 'SOS ĐÃ GỬI'}</Text>
                   </View>
-                  <Text style={styles.cardArrow}>›</Text>
+                  <Ionicons name="chevron-forward" size={18} color={COLORS.textHint} />
                 </View>
 
-                <Text style={styles.requestTitle}>{item.emergency_type || 'Yêu cầu cứu trợ khẩn cấp'}</Text>
-                
-                <View style={styles.metaRow}>
-                  <Text style={styles.metaText}>🆔 {String(item.id).slice(0, 8).toUpperCase()}</Text>
-                  <Text style={styles.metaText}>🕒 {new Date(item.sent_at || item.created_at).toLocaleString('vi-VN')}</Text>
+                <View style={styles.titleRow}>
+                  <Text style={styles.requestTitle} numberOfLines={2}>
+                    {item.emergency_type || 'Yêu cầu cứu trợ khẩn cấp'}
+                  </Text>
+                  <View style={styles.timeInline}>
+                    <Ionicons name="time-outline" size={13} color={COLORS.textHint} />
+                    <Text style={styles.metaText}>
+                      {new Date(item.sent_at || item.created_at).toLocaleString('vi-VN')}
+                    </Text>
+                  </View>
                 </View>
 
                 {!!item.address && (
-                  <Text numberOfLines={2} style={styles.addressText}>
-                    📍 {cleanAddress(item.address)}
-                  </Text>
+                  <View style={styles.infoRow}>
+                    <Ionicons name="location-outline" size={14} color={COLORS.primary} style={styles.infoIcon} />
+                    <Text numberOfLines={2} style={styles.addressText}>
+                      {cleanAddress(item.address)}
+                    </Text>
+                  </View>
                 )}
 
                 {item.people_count > 0 && (
-                  <Text style={styles.peopleText}>👥 Số người cần giúp: {item.people_count} người</Text>
+                  <View style={styles.infoRow}>
+                    <Ionicons name="people-outline" size={14} color={COLORS.textPrimary} />
+                    <Text style={styles.peopleText}>Số người cần giúp: {item.people_count} người</Text>
+                  </View>
                 )}
 
                 {/* Ảnh hiện trường đính kèm */}
                 {Array.isArray(item.images) && item.images.length > 0 && (
                   <View style={styles.imageWrap}>
-                    <Text style={styles.imageLabel}>📷 Ảnh hiện trường gửi kèm:</Text>
+                    <View style={styles.infoRow}>
+                      <Ionicons name="camera-outline" size={13} color={COLORS.textSecondary} />
+                      <Text style={styles.imageLabel}>Ảnh hiện trường gửi kèm:</Text>
+                    </View>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.imageRow}>
                       {item.images.map((img, idx) => {
                         const raw = typeof img === 'string' ? img : (img.image || img.url || '');
@@ -235,18 +250,10 @@ export default function SOSRequestsScreen({ navigation }) {
                   </View>
                 )}
 
-                {/* Ghi chú */}
-                {!!(item.note || item.description) && (
-                  <View style={styles.noteBox}>
-                    <Text style={styles.noteLabel}>💬 Ghi chú:</Text>
-                    <Text style={styles.noteText} numberOfLines={2}>{item.note || item.description}</Text>
-                  </View>
-                )}
-
                 {/* Thanh điều hướng theo dõi */}
                 <View style={styles.trackingHintRow}>
                   <Text style={styles.trackingHintText}>Chạm để xem vị trí đội cứu hộ & lộ trình</Text>
-                  <Text style={styles.trackingHintArrow}>➔</Text>
+                  <Ionicons name="arrow-forward" size={14} color="#1D4ED8" />
                 </View>
               </View>
             </TouchableOpacity>
@@ -357,10 +364,18 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
   cardArrow: { fontSize: 20, color: COLORS.textHint },
 
-  requestTitle: { fontSize: 16, fontWeight: '800', color: COLORS.textPrimary },
-  metaRow: { flexDirection: 'row', gap: 12 },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  requestTitle: { flex: 1, fontSize: 16, fontWeight: '800', color: COLORS.textPrimary },
+  timeInline: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
   metaText: { fontSize: 11, color: COLORS.textHint },
-  addressText: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 18 },
+  infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  infoIcon: { marginTop: 2 },
+  addressText: { flex: 1, fontSize: 13, color: COLORS.textSecondary, lineHeight: 18 },
   peopleText: { fontSize: 12, fontWeight: '700', color: COLORS.textPrimary },
   imageWrap: { marginTop: 4, gap: 4 },
   imageLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSecondary },

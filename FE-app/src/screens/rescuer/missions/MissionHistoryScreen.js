@@ -87,10 +87,10 @@ const MissionHistoryScreen = ({ navigation }) => {
         {missions.length > 0 ? missions.map(log => {
           const statusColor = log.status === 'COMPLETED' ? RCOLORS.statusGreen : (log.status === 'CANCELLED' ? RCOLORS.statusOrange : RCOLORS.primary);
           const statusText = log.status === 'COMPLETED' ? 'HOÀN THÀNH' : (log.status === 'CANCELLED' ? 'ĐÃ HỦY' : 'ĐANG CHẠY');
-          
+
           return (
-            <TouchableOpacity 
-              key={log.id} 
+            <TouchableOpacity
+              key={log.id}
               style={styles.logCard}
               onPress={() => navigation.navigate('ActiveMissionScreen', { zoneId: log.zone, zoneName: log.zone_name })}
             >

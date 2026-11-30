@@ -241,17 +241,22 @@ def run_assignment_recommendation(
     # ── Tính ma trận điểm ────────────────────────────────────────────────────
     candidates = []
     for rescuer in available_rescuers:
+        rescuer_profile = getattr(rescuer, 'rescuer_profile', None)
+        is_on_duty = bool(getattr(rescuer_profile, 'is_on_duty', False))
+        unit_name = getattr(rescuer_profile, 'unit_name', '') or ''
         for zone in zones_needing:
             active_m = zone_active_missions.get(str(zone.id), 0)
             score, reasons = _compute_match_score(rescuer, zone, active_m)
             candidates.append({
-                'rescuer_id':   str(rescuer.id),
-                'rescuer_name': rescuer.full_name,
-                'zone_id':      str(zone.id),
-                'zone_name':    zone.name,
+                'rescuer_id':    str(rescuer.id),
+                'rescuer_name':  rescuer.full_name,
+                'unit_name':     unit_name,
+                'is_on_duty':    is_on_duty,
+                'zone_id':       str(zone.id),
+                'zone_name':     zone.name,
                 'zone_severity': zone.severity,
-                'match_score':  score,
-                'reasons':      reasons,
+                'match_score':   score,
+                'reasons':       reasons,
             })
 
     # Số chỗ còn thiếu của từng Zone

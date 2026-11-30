@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import React from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
@@ -19,8 +19,8 @@ import { registerPushDevice } from '../../../services/pushSession';
 
 const AlertsScreen = ({ navigation }) => {
   const [activeTab, setActiveTab] = React.useState('emergency'); // 'emergency' | 'directive'
-  const [alerts, setAlerts]       = React.useState([]);
-  const [loading, setLoading]     = React.useState(true);
+  const [alerts, setAlerts] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
   const [error, setError] = React.useState('');
 
@@ -29,7 +29,9 @@ const AlertsScreen = ({ navigation }) => {
 
   // Phân loại: Khẩn cấp (nguy cấp, ưu tiên cao) vs Chỉ đạo (thông báo điều phối, hướng dẫn)
   const emergencyAlerts = alerts.filter(isEmergencyAlert);
+  const unreadEmergencyCount = emergencyAlerts.filter((a) => !a.is_read).length;
   const directiveAlerts = alerts.filter((a) => !isEmergencyAlert(a));
+  const unreadDirectiveCount = directiveAlerts.filter((a) => !a.is_read).length;
   const displayedAlerts = activeTab === 'emergency' ? emergencyAlerts : directiveAlerts;
 
   // Lấy tọa độ GPS thật khi màn hình mount
@@ -41,7 +43,7 @@ const AlertsScreen = ({ navigation }) => {
       const location = { lat: loc.coords.latitude, lng: loc.coords.longitude };
       setUserLocation({ ...location, at: Date.now() });
       setAlertLocation(location);
-      registerPushDevice().catch(() => {});
+      registerPushDevice().catch(() => { });
     };
     (async () => {
       try {
@@ -127,13 +129,13 @@ const AlertsScreen = ({ navigation }) => {
 
         {/* ─── 2. Status Banner ───────────────────────────────────────────── */}
         {!loading && !error && (activeTab === 'emergency' ? (
-          emergencyAlerts.length > 0 ? (
+          unreadEmergencyCount > 0 ? (
             <View style={styles.threatBanner}>
               <Text style={styles.threatBannerIcon}>⚠</Text>
               <View style={{ flex: 1 }}>
-                <Text style={styles.threatBannerLabel}>CẢNH BÁO BÃO LŨ KHẨN CẤP</Text>
+                <Text style={styles.threatBannerLabel}>TÌNH TRẠNG NGUY HIỂM TỨC THỜI</Text>
                 <Text style={styles.threatBannerCount}>
-                  {emergencyAlerts.length} CẢNH BÁO NGUY CẤP ĐANG HOẠT ĐỘNG
+                  {unreadEmergencyCount} CẢNH BÁO NGUY CẤP CHƯA ĐỌC
                 </Text>
               </View>
             </View>
@@ -141,22 +143,26 @@ const AlertsScreen = ({ navigation }) => {
             <View style={styles.safeBanner}>
               <Text style={styles.safeBannerIcon}>🛡️</Text>
               <View style={{ flex: 1 }}>
-                <Text style={styles.safeBannerLabel}>CHƯA CÓ CẢNH BÁO</Text>
+                <Text style={styles.safeBannerLabel}>
+                  {emergencyAlerts.length > 0 ? 'ĐÃ XEM TẤT CẢ CẢNH BÁO' : 'CHƯA CÓ CẢNH BÁO'}
+                </Text>
                 <Text style={styles.safeBannerText}>
-                  Không có cảnh báo nguy cấp nào trong khu vực của bạn
+                  {emergencyAlerts.length > 0
+                    ? `Không có cảnh báo nguy cấp mới chưa đọc (${emergencyAlerts.length} cảnh báo đã đọc)`
+                    : 'Không có cảnh báo nguy cấp nào trong khu vực của bạn'}
                 </Text>
               </View>
             </View>
           )
         ) : (
           <View style={styles.directiveBanner}>
-            <Text style={styles.directiveBannerIcon}>📢</Text>
+            <MaterialCommunityIcons name="bullhorn" size={26} color="#4F46E5" />
             <View style={{ flex: 1 }}>
               <Text style={styles.directiveBannerLabel}>BAN CHỈ ĐẠO CỨU TRỢ</Text>
               <Text style={styles.directiveBannerText}>
-                {directiveAlerts.length > 0
-                  ? `${directiveAlerts.length} thông báo điều phối, hướng dẫn sinh hoạt an toàn & phân bổ nhu yếu phẩm`
-                  : 'Hiện chưa có thông báo chỉ đạo mới'}
+                {unreadDirectiveCount > 0
+                  ? `${unreadDirectiveCount} thông báo điều phối chưa đọc`
+                  : 'Hiện không có thông báo chỉ đạo mới chưa đọc'}
               </Text>
             </View>
           </View>
@@ -164,7 +170,7 @@ const AlertsScreen = ({ navigation }) => {
 
         {/* ─── Tabs: 🚨 Khẩn cấp / 🔔 Thông báo chỉ đạo ─────────────────── */}
         <View style={styles.tabContainer}>
-          <TouchableOpacity 
+          <TouchableOpacity
             style={[styles.tabButton, activeTab === 'emergency' && styles.tabActiveEmergency]}
             onPress={() => setActiveTab('emergency')}
             activeOpacity={0.8}
@@ -173,7 +179,7 @@ const AlertsScreen = ({ navigation }) => {
               🚨 Khẩn cấp ({emergencyAlerts.length})
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity 
+          <TouchableOpacity
             style={[styles.tabButton, activeTab === 'directive' && styles.tabActiveDirective]}
             onPress={() => setActiveTab('directive')}
             activeOpacity={0.8}
@@ -205,10 +211,14 @@ const AlertsScreen = ({ navigation }) => {
               </Text>
             </View>
           ) : (
-            displayedAlerts.map((alert) => (
+            displayedAlerts.map((alert, index) => (
               <AlertCard
                 key={alert.id}
                 alert={alert}
+                grouped={true}
+                isFirst={index === 0}
+                isLast={index === displayedAlerts.length - 1}
+                style={{ paddingTop: 12, paddingBottom: 0, borderRadius: 10 }}
                 onPress={() => navigation.navigate('AlertDetail', { alertId: alert.id })}
                 onRoute={() => navigation.navigate('MapTab')}
                 onVoteSuccess={fetchAlerts}

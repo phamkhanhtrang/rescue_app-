@@ -148,22 +148,22 @@ export default function Account() {
   const child = selected?.rescuer_profile || selected?.citizen_profile || {};
   const detailFields: [string, any][] = selected
     ? [
-        ["Họ tên", selected.full_name],
-        ["Vai trò", roles[selected.role]?.label || selected.role],
-        ["Trạng thái", states[selected.account_status]?.label || selected.account_status],
-        ["Số điện thoại", selected.phone],
-        ["Email", selected.email],
-        ["Địa chỉ", selected.address],
-        ["CCCD", child.id_number],
-        ["Đơn vị", child.unit_name],
-        ["Số hiệu đội (tự khai)", child.team_code],
-        ["Cấp bậc", child.rank],
-        ["Chuyên môn", child.specialty_display],
-        ["Bệnh nền / dị ứng", child.medical_notes],
-        ["Liên hệ khẩn cấp", child.emergency_contact_name],
-        ["SĐT khẩn cấp", child.emergency_contact_phone],
-        ["Lý do xử lý gần nhất", selected.account_reason],
-      ]
+      ["Họ tên", selected.full_name],
+      ["Vai trò", roles[selected.role]?.label || selected.role],
+      ["Trạng thái", states[selected.account_status]?.label || selected.account_status],
+      ["Số điện thoại", selected.phone],
+      ["Email", selected.email],
+      ["Địa chỉ", selected.address],
+      ["CCCD", child.id_number],
+      ["Đơn vị", child.unit_name],
+      ["Số hiệu đội (tự khai)", child.team_code],
+      ["Cấp bậc", child.rank],
+      ["Chuyên môn", child.specialty_display],
+      ["Bệnh nền / dị ứng", child.medical_notes],
+      ["Liên hệ khẩn cấp", child.emergency_contact_name],
+      ["SĐT khẩn cấp", child.emergency_contact_phone],
+      ["Lý do xử lý gần nhất", selected.account_reason],
+    ]
     : [];
 
   return (
@@ -261,7 +261,7 @@ export default function Account() {
                   <th className="p-3.5">Vai trò</th>
                   <th className="p-3.5">Thông tin liên hệ</th>
                   <th className="p-3.5">Trạng thái</th>
-                  <th className="p-3.5 pr-5 text-right">Thao tác</th>
+                  <th className="p-3.5 pr-5 text-right"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -478,8 +478,8 @@ export default function Account() {
                             {action === "activate"
                               ? "Xác nhận cho phép tài khoản hoạt động và đăng nhập?"
                               : action === "ban"
-                              ? "Khóa tài khoản sẽ lập tức kết thúc các phiên đăng nhập hiện tại."
-                              : "Xác nhận từ chối hồ sơ đăng ký tài khoản?"}
+                                ? "Khóa tài khoản sẽ lập tức kết thúc các phiên đăng nhập hiện tại."
+                                : "Xác nhận từ chối hồ sơ đăng ký tài khoản?"}
                           </p>
                           <textarea
                             aria-label="Lý do xử lý"

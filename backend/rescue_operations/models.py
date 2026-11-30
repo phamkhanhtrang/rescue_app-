@@ -46,6 +46,7 @@ class Zone(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # expires_at = models.DateTimeField(null=True, blank=True, verbose_name='Thời điểm tự động hết hạn/ẩn')
 
     class Meta:
         verbose_name = 'Vùng sự cố'
@@ -75,6 +76,13 @@ class SOSSignal(models.Model):
         ('RESOLVED', 'Đã giải quyết'),
         ('CANCELLED', 'Đã hủy'),
     )
+    EMERGENCY_TYPE_CHOICES = (
+        ('RESCUE',  'Cứu người'),
+        ('MEDICAL', 'Y tế'),
+        ('FOOD',    'Thực phẩm'),
+        ('FIRE',    'Hỏa hoạn'),
+        ('OTHER',   'Khác'),
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     citizen = models.ForeignKey(
@@ -91,7 +99,11 @@ class SOSSignal(models.Model):
     location_lat = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Vĩ độ')
     location_lng = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Kinh độ')
 
-    emergency_type = models.CharField(max_length=100, blank=True, null=True, verbose_name='Loại khẩn cấp')
+    emergency_type = models.CharField(
+        max_length=20, blank=True, null=True,
+        choices=EMERGENCY_TYPE_CHOICES,
+        verbose_name='Loại khẩn cấp'
+    )
     people_count = models.IntegerField(default=1, verbose_name='Số người cần cứu')
     note = models.TextField(blank=True, null=True, verbose_name='Ghi chú')
     zone = models.ForeignKey(

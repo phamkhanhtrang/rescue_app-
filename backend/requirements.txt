@@ -15,4 +15,6 @@ tzdata==2026.2
 scikit-learn==1.7.2
 osmnx
 playwright>=1.60.0
+transformers==4.48.3
+pyvi==0.1.1
 -r ai/sos_ml/requirements.txt

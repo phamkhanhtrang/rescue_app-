@@ -15,17 +15,17 @@ interface SOSDetailModalProps {
 
 const VERIFICATION_MAP: Record<string, { label: string; bg: string; text: string; border: string }> = {
   UNVERIFIED: { label: 'Chưa xác minh', bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200' },
-  CHECKING:   { label: 'Đang gọi kiểm tra', bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200' },
-  VERIFIED:   { label: 'Đã xác minh đúng', bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
-  INCORRECT:  { label: 'Thông tin sai / Tin giả', bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' },
+  CHECKING: { label: 'Đang gọi kiểm tra', bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200' },
+  VERIFIED: { label: 'Đã xác minh đúng', bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
+  INCORRECT: { label: 'Thông tin sai / Tin giả', bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' },
 };
 
 const EMERGENCY_MAP: Record<string, { label: string; icon: string }> = {
-  RESCUE:  { label: 'Cứu hộ khẩn cấp', icon: '🚨' },
+  RESCUE: { label: 'Cứu hộ khẩn cấp', icon: '🚨' },
   MEDICAL: { label: 'Cấp cứu Y tế', icon: '🏥' },
-  FOOD:    { label: 'Cứu trợ Lương thực', icon: '🍽️' },
-  FIRE:    { label: 'Hỏa hoạn', icon: '🔥' },
-  OTHER:   { label: 'Khác', icon: '⚠️' },
+  FOOD: { label: 'Cứu trợ Lương thực', icon: '🍽️' },
+  FIRE: { label: 'Hỏa hoạn', icon: '🔥' },
+  OTHER: { label: 'Khác', icon: '⚠️' },
 };
 
 const PRESET_FAKE_REASONS = [
@@ -126,7 +126,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-fadeIn">
       <div className="bg-white rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-        
+
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70">
           <div className="flex items-center gap-3">
@@ -263,10 +263,10 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
 
               {/* Main Grid: Left = Contact & Location, Right = Verify Actions */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                
+
                 {/* Left 7 cols: Citizen Info */}
                 <div className="lg:col-span-7 space-y-5">
-                  
+
                   {/* Citizen Contact Card */}
                   <div className="p-5 rounded-2xl border border-slate-200 bg-white space-y-4">
                     <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider flex items-center justify-between">
@@ -283,7 +283,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                         </span>
                       )}
                     </h3>
-                    
+
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <p className="text-[11px] text-slate-400 font-bold">Họ và tên</p>
@@ -303,11 +303,10 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                       {sos.contact_phone || sos.phone ? (
                         <a
                           href={`tel:${sos.contact_phone || sos.phone}`}
-                          className={`px-4 py-2 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 ${
-                            sos.status === 'RESOLVED'
-                              ? 'bg-slate-700 hover:bg-slate-800'
-                              : 'bg-emerald-600 hover:bg-emerald-700'
-                          }`}
+                          className={`px-4 py-2 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 ${sos.status === 'RESOLVED'
+                            ? 'bg-slate-700 hover:bg-slate-800'
+                            : 'bg-emerald-600 hover:bg-emerald-700'
+                            }`}
                         >
                           <Phone size={14} /> {sos.status === 'RESOLVED' ? 'Gọi liên hệ lại' : 'Gọi xác minh ngay'}
                         </a>
@@ -347,8 +346,8 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                           <p className="text-[11px] text-violet-700 font-bold">
                             {ai.source === 'admin_review' ? 'Thông tin admin đã duyệt từ bài Facebook' : 'AI đọc ghi chú (gợi ý, cần người xác nhận)'}
                           </p>
-                          {ai.needs?.length > 0 && <p>Nhu cầu: <b>{names(ai.needs)}</b></p>}
-                          {ai.suggested_needs?.length > 0 && <p className="text-amber-800">Khác loại đã chọn, nên xem thêm: <b>{names(ai.suggested_needs)}</b></p>}
+                          {ai.needs?.length > 0 && <p>Nhu cầu phát hiện: <b>{names(ai.needs)}</b></p>}
+                          {ai.suggested_needs?.length > 0 && <p className="text-amber-800">Có thể cần thêm: <b>{names(ai.suggested_needs)} </b>vì người dân chọn </p>}
                           {ai.vulnerable_groups?.length > 0 && <p>Người yếu thế: <b>{ai.vulnerable_groups.join('; ')}</b></p>}
                           {ai.resources?.length > 0 && <p>Vật tư cần: {ai.resources.join('; ')}</p>}
                           {(ai.messages || []).map((m: string, i: number) => <p key={i} className="text-amber-800">⚠ {m}</p>)}

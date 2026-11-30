@@ -17,6 +17,16 @@ class SOSSignalSerializer(serializers.ModelSerializer):
     assigned_rescuer_name = serializers.CharField(source='assigned_mission.rescuer.full_name', read_only=True, default=None)
     assigned_mission_status = serializers.CharField(source='assigned_mission.status', read_only=True, default=None)
 
+    def validate_emergency_type(self, value):
+        if value is None or value == '':
+            return value
+        valid = [c[0] for c in SOSSignal.EMERGENCY_TYPE_CHOICES]
+        if value not in valid:
+            raise serializers.ValidationError(
+                f"Loại khẩn cấp không hợp lệ. Chọn một trong: {', '.join(valid)}"
+            )
+        return value
+
     class Meta:
         model = SOSSignal
         fields = [

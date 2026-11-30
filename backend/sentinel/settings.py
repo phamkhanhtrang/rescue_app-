@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 import environ
 import os
+from datetime import timedelta
 from pathlib import Path
 
 env = environ.Env(
@@ -149,6 +150,11 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.SessionAuthentication',
     ],
 }
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=90),
+}
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
@@ -198,3 +204,40 @@ SOS_MODEL_PRELOAD = env.bool('SOS_MODEL_PRELOAD', default=True)
 AI_LEGACY_PHOBERT_V1 = env.bool('AI_LEGACY_PHOBERT_V1', default=False)
 # Vị trí model v1, để lệnh `ai_evaluate --with-v1` đưa nó vào bảng so sánh.
 PHOBERT_MODEL_DIR = env('PHOBERT_MODEL_DIR', default='ai/nlp/sos_phobert_model')
+
+# # ---------------------------------------------------------------------------
+# # Logging — đảm bảo log từ app 'ai' hiển thị ra console
+# # ---------------------------------------------------------------------------
+# LOGGING = {
+#     'version': 1,
+#     'disable_existing_loggers': False,
+#     'formatters': {
+#         'simple': {
+#             'format': '[%(asctime)s] %(levelname)s %(name)s: %(message)s',
+#             'datefmt': '%H:%M:%S',
+#         },
+#     },
+#     'handlers': {
+#         'console': {
+#             'class': 'logging.StreamHandler',
+#             'formatter': 'simple',
+#         },
+#     },
+#     'loggers': {
+#         'ai': {
+#             'handlers': ['console'],
+#             'level': 'DEBUG',
+#             'propagate': False,
+#         },
+#         'django': {
+#             'handlers': ['console'],
+#             'level': 'WARNING',
+#             'propagate': False,
+#         },
+#         'django.request': {
+#             'handlers': ['console'],
+#             'level': 'ERROR',
+#             'propagate': False,
+#         },
+#     },
+# }

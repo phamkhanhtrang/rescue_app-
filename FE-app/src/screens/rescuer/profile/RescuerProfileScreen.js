@@ -12,7 +12,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
-  SafeAreaView, Linking,
+  SafeAreaView, Linking, Switch, ActivityIndicator,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -23,11 +23,15 @@ import CustomModal from '../../../components/common/CustomModal';
 import { RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS } from '../../../constants/rescuer/theme';
 
 const RescuerProfileScreen = ({ navigation }) => {
-  const { signOut, userInfo } = useAuth();
+  const { signOut, userInfo, updateUserInfo } = useAuth();
   const [idNumber, setIdNumber] = useState(userInfo?.profile?.id_number || '');
   const [unitName, setUnitName] = useState(userInfo?.profile?.unit_name || '');
   const [rank, setRank] = useState(userInfo?.profile?.rank || '');
   const [specialty, setSpecialty] = useState(userInfo?.profile?.specialty || '');
+  const [isOnDuty, setIsOnDuty] = useState(
+    Boolean(userInfo?.rescuer_profile?.is_on_duty ?? userInfo?.profile?.is_on_duty)
+  );
+  const [updatingDuty, setUpdatingDuty] = useState(false);
 
   useEffect(() => {
     if (!userInfo?.id) return;
@@ -40,6 +44,7 @@ const RescuerProfileScreen = ({ navigation }) => {
           setUnitName(profileData.unit_name || '');
           setRank(profileData.rank || '');
           setSpecialty(profileData.specialty_display || profileData.specialty || '');
+          setIsOnDuty(Boolean(profileData.is_on_duty));
         }
       } catch (error) {
         console.error("Lỗi khi lấy profile:", error);
@@ -74,8 +79,52 @@ const RescuerProfileScreen = ({ navigation }) => {
     });
   };
 
+  const handleToggleOnDuty = async (nextValue) => {
+    if (!userInfo?.id || updatingDuty) return;
+    const prevValue = isOnDuty;
+    setIsOnDuty(nextValue);
+    setUpdatingDuty(true);
+    try {
+      const updated = await API.rescuers.updateProfile(userInfo.id, { is_on_duty: nextValue });
+      const confirmed = Boolean(updated?.is_on_duty ?? nextValue);
+      setIsOnDuty(confirmed);
+      if (updateUserInfo) {
+        await updateUserInfo((prev) =>
+          prev
+            ? {
+                ...prev,
+                rescuer_profile: {
+                  ...(prev.rescuer_profile || {}),
+                  is_on_duty: confirmed,
+                },
+              }
+            : prev
+        );
+      }
+    } catch (error) {
+      setIsOnDuty(prevValue);
+      setModalConfig({
+        visible: true,
+        type: 'error',
+        title: 'Lỗi cập nhật trạng thái',
+        message: error?.message || 'Không thể thay đổi trạng thái trực chiến. Vui lòng thử lại.',
+        confirmText: 'Đóng',
+        cancelText: '',
+        onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false })),
+      });
+    } finally {
+      setUpdatingDuty(false);
+    }
+  };
+
   const PROFILE_STATS = [
-    { label: 'TRẠNG THÁI', value: 'SẴN SÀNG', icon: 'shield-check-outline', color: '#16A34A', bg: '#F0FDF4' },
+    {
+      label: 'TRẠNG THÁI',
+      value: isOnDuty ? 'SẴN SÀNG' : 'TẠM NGHỈ',
+      icon: isOnDuty ? 'shield-check-outline' : 'shield-off-outline',
+      color: isOnDuty ? '#16A34A' : '#64748B',
+      bg: isOnDuty ? '#F0FDF4' : '#F1F5F9',
+    },
     { label: 'CHUYÊN MÔN', value: specialty ? specialty.slice(0, 10) : 'CỨU NẠN', icon: 'account-star-outline', color: '#1D4ED8', bg: '#EFF6FF' },
     { label: 'ĐỊNH DANH', value: 'XÁC THỰC', icon: 'check-decagram-outline', color: '#D97706', bg: '#FFFBEB' },
   ];
@@ -115,6 +164,39 @@ const RescuerProfileScreen = ({ navigation }) => {
               <Text style={styles.statLabel}>{stat.label}</Text>
             </View>
           ))}
+        </View>
+
+        {/* ── 2b. Toggle Trạng thái Đội cứu hộ (On / Off) ────────────────── */}
+        <View style={[styles.dutyCard, isOnDuty ? styles.dutyCardOn : styles.dutyCardOff]}>
+          <View style={styles.dutyLeft}>
+            <View style={[styles.dutyIconWrap, { backgroundColor: isOnDuty ? '#DCFCE7' : '#E2E8F0' }]}>
+              <MaterialCommunityIcons
+                name={isOnDuty ? 'radio-tower' : 'power-standby'}
+                size={22}
+                color={isOnDuty ? '#16A34A' : '#64748B'}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.dutyTitle}>
+                Trạng thái đội cứu hộ: {isOnDuty ? 'ON' : 'OFF'}
+              </Text>
+              <Text style={styles.dutySub}>
+                {isOnDuty
+                  ? 'Đang trực chiến & sẵn sàng nhận điều phối'
+                  : 'Đang tạm nghỉ — không nhận điều phối mới'}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.dutyRight}>
+            {updatingDuty && <ActivityIndicator size="small" color="#16A34A" style={{ marginRight: 6 }} />}
+            <Switch
+              value={isOnDuty}
+              onValueChange={handleToggleOnDuty}
+              disabled={updatingDuty}
+              trackColor={{ false: '#CBD5E1', true: '#86EFAC' }}
+              thumbColor={isOnDuty ? '#16A34A' : '#F8FAFC'}
+            />
+          </View>
         </View>
 
         {/* ── 3. Hotline Cứu Nạn Khẩn Cấp (Offline / Khi mất 4G) ───────────── */}
@@ -272,6 +354,32 @@ const styles = StyleSheet.create({
   },
   statValue: { fontSize: 12, fontWeight: '800' },
   statLabel: { fontSize: 9, fontWeight: '700', color: '#64748B', letterSpacing: 0.5 },
+
+  // Duty Toggle Card
+  dutyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: RRADIUS.md,
+    padding: 14,
+    borderWidth: 1.5,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  dutyCardOn: { borderColor: '#86EFAC', backgroundColor: '#F0FDF4' },
+  dutyCardOff: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+  dutyLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, paddingRight: 10 },
+  dutyIconWrap: {
+    width: 40, height: 40, borderRadius: 20,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  dutyTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  dutySub: { fontSize: 11, color: '#475569', marginTop: 2 },
+  dutyRight: { flexDirection: 'row', alignItems: 'center' },
 
   // Hotline Card
   hotlineCard: {

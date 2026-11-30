@@ -24,53 +24,53 @@ import { isEmergencyAlert } from '../../../services/alertPolicy';
 
 const SEVERITY_CONFIG = {
   emergency: {
-    accent:    COLORS.primary,
-    badgeBg:   '#FFEBEE',
+    accent: COLORS.primary,
+    badgeBg: '#FFEBEE',
     badgeText: COLORS.primary,
-    label:     'Khẩn cấp',
-    icon:      '🚨',
+    label: 'Khẩn cấp',
+    icon: '🚨',
   },
   critical: { // mapped from crawler
-    accent:    COLORS.statusBlue,
-    badgeBg:   '#E3F2FD',
+    accent: COLORS.statusBlue,
+    badgeBg: '#E3F2FD',
     badgeText: COLORS.statusBlue,
-    label:     'Tin tức',
-    icon:      '📰',
+    label: 'Tin tức',
+    icon: '📰',
   },
   warning: {
-    accent:    COLORS.statusOrange,
-    badgeBg:   '#FFF3E0',
+    accent: COLORS.statusOrange,
+    badgeBg: '#FFF3E0',
     badgeText: COLORS.statusOrange,
-    label:     'Cảnh báo',
-    icon:      '⚠️',
+    label: 'Cảnh báo',
+    icon: '⚠️',
   },
   high: { // mapped from crawler
-    accent:    COLORS.statusBlue,
-    badgeBg:   '#E3F2FD',
+    accent: COLORS.statusBlue,
+    badgeBg: '#E3F2FD',
     badgeText: COLORS.statusBlue,
-    label:     'Tin tức',
-    icon:      '📰',
+    label: 'Tin tức',
+    icon: '📰',
   },
   medium: { // mapped from crawler
-    accent:    COLORS.statusBlue,
-    badgeBg:   '#E3F2FD',
+    accent: COLORS.statusBlue,
+    badgeBg: '#E3F2FD',
     badgeText: COLORS.statusBlue,
-    label:     'Tin tức',
-    icon:      '📰',
+    label: 'Tin tức',
+    icon: '📰',
   },
   low: { // mapped from crawler
-    accent:    COLORS.statusBlue,
-    badgeBg:   '#E3F2FD',
+    accent: COLORS.statusBlue,
+    badgeBg: '#E3F2FD',
     badgeText: COLORS.statusBlue,
-    label:     'Tin tức',
-    icon:      '📰',
+    label: 'Tin tức',
+    icon: '📰',
   },
   notification: {
-    accent:    COLORS.statusBlue,
-    badgeBg:   '#E3F2FD',
+    accent: COLORS.statusBlue,
+    badgeBg: '#E3F2FD',
     badgeText: COLORS.statusBlue,
-    label:     'Thông báo',
-    icon:      '🔔',
+    label: 'Thông báo',
+    icon: '🔔',
   },
 };
 
@@ -88,12 +88,19 @@ const AlertCard = ({
   alert,
   onPress,
   onRoute,
-  onVoteSuccess
+  onVoteSuccess,
+  grouped = false,
+  isFirst = false,
+  isLast = false,
+  style,
 }) => {
   if (!alert) return null;
   const { id, severity = 'info', category, title, description, source, created_at, hasRoute, verified, zone_name } = alert;
 
-  const cfg = isEmergencyAlert(alert) ? SEVERITY_CONFIG.emergency : SEVERITY_CONFIG.notification;
+  const isEmergency = isEmergencyAlert(alert);
+  const cfg = isEmergency ? SEVERITY_CONFIG.emergency : SEVERITY_CONFIG.notification;
+  const isRead = !!alert.is_read;
+  const pastelBg = isEmergency ? '#FEF2F2' : '#EFF6FF';
 
   // Format time (simple mockup)
   const timeStr = created_at ? new Date(created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong';
@@ -112,9 +119,31 @@ const AlertCard = ({
     }
   };
 
+  const cardStyle = [
+    styles.card,
+    grouped && styles.cardGrouped,
+    grouped && isFirst && styles.cardGroupedFirst,
+    grouped && isLast && styles.cardGroupedLast,
+    grouped && !isFirst && { marginTop: -1 },
+    isRead
+      ? {
+        backgroundColor: COLORS.bgWhite,
+        borderColor: '#CBD5E1',
+        borderWidth: 1,
+      }
+      : {
+        backgroundColor: pastelBg,
+        borderColor: cfg.accent,
+        borderWidth: 1.5,
+        zIndex: 1,
+      },
+    !grouped && { borderLeftWidth: 4, borderLeftColor: isRead ? '#CBD5E1' : cfg.accent },
+    style,
+  ];
+
   return (
     <TouchableOpacity
-      style={[styles.card, { borderLeftColor: cfg.accent }]}
+      style={cardStyle}
       onPress={onPress}
       activeOpacity={0.85}
     >
@@ -133,7 +162,6 @@ const AlertCard = ({
 
       {/* Content */}
       <Text style={styles.title}>{cleanAlertText(title)}</Text>
-      <Text style={{ color: alert.is_read ? '#64748b' : '#1d4ed8', fontSize: 12 }}>{alert.is_read ? 'Đã đọc' : 'Chưa đọc'}</Text>
       {zone_name ? (
         <View style={styles.zoneTag}>
           <Text style={styles.zoneText}>📍 Khu vực: {cleanAlertText(zone_name)}</Text>
@@ -141,7 +169,7 @@ const AlertCard = ({
       ) : null}
       {description ? (
         <Text style={styles.description} numberOfLines={2}>
-          {description.replace(/<[^>]+>/g, '')}
+          {description.replace(/<[^>]+>/g, '').trim()}
         </Text>
       ) : null}
 
@@ -190,9 +218,22 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgWhite,
     borderRadius: RADIUS.md,
     padding: SPACING.base,
-    borderLeftWidth: 4,
     ...SHADOWS.card,
     marginBottom: SPACING.md,
+  },
+  cardGrouped: {
+    borderRadius: 0,
+    marginBottom: 0,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  cardGroupedFirst: {
+    borderTopLeftRadius: RADIUS.md,
+    borderTopRightRadius: RADIUS.md,
+  },
+  cardGroupedLast: {
+    borderBottomLeftRadius: RADIUS.md,
+    borderBottomRightRadius: RADIUS.md,
   },
   headerRow: {
     flexDirection: 'row',

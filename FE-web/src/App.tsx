@@ -37,17 +37,22 @@ function parseJwt(token: string): { exp?: number; role?: string } | null {
 
 function AdminRoutes() {
   const token = localStorage.getItem("access_token");
-  if (!token) {
+  const refreshToken = localStorage.getItem("refresh_token");
+  if (!token && !refreshToken) {
     return <Navigate to="/login" replace />;
   }
 
-  const payload = parseJwt(token);
+  const payload = parseJwt(token || refreshToken || "");
   const isRoleAdmin =
     payload?.role === "ADMIN" ||
     localStorage.getItem("user_role") === "ADMIN";
-  const isExpired = payload?.exp ? payload.exp * 1000 < Date.now() : false;
+  const refreshPayload = refreshToken ? parseJwt(refreshToken) : null;
+  const hasValidRefresh = Boolean(
+    refreshPayload && (!refreshPayload.exp || refreshPayload.exp * 1000 >= Date.now())
+  );
+  const isAccessExpired = !token || (payload?.exp ? payload.exp * 1000 < Date.now() : false);
 
-  if (!payload || !isRoleAdmin || isExpired) {
+  if (!payload || !isRoleAdmin || (isAccessExpired && !hasValidRefresh)) {
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
     localStorage.removeItem("user_role");

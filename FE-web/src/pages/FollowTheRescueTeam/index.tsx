@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useMemo, useCallback } from "react"
 import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import TeamDetailModal from "../../components/TeamDetailModal";
+import ActionMenu, { ActionMenuItem } from "../../components/ActionMenu";
 import { api } from "../../services/api";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
@@ -68,7 +69,7 @@ function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
     (Math.cos((lat1 * Math.PI) / 180) *
       Math.cos((lat2 * Math.PI) / 180) *
       (1 - Math.cos(dLon))) /
-      2;
+    2;
   return R * 2 * Math.asin(Math.sqrt(a));
 }
 
@@ -128,11 +129,10 @@ const createRescuerDivIcon = (status: string, specialty?: string, unitName?: str
     html: `
       <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
         <div style="position: relative; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center;">
-          ${
-            isPulse
-              ? `<span style="position: absolute; width: 100%; height: 100%; border-radius: 50%; background-color: ${bgColor}; opacity: 0.5;" class="animate-ping"></span>`
-              : ""
-          }
+          ${isPulse
+        ? `<span style="position: absolute; width: 100%; height: 100%; border-radius: 50%; background-color: ${bgColor}; opacity: 0.5;" class="animate-ping"></span>`
+        : ""
+      }
           <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${bgColor}; border: 2.5px solid #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.35);">
             ${iconEmoji}
           </div>
@@ -631,11 +631,10 @@ export default function FollowTheRescueTeamPage() {
 
             <button
               onClick={() => setShowFilterBar(!showFilterBar)}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-btn font-medium text-xs transition border cursor-pointer ${
-                showFilterBar
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-              }`}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-btn font-medium text-xs transition border cursor-pointer ${showFilterBar
+                ? "bg-slate-900 text-white border-slate-900"
+                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                }`}
             >
               <Filter size={14} />
               Lọc đội {statusFilter !== "ALL" || specialtyFilter !== "ALL" ? "(1+)" : ""}
@@ -710,483 +709,479 @@ export default function FollowTheRescueTeamPage() {
           </div>
         </div>
 
-          {/* ── Thanh bộ lọc mở rộng (Khi ấn nút LỌC ĐỘI) ── */}
-          {showFilterBar && (
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-4 animate-in fade-in slide-in-from-top-2">
-              <div className="flex-1 min-w-[240px]">
-                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                  Tìm kiếm đội
-                </label>
-                <div className="relative">
-                  <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+        {/* ── Thanh bộ lọc mở rộng (Khi ấn nút LỌC ĐỘI) ── */}
+        {showFilterBar && (
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-4 animate-in fade-in slide-in-from-top-2">
+            <div className="flex-1 min-w-[240px]">
+              <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                Tìm kiếm đội
+              </label>
+              <div className="relative">
+                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Tìm theo tên đội, đội trưởng, SĐT, vùng..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-500 bg-slate-50 focus:bg-white transition"
+                />
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="w-full sm:w-auto min-w-[180px]">
+              <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                Trạng thái
+              </label>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 bg-slate-50 focus:bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
+              >
+                <option value="ALL">Tất cả trạng thái</option>
+                <option value="READY">🟢 Sẵn sàng / Rảnh</option>
+                <option value="MOVING">🔵 Đang di chuyển</option>
+                <option value="RESCUING">🟠 Đang cứu hộ</option>
+                <option value="NEEDS_HELP">🔴 Cần hỗ trợ khẩn</option>
+                <option value="OFF_DUTY">⚫ Tạm dừng / Nghỉ ca</option>
+              </select>
+            </div>
+
+            <div className="w-full sm:w-auto min-w-[180px]">
+              <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                Chuyên môn
+              </label>
+              <select
+                value={specialtyFilter}
+                onChange={(e) => setSpecialtyFilter(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 bg-slate-50 focus:bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
+              >
+                <option value="ALL">Tất cả chuyên môn</option>
+                <option value="SEARCH_RESCUE">🛟 Tìm kiếm & Cứu nạn</option>
+                <option value="MEDICAL">🚑 Y tế cấp cứu</option>
+                <option value="LOGISTICS">📦 Hậu cần & Tiếp tế</option>
+                <option value="COMMAND">🛡️ Chỉ huy tác chiến</option>
+              </select>
+            </div>
+
+            {(searchQuery || statusFilter !== "ALL" || specialtyFilter !== "ALL") && (
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  setStatusFilter("ALL");
+                  setSpecialtyFilter("ALL");
+                }}
+                className="mt-auto px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 rounded-xl transition"
+              >
+                Đặt lại lọc
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ── KHU VỰC BẢN ĐỒ TÁC CHIẾN & CẢNH BÁO ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+          {/* Bản đồ định vị GPS */}
+          <div
+            className={`bg-white rounded-card shadow-sm border border-slate-200 overflow-hidden flex flex-col transition-all duration-300 ${mapExpanded ? "lg:col-span-3 h-[700px]" : "lg:col-span-2 h-[560px]"
+              }`}
+          >
+            {/* Header điều khiển bản đồ */}
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-white flex-wrap gap-3">
+              <div className="flex items-center gap-2">
+                <div className="w-2.5 h-2.5 rounded-full bg-brand"></div>
+                <h2 className="font-bold text-slate-900 text-sm">
+                  Bản đồ Vị trí trực tiếp
+                </h2>
+                <span className="text-xs text-slate-400">
+                  ({rescuers.filter((r) => r.computed.hasGps).length}/{rescuers.length} đội phát GPS)
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 flex-1 max-w-md justify-end">
+                {/* Ô tìm kiếm địa điểm bản đồ */}
+                <form onSubmit={handleSearchMap} className="flex flex-1 max-w-xs">
                   <input
                     type="text"
-                    placeholder="Tìm theo tên đội, đội trưởng, SĐT, vùng..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-500 bg-slate-50 focus:bg-white transition"
+                    placeholder="Tìm địa điểm (Đà Nẵng, Huế...)..."
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-l-xl text-xs outline-none focus:border-blue-500"
+                    value={searchMapQuery}
+                    onChange={(e) => setSearchMapQuery(e.target.value)}
                   />
-                  {searchQuery && (
-                    <button
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  <button
+                    type="submit"
+                    disabled={searchMapLoading}
+                    className="bg-slate-800 text-white px-3 py-1.5 rounded-r-xl text-xs font-bold hover:bg-slate-900 disabled:opacity-50"
+                  >
+                    {searchMapLoading ? "..." : "TÌM"}
+                  </button>
+                </form>
+
+                {/* Nút FitBounds */}
+                <button
+                  onClick={handleFitBoundsAll}
+                  title="Căn bản đồ bao quát tất cả lực lượng"
+                  className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition text-xs font-bold flex items-center gap-1 shrink-0"
+                >
+                  <Crosshair size={15} />
+                  <span className="hidden sm:inline">Bao quát</span>
+                </button>
+
+                {/* Nút Mở rộng bản đồ */}
+                <button
+                  onClick={() => setMapExpanded(!mapExpanded)}
+                  title={mapExpanded ? "Thu gọn bản đồ" : "Mở rộng bản đồ"}
+                  className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition shrink-0"
+                >
+                  {mapExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {/* Khung bản đồ Leaflet */}
+            <div className="flex-1 w-full relative">
+              <MapContainer
+                center={mapCenter || [16.0544, 108.2022]}
+                zoom={mapZoom}
+                style={{ height: "100%", width: "100%", position: "absolute", inset: 0 }}
+              >
+                <MapController center={mapCenter} zoom={mapZoom} bounds={mapBounds} />
+                <TileLayer
+                  attribution='&copy; <a href="https://maps.google.com">Google Maps</a>'
+                  url="https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
+                  subdomains={['mt0', 'mt1', 'mt2', 'mt3']}
+                  maxZoom={20}
+                />
+
+                {/* Vòng tròn các Vùng sự cố (Zones) */}
+                {/* {zones.map((z) => {
+                  const lat = parseFloat(z.location_lat);
+                  const lng = parseFloat(z.location_lng);
+                  if (isNaN(lat) || isNaN(lng)) return null;
+
+                  const isCritical = z.severity === "CRITICAL";
+                  const strokeColor = isCritical ? "#DC2626" : z.status === "ACTIVE" ? "#EA580C" : "#2563EB";
+
+                  return (
+                    <Circle
+                      key={`zone-${z.id}`}
+                      center={[lat, lng]}
+                      radius={2500} // Bán kính 2.5km
+                      pathOptions={{
+                        color: strokeColor,
+                        fillColor: strokeColor,
+                        fillOpacity: 0.12,
+                        weight: 2,
+                      }}
                     >
-                      <X size={14} />
-                    </button>
+                      <Popup>
+                        <div className="p-1 max-w-[220px]">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Khu vực sự cố
+                          </span>
+                          <h4 className="font-bold text-slate-900 text-sm mt-0.5">{z.name}</h4>
+                          <div className="flex items-center gap-2 mt-2 text-xs">
+                            <span className={`px-2 py-0.5 rounded font-bold ${isCritical ? "bg-red-100 text-red-700" : "bg-orange-100 text-orange-700"}`}>
+                              {z.severity}
+                            </span>
+                            <span className="text-slate-600">Nạn nhân: <b>{z.people_affected || 0}</b></span>
+                          </div>
+                        </div>
+                      </Popup>
+                    </Circle>
+                  );
+                })} */}
+
+                {/* Marker Tín hiệu SOS */}
+                {/* {sosSignals.map((sos) => {
+                  const sLat = parseFloat(sos.location_lat);
+                  const sLng = parseFloat(sos.location_lng);
+                  if (isNaN(sLat) || isNaN(sLng)) return null;
+
+                  return (
+                    <Marker
+                      key={`sos-${sos.id}`}
+                      position={[sLat, sLng]}
+                      icon={createSosDivIcon()}
+                    >
+                      <Popup>
+                        <div className="p-1 max-w-[240px]">
+                          <div className="flex items-center gap-1.5 text-red-600 font-bold text-xs uppercase mb-1">
+                            <Flame size={14} /> Tín hiệu SOS
+                          </div>
+                          <h4 className="font-bold text-slate-900 text-sm">
+                            {sos.emergency_type || "Cứu nạn khẩn cấp"}
+                          </h4>
+                          <p className="text-xs text-slate-600 mt-1">
+                            Người gửi: <b>{sos.citizen_name || "Người dân"}</b> ({sos.phone_number || "Không có SĐT"})
+                          </p>
+                          <p className="text-xs text-slate-500 mt-1 bg-slate-50 p-1.5 rounded">
+                            {sos.note || "Không có ghi chú thêm."}
+                          </p>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  );
+                })} */}
+
+                {/* Marker Các Đội cứu hộ */}
+                {rescuers.map((team) => {
+                  if (!team.computed.hasGps || !team.computed.lat || !team.computed.lng) return null;
+                  const profile = team.rescuer_profile || {};
+
+                  return (
+                    <Marker
+                      key={`team-${team.id}`}
+                      position={[team.computed.lat, team.computed.lng]}
+                      icon={createRescuerDivIcon(
+                        team.computed.status,
+                        profile.specialty,
+                        profile.unit_name || team.full_name
+                      )}
+                    >
+                      <Popup>
+                        <div className="p-2 min-w-[240px]">
+                          <div className="flex items-center justify-between gap-2 border-b pb-2 mb-2">
+                            <div>
+                              <h3 className="font-black text-slate-900 text-sm">
+                                {profile.unit_name || team.full_name}
+                              </h3>
+                              <p className="text-xs text-slate-500">
+                                Chỉ huy: {team.full_name}
+                              </p>
+                            </div>
+                            <span
+                              className={`text-[10px] font-black px-2 py-0.5 rounded-full ${team.computed.status === "CẦN HỖ TRỢ"
+                                ? "bg-red-100 text-red-700"
+                                : team.computed.status === "ĐANG CỨU HỘ"
+                                  ? "bg-amber-100 text-amber-700"
+                                  : team.computed.status === "ĐANG DI CHUYỂN"
+                                    ? "bg-blue-100 text-blue-700"
+                                    : "bg-green-100 text-green-700"
+                                }`}
+                            >
+                              {team.computed.status}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1 text-xs text-slate-600">
+                            <p>
+                              🎯 Chuyên môn: <b>{SPECIALTY_LABELS[profile.specialty] || "Cứu hộ tổng hợp"}</b>
+                            </p>
+                            <p>
+                              📍 Vùng phụ trách: <b>{team.computed.assignedZoneName ? `Vùng ${team.computed.assignedZoneName}` : "Chưa có"}</b>
+                            </p>
+                            <p>
+                              📞 Số điện thoại: <b>{team.phone || "Chưa cập nhật"}</b>
+                            </p>
+                            {team.computed.anomalies?.length > 0 && (
+                              <p className="text-red-600 font-bold bg-red-50 p-1.5 rounded mt-2">
+                                ⚠️ {team.computed.anomalies.join(", ")}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Nút thao tác từ popup */}
+                          <div className="mt-3 flex items-center gap-2">
+                            <button
+                              onClick={() => setSelectedDetailTeam(team)}
+                              className="flex-1 bg-slate-800 hover:bg-slate-900 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                            >
+                              <Eye size={13} />
+                              <span>Chi tiết đội</span>
+                            </button>
+                            {team.computed.status === "SẴN SÀNG" && (
+                              <button
+                                onClick={() => setAssigningTeam(team)}
+                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                              >
+                                <UserPlus size={13} />
+                                <span>Giao việc</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  );
+                })}
+
+                {/* Chú giải trạng thái trên bản đồ - đặt trong MapContainer để popup (z-1000) đè lên trên */}
+                <div
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="absolute bottom-4 left-4 z-[450] bg-white/95 backdrop-blur-sm p-3 rounded-2xl border border-slate-200 shadow-lg text-[11px] font-semibold space-y-1.5 pointer-events-auto"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-green-600"></span>
+                    <span>Sẵn sàng / Rảnh</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-blue-600"></span>
+                    <span>Đang di chuyển</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-amber-600"></span>
+                    <span>Đang cứu hộ</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-red-600 animate-pulse"></span>
+                    <span>Cần hỗ trợ khẩn / SOS</span>
+                  </div>
+                </div>
+              </MapContainer>
+            </div>
+          </div>
+
+          {/* Cột Cảnh báo Tác chiến & Gợi ý Điều phối */}
+          {!mapExpanded && (
+            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex flex-col h-[560px]">
+              <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+                <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                  <AlertTriangle className="text-amber-500" size={20} />
+                  Cảnh báo & Điều phối
+                </h2>
+                <span className="text-xs font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">
+                  {activeAnomalies.length} cảnh báo
+                </span>
+              </div>
+
+              <div className="space-y-4 flex-1 overflow-y-auto pr-1">
+                {/* Bất thường GPS / Tác chiến */}
+                <div>
+                  <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                    Bất thường phát hiện
+                  </p>
+                  {activeAnomalies.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {activeAnomalies.map((a) => (
+                        <div
+                          key={a.id}
+                          className={`p-3.5 rounded-2xl border transition relative ${a.type === "danger"
+                            ? "bg-red-50/80 border-red-200 text-red-900"
+                            : "bg-amber-50/80 border-amber-200 text-amber-900"
+                            }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-black uppercase tracking-wide">
+                              {a.title}
+                            </span>
+                            <button
+                              onClick={() => handleDismissAnomaly(a.id)}
+                              title="Đã xử lý / Bỏ qua cảnh báo"
+                              className="text-slate-400 hover:text-slate-700 p-0.5"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                          <p className="text-xs mt-1 font-medium leading-relaxed opacity-90">
+                            {a.desc}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-center">
+                      <CheckCircle2 size={24} className="text-green-500 mx-auto mb-1.5" />
+                      <p className="text-xs font-semibold text-slate-600">
+                        Không có bất thường tác chiến nào.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Gợi ý cân bằng nguồn lực */}
+                <div className="pt-2">
+                  <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                    Gợi ý phân bổ lực lượng
+                  </p>
+                  {suggestions.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {suggestions.map((s) => (
+                        <div
+                          key={s.id}
+                          className={`p-3.5 rounded-2xl border ${s.type === "danger"
+                            ? "bg-red-50/60 border-red-200 text-red-900"
+                            : "bg-blue-50/60 border-blue-200 text-blue-900"
+                            }`}
+                        >
+                          <span className="text-xs font-black uppercase tracking-wide block">
+                            {s.title}
+                          </span>
+                          <p className="text-xs mt-1 font-medium leading-relaxed opacity-90">
+                            {s.desc}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 text-center">
+                      <p className="text-xs text-slate-500 italic">
+                        Nguồn lực tại các vùng đang được cân đối tốt.
+                      </p>
+                    </div>
                   )}
                 </div>
               </div>
 
-              <div className="w-full sm:w-auto min-w-[180px]">
-                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                  Trạng thái
-                </label>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 bg-slate-50 focus:bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
-                >
-                  <option value="ALL">Tất cả trạng thái</option>
-                  <option value="READY">🟢 Sẵn sàng / Rảnh</option>
-                  <option value="MOVING">🔵 Đang di chuyển</option>
-                  <option value="RESCUING">🟠 Đang cứu hộ</option>
-                  <option value="NEEDS_HELP">🔴 Cần hỗ trợ khẩn</option>
-                  <option value="OFF_DUTY">⚫ Tạm dừng / Nghỉ ca</option>
-                </select>
-              </div>
-
-              <div className="w-full sm:w-auto min-w-[180px]">
-                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                  Chuyên môn
-                </label>
-                <select
-                  value={specialtyFilter}
-                  onChange={(e) => setSpecialtyFilter(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 bg-slate-50 focus:bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
-                >
-                  <option value="ALL">Tất cả chuyên môn</option>
-                  <option value="SEARCH_RESCUE">🛟 Tìm kiếm & Cứu nạn</option>
-                  <option value="MEDICAL">🚑 Y tế cấp cứu</option>
-                  <option value="LOGISTICS">📦 Hậu cần & Tiếp tế</option>
-                  <option value="COMMAND">🛡️ Chỉ huy tác chiến</option>
-                </select>
-              </div>
-
-              {(searchQuery || statusFilter !== "ALL" || specialtyFilter !== "ALL") && (
-                <button
-                  onClick={() => {
-                    setSearchQuery("");
-                    setStatusFilter("ALL");
-                    setSpecialtyFilter("ALL");
-                  }}
-                  className="mt-auto px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 rounded-xl transition"
-                >
-                  Đặt lại lọc
-                </button>
-              )}
+              <button
+                onClick={() => setShowAIAssignment(true)}
+                className="mt-4 w-full bg-slate-900 hover:bg-slate-800 text-white py-3.5 rounded-2xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition"
+              >
+                <Zap size={16} className="text-amber-400" />
+                Mở Tự động Điều phối AI
+              </button>
             </div>
           )}
-
-          {/* ── KHU VỰC BẢN ĐỒ TÁC CHIẾN & CẢNH BÁO ── */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-            {/* Bản đồ định vị GPS */}
-            <div
-              className={`bg-white rounded-card shadow-sm border border-slate-200 overflow-hidden flex flex-col transition-all duration-300 ${
-                mapExpanded ? "lg:col-span-3 h-[700px]" : "lg:col-span-2 h-[560px]"
-              }`}
-            >
-              {/* Header điều khiển bản đồ */}
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-white flex-wrap gap-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-2.5 h-2.5 rounded-full bg-brand"></div>
-                  <h2 className="font-bold text-slate-900 text-sm">
-                    Bản đồ Vị trí trực tiếp
-                  </h2>
-                  <span className="text-xs text-slate-400">
-                    ({rescuers.filter((r) => r.computed.hasGps).length}/{rescuers.length} đội phát GPS)
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 flex-1 max-w-md justify-end">
-                  {/* Ô tìm kiếm địa điểm bản đồ */}
-                  <form onSubmit={handleSearchMap} className="flex flex-1 max-w-xs">
-                    <input
-                      type="text"
-                      placeholder="Tìm địa điểm (Đà Nẵng, Huế...)..."
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded-l-xl text-xs outline-none focus:border-blue-500"
-                      value={searchMapQuery}
-                      onChange={(e) => setSearchMapQuery(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      disabled={searchMapLoading}
-                      className="bg-slate-800 text-white px-3 py-1.5 rounded-r-xl text-xs font-bold hover:bg-slate-900 disabled:opacity-50"
-                    >
-                      {searchMapLoading ? "..." : "TÌM"}
-                    </button>
-                  </form>
-
-                  {/* Nút FitBounds */}
-                  <button
-                    onClick={handleFitBoundsAll}
-                    title="Căn bản đồ bao quát tất cả lực lượng"
-                    className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition text-xs font-bold flex items-center gap-1 shrink-0"
-                  >
-                    <Crosshair size={15} />
-                    <span className="hidden sm:inline">Bao quát</span>
-                  </button>
-
-                  {/* Nút Mở rộng bản đồ */}
-                  <button
-                    onClick={() => setMapExpanded(!mapExpanded)}
-                    title={mapExpanded ? "Thu gọn bản đồ" : "Mở rộng bản đồ"}
-                    className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition shrink-0"
-                  >
-                    {mapExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Khung bản đồ Leaflet */}
-              <div className="flex-1 w-full relative">
-                <MapContainer
-                  center={mapCenter || [16.0544, 108.2022]}
-                  zoom={mapZoom}
-                  style={{ height: "100%", width: "100%", position: "absolute", inset: 0 }}
-                >
-                  <MapController center={mapCenter} zoom={mapZoom} bounds={mapBounds} />
-                  <TileLayer
-                    attribution='&copy; <a href="https://maps.google.com">Google Maps</a>'
-                    url="https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
-                    subdomains={['mt0', 'mt1', 'mt2', 'mt3']}
-                    maxZoom={20}
-                  />
-
-                  {/* Vòng tròn các Vùng sự cố (Zones) */}
-                  {zones.map((z) => {
-                    const lat = parseFloat(z.location_lat);
-                    const lng = parseFloat(z.location_lng);
-                    if (isNaN(lat) || isNaN(lng)) return null;
-
-                    const isCritical = z.severity === "CRITICAL";
-                    const strokeColor = isCritical ? "#DC2626" : z.status === "ACTIVE" ? "#EA580C" : "#2563EB";
-
-                    return (
-                      <Circle
-                        key={`zone-${z.id}`}
-                        center={[lat, lng]}
-                        radius={2500} // Bán kính 2.5km
-                        pathOptions={{
-                          color: strokeColor,
-                          fillColor: strokeColor,
-                          fillOpacity: 0.12,
-                          weight: 2,
-                        }}
-                      >
-                        <Popup>
-                          <div className="p-1 max-w-[220px]">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Khu vực sự cố
-                            </span>
-                            <h4 className="font-bold text-slate-900 text-sm mt-0.5">{z.name}</h4>
-                            <div className="flex items-center gap-2 mt-2 text-xs">
-                              <span className={`px-2 py-0.5 rounded font-bold ${isCritical ? "bg-red-100 text-red-700" : "bg-orange-100 text-orange-700"}`}>
-                                {z.severity}
-                              </span>
-                              <span className="text-slate-600">Nạn nhân: <b>{z.people_affected || 0}</b></span>
-                            </div>
-                          </div>
-                        </Popup>
-                      </Circle>
-                    );
-                  })}
-
-                  {/* Marker Tín hiệu SOS */}
-                  {sosSignals.map((sos) => {
-                    const sLat = parseFloat(sos.location_lat);
-                    const sLng = parseFloat(sos.location_lng);
-                    if (isNaN(sLat) || isNaN(sLng)) return null;
-
-                    return (
-                      <Marker
-                        key={`sos-${sos.id}`}
-                        position={[sLat, sLng]}
-                        icon={createSosDivIcon()}
-                      >
-                        <Popup>
-                          <div className="p-1 max-w-[240px]">
-                            <div className="flex items-center gap-1.5 text-red-600 font-bold text-xs uppercase mb-1">
-                              <Flame size={14} /> Tín hiệu SOS
-                            </div>
-                            <h4 className="font-bold text-slate-900 text-sm">
-                              {sos.emergency_type || "Cứu nạn khẩn cấp"}
-                            </h4>
-                            <p className="text-xs text-slate-600 mt-1">
-                              Người gửi: <b>{sos.citizen_name || "Người dân"}</b> ({sos.phone_number || "Không có SĐT"})
-                            </p>
-                            <p className="text-xs text-slate-500 mt-1 bg-slate-50 p-1.5 rounded">
-                              {sos.note || "Không có ghi chú thêm."}
-                            </p>
-                          </div>
-                        </Popup>
-                      </Marker>
-                    );
-                  })}
-
-                  {/* Marker Các Đội cứu hộ */}
-                  {rescuers.map((team) => {
-                    if (!team.computed.hasGps || !team.computed.lat || !team.computed.lng) return null;
-                    const profile = team.rescuer_profile || {};
-
-                    return (
-                      <Marker
-                        key={`team-${team.id}`}
-                        position={[team.computed.lat, team.computed.lng]}
-                        icon={createRescuerDivIcon(
-                          team.computed.status,
-                          profile.specialty,
-                          profile.unit_name || team.full_name
-                        )}
-                      >
-                        <Popup>
-                          <div className="p-2 min-w-[240px]">
-                            <div className="flex items-center justify-between gap-2 border-b pb-2 mb-2">
-                              <div>
-                                <h3 className="font-black text-slate-900 text-sm">
-                                  {profile.unit_name || team.full_name}
-                                </h3>
-                                <p className="text-xs text-slate-500">
-                                  Chỉ huy: {team.full_name}
-                                </p>
-                              </div>
-                              <span
-                                className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                                  team.computed.status === "CẦN HỖ TRỢ"
-                                    ? "bg-red-100 text-red-700"
-                                    : team.computed.status === "ĐANG CỨU HỘ"
-                                    ? "bg-amber-100 text-amber-700"
-                                    : team.computed.status === "ĐANG DI CHUYỂN"
-                                    ? "bg-blue-100 text-blue-700"
-                                    : "bg-green-100 text-green-700"
-                                }`}
-                              >
-                                {team.computed.status}
-                              </span>
-                            </div>
-
-                            <div className="space-y-1 text-xs text-slate-600">
-                              <p>
-                                🎯 Chuyên môn: <b>{SPECIALTY_LABELS[profile.specialty] || "Cứu hộ tổng hợp"}</b>
-                              </p>
-                              <p>
-                                📍 Vùng phụ trách: <b>{team.computed.assignedZoneName ? `Vùng ${team.computed.assignedZoneName}` : "Chưa có"}</b>
-                              </p>
-                              <p>
-                                📞 Số điện thoại: <b>{team.phone || "Chưa cập nhật"}</b>
-                              </p>
-                              {team.computed.anomalies?.length > 0 && (
-                                <p className="text-red-600 font-bold bg-red-50 p-1.5 rounded mt-2">
-                                  ⚠️ {team.computed.anomalies.join(", ")}
-                                </p>
-                              )}
-                            </div>
-
-                            {/* Nút thao tác từ popup */}
-                            <div className="mt-3 flex items-center gap-2">
-                              <button
-                                onClick={() => setSelectedDetailTeam(team)}
-                                className="flex-1 bg-slate-800 hover:bg-slate-900 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
-                              >
-                                <Eye size={13} />
-                                <span>Chi tiết đội</span>
-                              </button>
-                              {team.computed.status === "SẴN SÀNG" && (
-                                <button
-                                  onClick={() => setAssigningTeam(team)}
-                                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
-                                >
-                                  <UserPlus size={13} />
-                                  <span>Giao việc</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </Popup>
-                      </Marker>
-                    );
-                  })}
-
-                  {/* Chú giải trạng thái trên bản đồ - đặt trong MapContainer để popup (z-1000) đè lên trên */}
-                  <div
-                    onMouseDown={(e) => e.stopPropagation()}
-                    className="absolute bottom-4 left-4 z-[450] bg-white/95 backdrop-blur-sm p-3 rounded-2xl border border-slate-200 shadow-lg text-[11px] font-semibold space-y-1.5 pointer-events-auto"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-green-600"></span>
-                      <span>Sẵn sàng / Rảnh</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-blue-600"></span>
-                      <span>Đang di chuyển</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-amber-600"></span>
-                      <span>Đang cứu hộ</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-red-600 animate-pulse"></span>
-                      <span>Cần hỗ trợ khẩn / SOS</span>
-                    </div>
-                  </div>
-                </MapContainer>
-              </div>
-            </div>
-
-            {/* Cột Cảnh báo Tác chiến & Gợi ý Điều phối */}
-            {!mapExpanded && (
-              <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex flex-col h-[560px]">
-                <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
-                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                    <AlertTriangle className="text-amber-500" size={20} />
-                    Cảnh báo & Điều phối
-                  </h2>
-                  <span className="text-xs font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">
-                    {activeAnomalies.length} cảnh báo
-                  </span>
-                </div>
-
-                <div className="space-y-4 flex-1 overflow-y-auto pr-1">
-                  {/* Bất thường GPS / Tác chiến */}
-                  <div>
-                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-                      Bất thường phát hiện
-                    </p>
-                    {activeAnomalies.length > 0 ? (
-                      <div className="space-y-2.5">
-                        {activeAnomalies.map((a) => (
-                          <div
-                            key={a.id}
-                            className={`p-3.5 rounded-2xl border transition relative ${
-                              a.type === "danger"
-                                ? "bg-red-50/80 border-red-200 text-red-900"
-                                : "bg-amber-50/80 border-amber-200 text-amber-900"
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="text-xs font-black uppercase tracking-wide">
-                                {a.title}
-                              </span>
-                              <button
-                                onClick={() => handleDismissAnomaly(a.id)}
-                                title="Đã xử lý / Bỏ qua cảnh báo"
-                                className="text-slate-400 hover:text-slate-700 p-0.5"
-                              >
-                                <X size={14} />
-                              </button>
-                            </div>
-                            <p className="text-xs mt-1 font-medium leading-relaxed opacity-90">
-                              {a.desc}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-center">
-                        <CheckCircle2 size={24} className="text-green-500 mx-auto mb-1.5" />
-                        <p className="text-xs font-semibold text-slate-600">
-                          Không có bất thường tác chiến nào.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Gợi ý cân bằng nguồn lực */}
-                  <div className="pt-2">
-                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-                      Gợi ý phân bổ lực lượng
-                    </p>
-                    {suggestions.length > 0 ? (
-                      <div className="space-y-2.5">
-                        {suggestions.map((s) => (
-                          <div
-                            key={s.id}
-                            className={`p-3.5 rounded-2xl border ${
-                              s.type === "danger"
-                                ? "bg-red-50/60 border-red-200 text-red-900"
-                                : "bg-blue-50/60 border-blue-200 text-blue-900"
-                            }`}
-                          >
-                            <span className="text-xs font-black uppercase tracking-wide block">
-                              {s.title}
-                            </span>
-                            <p className="text-xs mt-1 font-medium leading-relaxed opacity-90">
-                              {s.desc}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 text-center">
-                        <p className="text-xs text-slate-500 italic">
-                          Nguồn lực tại các vùng đang được cân đối tốt.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setShowAIAssignment(true)}
-                  className="mt-4 w-full bg-slate-900 hover:bg-slate-800 text-white py-3.5 rounded-2xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition"
-                >
-                  <Zap size={16} className="text-amber-400" />
-                  Mở Tự động Điều phối AI
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* ── DANH SÁCH CÁC ĐỘI CỨU TRỢ ── */}
-          <div className="space-y-4 pt-4">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-              <div>
-                <h2 className="text-2xl font-black text-slate-900">
-                  Danh sách Lực lượng Cứu trợ
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Hiển thị {filteredRescuers.length} / {rescuers.length} đội theo bộ lọc
-                </p>
-              </div>
-            </div>
-
-            {loading ? (
-              <div className="bg-white p-12 rounded-3xl border border-slate-200 text-center">
-                <RefreshCw size={28} className="animate-spin text-blue-600 mx-auto mb-3" />
-                <p className="text-sm font-bold text-slate-600">Đang tải dữ liệu lực lượng cứu trợ...</p>
-              </div>
-            ) : filteredRescuers.length === 0 ? (
-              <div className="bg-white p-12 rounded-3xl border border-slate-200 text-center">
-                <Users size={36} className="text-slate-300 mx-auto mb-3" />
-                <h3 className="text-base font-bold text-slate-700">Không tìm thấy đội cứu trợ nào</h3>
-                <p className="text-xs text-slate-400 mt-1">
-                  Hãy thử thay đổi từ khóa tìm kiếm hoặc đặt lại bộ lọc.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredRescuers.map((team) => (
-                  <TeamCard
-                    key={team.id}
-                    team={team}
-                    onLocate={() => handleLocateTeam(team)}
-                    onQuickAssign={() => setAssigningTeam(team)}
-                    onViewDetail={() => setSelectedDetailTeam(team)}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
         </div>
+
+        {/* ── DANH SÁCH CÁC ĐỘI CỨU TRỢ ── */}
+        <div className="space-y-4 pt-4">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <h2 className="text-2xl font-black text-slate-900">
+                Danh sách Lực lượng Cứu trợ
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Hiển thị {filteredRescuers.length} / {rescuers.length} đội theo bộ lọc
+              </p>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="bg-white p-12 rounded-3xl border border-slate-200 text-center">
+              <RefreshCw size={28} className="animate-spin text-blue-600 mx-auto mb-3" />
+              <p className="text-sm font-bold text-slate-600">Đang tải dữ liệu lực lượng cứu trợ...</p>
+            </div>
+          ) : filteredRescuers.length === 0 ? (
+            <div className="bg-white p-12 rounded-3xl border border-slate-200 text-center">
+              <Users size={36} className="text-slate-300 mx-auto mb-3" />
+              <h3 className="text-base font-bold text-slate-700">Không tìm thấy đội cứu trợ nào</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Hãy thử thay đổi từ khóa tìm kiếm hoặc đặt lại bộ lọc.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredRescuers.map((team) => (
+                <TeamCard
+                  key={team.id}
+                  team={team}
+                  onLocate={() => handleLocateTeam(team)}
+                  onQuickAssign={() => setAssigningTeam(team)}
+                  onViewDetail={() => setSelectedDetailTeam(team)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* ── MODAL GIAO NHIỆM VỤ TRỰC TIẾP ── */}
       {assigningTeam && (
@@ -1356,13 +1351,12 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
   return (
     <>
       <div
-        className={`bg-white rounded-2xl shadow-sm border p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-6 transition-all hover:shadow-md ${
-          isNeedsHelp
-            ? "border-red-400 bg-red-50/20 shadow-red-100 ring-2 ring-red-400/30"
-            : computed.anomalies?.length > 0
+        className={`bg-white rounded-2xl shadow-sm border p-5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-6 transition-all hover:shadow-md ${isNeedsHelp
+          ? "border-red-400 bg-red-50/20 shadow-red-100 ring-2 ring-red-400/30"
+          : computed.anomalies?.length > 0
             ? "border-amber-300 bg-amber-50/10"
             : "border-slate-200"
-        }`}
+          }`}
       >
         {/* Nhóm thông tin cốt lõi */}
         <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
@@ -1370,17 +1364,16 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
           <div className="lg:col-span-2">
             <div className="flex items-center gap-2 mb-1">
               <span
-                className={`text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wider ${
-                  computed.status === "CẦN HỖ TRỢ"
-                    ? "bg-red-600 text-white animate-pulse"
-                    : computed.status === "ĐANG CỨU HỘ"
+                className={`text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wider ${computed.status === "CẦN HỖ TRỢ"
+                  ? "bg-red-600 text-white animate-pulse"
+                  : computed.status === "ĐANG CỨU HỘ"
                     ? "bg-amber-100 text-amber-800"
                     : computed.status === "ĐANG DI CHUYỂN"
-                    ? "bg-blue-100 text-blue-800"
-                    : computed.status === "SẴN SÀNG"
-                    ? "bg-green-100 text-green-800"
-                    : "bg-slate-100 text-slate-600"
-                }`}
+                      ? "bg-blue-100 text-blue-800"
+                      : computed.status === "SẴN SÀNG"
+                        ? "bg-green-100 text-green-800"
+                        : "bg-slate-100 text-slate-600"
+                  }`}
               >
                 {computed.status}
               </span>
@@ -1435,14 +1428,26 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
             </span>
             {computed.hasGps ? (
               <div className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
-                <span className="w-2 h-2 rounded-full bg-green-500"></span>
+                <span className="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
                 <span>{computed.lat.toFixed(4)}, {computed.lng.toFixed(4)}</span>
+                <button
+                  type="button"
+                  onClick={onLocate}
+                  title="Xem vị trí trên bản đồ"
+                  className="p-1 rounded-md text-blue-600 hover:bg-blue-50 hover:text-blue-700 transition cursor-pointer"
+                >
+                  <Crosshair size={14} />
+                </button>
               </div>
             ) : (
               <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded">
                 Chưa có GPS
               </span>
             )}
+            <p className="text-[11px] text-slate-500 mt-1 flex items-start gap-1 leading-snug">
+              <MapPin size={11} className="text-slate-400 shrink-0 mt-0.5" />
+              <span>{team.address || "Chưa cập nhật địa chỉ"}</span>
+            </p>
           </div>
 
           {/* Cấp bậc & Cảnh báo */}
@@ -1465,45 +1470,50 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
           </div>
         </div>
 
-        {/* Nút hành động thao tác nhanh */}
-        <div className="flex items-center gap-2 shrink-0 w-full xl:w-auto justify-end border-t xl:border-t-0 pt-3 xl:pt-0 border-slate-100">
-          <button
-            onClick={onViewDetail}
-            title="Xem chi tiết hồ sơ & năng lực đội"
-            className="flex items-center gap-1 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition"
-          >
-            <Eye size={14} />
-            <span>Chi tiết</span>
-          </button>
-
-          {computed.hasGps && (
-            <button
-              onClick={onLocate}
-              title="Xem vị trí trên bản đồ"
-              className="flex items-center gap-1 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold transition"
-            >
-              <Navigation size={14} />
-              <span>Định vị</span>
-            </button>
-          )}
-
-          {computed.status === "SẴN SÀNG" && (
-            <button
-              onClick={onQuickAssign}
-              className="flex items-center gap-1 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm"
-            >
-              <UserPlus size={14} />
-              <span>Giao việc</span>
-            </button>
-          )}
-
-          <button
-            onClick={handleOpenHistory}
-            className="flex items-center gap-1 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
-          >
-            <Clock size={14} />
-            <span>Lịch sử</span>
-          </button>
+        {/* Menu thao tác 3 chấm */}
+        <div className="flex items-center shrink-0 w-full xl:w-auto justify-end border-t xl:border-t-0 pt-3 xl:pt-0 border-slate-100">
+          <ActionMenu
+            menuWidthClass="w-44"
+            items={[
+              {
+                key: "detail",
+                label: "Chi tiết",
+                icon: <Eye size={14} />,
+                onClick: onViewDetail,
+                className: "text-[#005FAF] hover:bg-blue-50",
+              },
+              ...(computed.hasGps
+                ? [
+                  {
+                    key: "locate",
+                    label: "Định vị",
+                    icon: <Navigation size={14} />,
+                    onClick: onLocate,
+                    className: "text-blue-700 hover:bg-blue-50",
+                  },
+                ]
+                : []),
+              ...(computed.status === "SẴN SÀNG"
+                ? [
+                  {
+                    key: "assign",
+                    label: "Giao việc",
+                    icon: <UserPlus size={14} />,
+                    onClick: onQuickAssign,
+                    className: "text-emerald-700 hover:bg-emerald-50",
+                  },
+                ]
+                : []),
+              {
+                key: "history",
+                label: "Lịch sử",
+                icon: <Clock size={14} />,
+                onClick: handleOpenHistory,
+                dividerBefore: true,
+                className: "text-slate-700 hover:bg-slate-50",
+              },
+            ] as ActionMenuItem[]}
+          />
         </div>
       </div>
 
@@ -1582,13 +1592,12 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
                           </td>
                           <td className="p-3.5">
                             <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                isComplete
-                                  ? "bg-green-100 text-green-700"
-                                  : isCancelled
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${isComplete
+                                ? "bg-green-100 text-green-700"
+                                : isCancelled
                                   ? "bg-slate-100 text-slate-600"
                                   : "bg-blue-100 text-blue-700"
-                              }`}
+                                }`}
                             >
                               {item.status || "ĐANG XỬ LÝ"}
                             </span>
@@ -1597,8 +1606,8 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
                             {item.completed_at
                               ? new Date(item.completed_at).toLocaleString("vi-VN")
                               : item.joined_at
-                              ? `Bắt đầu: ${new Date(item.joined_at).toLocaleDateString("vi-VN")}`
-                              : "N/A"}
+                                ? `Bắt đầu: ${new Date(item.joined_at).toLocaleDateString("vi-VN")}`
+                                : "N/A"}
                           </td>
                         </tr>
                       );

@@ -73,7 +73,6 @@ export default function SOSAll() {
 
   // Modal
   const [selectedSosId, setSelectedSosId] = useState<string | null>(null);
-
   const mounted = useRef(false);
 
   const fetchData = async () => {
@@ -170,7 +169,7 @@ export default function SOSAll() {
         (!s.verification_status || s.verification_status === "UNVERIFIED" || s.verification_status === "CHECKING")
     ).length;
     const critical = sosList.filter(
-      (s) => s.severity === "CRITICAL" || s.emergency_type === "CRITICAL"
+      (s) => s.status !== "RESOLVED" && s.status !== "CANCELLED" && (s.people_count || 1) >= 3
     ).length;
     const inProgress = sosList.filter(
       (s) => s.status === "IN_PROGRESS" || s.status === "ACKNOWLEDGED"
@@ -314,15 +313,16 @@ export default function SOSAll() {
 
             {/* Severity Filter */}
             <select
-              value={severityFilter}
-              onChange={(e) => setSeverityFilter(e.target.value)}
-              className="input-field text-sm md:w-36"
+              value={emergencyFilter}
+              onChange={(e) => setEmergencyFilter(e.target.value)}
+              className="input-field text-sm md:w-40"
             >
-              <option value="ALL">Mức độ nguy hại</option>
-              <option value="CRITICAL">Khẩn cấp</option>
-              <option value="HIGH">Cao</option>
-              <option value="MEDIUM">Trung bình</option>
-              <option value="LOW">Thấp</option>
+              <option value="ALL">Mọi loại khẩn cấp</option>
+              <option value="RESCUE">Cứu người</option>
+              <option value="MEDICAL">Y tế</option>
+              <option value="FOOD">Thực phẩm</option>
+              <option value="FIRE">Hỏa hoạn</option>
+              <option value="OTHER">Khác</option>
             </select>
           </div>
 
@@ -382,15 +382,18 @@ export default function SOSAll() {
                       <span className={`badge border text-[11px] ${vConfig.bg}`}>
                         {vConfig.label}
                       </span>
+                      <span className="badge border text-[11px] bg-slate-50 text-slate-700 border-slate-200">
+                        {eType.icon} {eType.label}
+                      </span>
                       <span className="text-xs text-slate-400 flex items-center gap-1">
                         <Clock className="w-3 h-3" />
                         {item.sent_at
                           ? new Date(item.sent_at).toLocaleString("vi-VN", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                              day: "2-digit",
-                              month: "2-digit",
-                            })
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            day: "2-digit",
+                            month: "2-digit",
+                          })
                           : "—"}
                       </span>
                     </div>

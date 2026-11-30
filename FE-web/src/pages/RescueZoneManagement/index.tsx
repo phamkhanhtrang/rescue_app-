@@ -35,6 +35,7 @@ import {
   RefreshCw,
   ArrowRight,
   FolderInput,
+  MoreVertical,
 } from "lucide-react";
 import { MdOutlineLocationOn, MdOutlineCrisisAlert } from "react-icons/md";
 
@@ -49,9 +50,9 @@ L.Icon.Default.mergeOptions({
 // Bảng màu mức độ nguy hiểm
 const SEVERITY_COLORS: Record<string, { hex: string; bg: string; text: string; label: string }> = {
   CRITICAL: { hex: "#DC2626", bg: "bg-red-50", text: "text-red-700", label: "🔴 Nguy hiểm" },
-  HIGH:     { hex: "#EA580C", bg: "bg-orange-50", text: "text-orange-700", label: "🟠 Khẩn cấp" },
-  MEDIUM:   { hex: "#2563EB", bg: "bg-blue-50", text: "text-blue-700", label: "🔵 Trung bình" },
-  LOW:      { hex: "#16A34A", bg: "bg-green-50", text: "text-green-700", label: "🟢 Thấp" },
+  HIGH: { hex: "#EA580C", bg: "bg-orange-50", text: "text-orange-700", label: "🟠 Khẩn cấp" },
+  MEDIUM: { hex: "#2563EB", bg: "bg-blue-50", text: "text-blue-700", label: "🔵 Trung bình" },
+  LOW: { hex: "#16A34A", bg: "bg-green-50", text: "text-green-700", label: "🟢 Thấp" },
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -146,6 +147,53 @@ export default function RescueZoneManagementPage() {
   const [activeTab, setActiveTab] = useState<"ACTIVE" | "ALL" | "SINGLE" | "RESOLVED">("ACTIVE");
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Menu thao tác 3 chấm trong bảng
+  const [openMenu, setOpenMenu] = useState<{
+    id: string;
+    top: number;
+    right: number;
+    openUp: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const closeMenu = () => setOpenMenu(null);
+    const handleMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-action-menu]")) return;
+      closeMenu();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeMenu();
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", closeMenu, true);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [openMenu]);
+
+  const toggleActionMenu = (menuId: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (openMenu?.id === menuId) {
+      setOpenMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const openUp = window.innerHeight - rect.bottom < 220;
+    setOpenMenu({
+      id: menuId,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      right: window.innerWidth - rect.right,
+      openUp,
+    });
+  };
+
   // Map state
   const mapRef = useRef<HTMLDivElement>(null);
   const [isMapExpanded, setIsMapExpanded] = useState(true);
@@ -233,29 +281,29 @@ export default function RescueZoneManagementPage() {
       const labels = ['vùng', 'SOS', 'nhiệm vụ', 'yêu cầu hỗ trợ'];
       const failures = new Map<number, string>();
       const applyData = () => {
-      if (!mounted.current) return;
-      const rawZones = lastResponses.current.zones || [];
-      const rawSos = lastResponses.current.sos || [];
-      const rawMissions = lastResponses.current.missions || [];
+        if (!mounted.current) return;
+        const rawZones = lastResponses.current.zones || [];
+        const rawSos = lastResponses.current.sos || [];
+        const rawMissions = lastResponses.current.missions || [];
 
-      // Tính toán số nhiệm vụ đang hoạt động tại từng zone
-      const zonesWithMissions = rawZones.map((z: any) => {
-        const activeMissions = rawMissions.filter(
-          (m: any) =>
-            m.zone === z.id &&
-            ["PENDING_ACCEPTANCE", "ACCEPTED", "ACTIVE", "ON_MY_WAY", "NEEDS_HELP"].includes(m.status),
-        );
-        return {
-          ...z,
-          missionCount: activeMissions.length,
-        };
-      });
+        // Tính toán số nhiệm vụ đang hoạt động tại từng zone
+        const zonesWithMissions = rawZones.map((z: any) => {
+          const activeMissions = rawMissions.filter(
+            (m: any) =>
+              m.zone === z.id &&
+              ["PENDING_ACCEPTANCE", "ACCEPTED", "ACTIVE", "ON_MY_WAY", "NEEDS_HELP"].includes(m.status),
+          );
+          return {
+            ...z,
+            missionCount: activeMissions.length,
+          };
+        });
 
-      setZones(zonesWithMissions);
-      setSosList(rawSos);
-      setMissionsList(rawMissions);
-      setSupportRequests(lastResponses.current.support || []);
-      setLoadError(failures.size ? `Không cập nhật được ${[...failures.values()].join('; ')}.` : '');
+        setZones(zonesWithMissions);
+        setSosList(rawSos);
+        setMissionsList(rawMissions);
+        setSupportRequests(lastResponses.current.support || []);
+        setLoadError(failures.size ? `Không cập nhật được ${[...failures.values()].join('; ')}.` : '');
       };
       await Promise.all(requests.map(async (request, index) => {
         try {
@@ -792,775 +840,795 @@ export default function RescueZoneManagementPage() {
           </div>
         </div>
 
-          {/* Metric Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            <MetricCard
-              label="SOS KHẨN HÔM NAY"
-              val={sosToday}
-              sub={`Trend: ${sosTrend}% so với hôm qua`}
-              color="#B7131A"
-            />
-            <MetricCard
-              label="TỔNG KHU VỰC"
-              val={zones.length}
-              sub={
-                newZonesToday > 0 ? `+${newZonesToday} mới trong ngày` : "Cập nhật thời gian thực"
-              }
-              color="#005FAF"
-            />
-            <MetricCard
-              label="SOS ĐƠN LẺ CHƯA VÀO VÙNG"
-              val={singleSos.length}
-              sub="Cần gộp vào vùng hoặc giao đội"
-              color="#D97706"
-            />
-            <MetricCard
-              label="VÙNG ĐANG HOẠT ĐỘNG"
-              val={activeWithSos.length}
-              sub={`${resolvedZones.length} vùng đã hoàn thành`}
-              color="#16A34A"
-            />
-          </div>
+        {/* Metric Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <MetricCard
+            label="SOS KHẨN HÔM NAY"
+            val={sosToday}
+            sub={`Trend: ${sosTrend}% so với hôm qua`}
+            color="#B7131A"
+          />
+          <MetricCard
+            label="TỔNG KHU VỰC"
+            val={zones.length}
+            sub={
+              newZonesToday > 0 ? `+${newZonesToday} mới trong ngày` : "Cập nhật thời gian thực"
+            }
+            color="#005FAF"
+          />
+          <MetricCard
+            label="SOS ĐƠN LẺ CHƯA VÀO VÙNG"
+            val={singleSos.length}
+            sub="Cần gộp vào vùng hoặc giao đội"
+            color="#D97706"
+          />
+          <MetricCard
+            label="VÙNG ĐANG HOẠT ĐỘNG"
+            val={activeWithSos.length}
+            sub={`${resolvedZones.length} vùng đã hoàn thành`}
+            color="#16A34A"
+          />
+        </div>
 
-          {/* ══════════════════════════════════════════════════════════════════════
+        {/* ══════════════════════════════════════════════════════════════════════
               BẢN ĐỒ TỔNG QUAN VÙNG CỨU HỘ & ĐIỂM SOS (INTERACTIVE OVERVIEW MAP)
               ══════════════════════════════════════════════════════════════════════ */}
-          <div
-            ref={mapRef}
-            className="bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-hidden transition-all duration-300"
-          >
-            {/* Map Top Bar */}
-            <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-50/70">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold shrink-0">
-                  <MapPin className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-black text-slate-900 flex flex-wrap items-center gap-2">
-                    <span>Bản đồ Vùng Cứu hộ & Điểm SOS</span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                      {mapZones.length} vùng hiển thị
+        <div
+          ref={mapRef}
+          className="bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-hidden transition-all duration-300"
+        >
+          {/* Map Top Bar */}
+          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-50/70">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold shrink-0">
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-black text-slate-900 flex flex-wrap items-center gap-2">
+                  <span>Bản đồ Vùng Cứu hộ & Điểm SOS</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                    {mapZones.length} vùng hiển thị
+                  </span>
+                  {showSingleOnMap && mapSingleSos.length > 0 && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                      {mapSingleSos.length} SOS đơn lẻ
                     </span>
-                    {showSingleOnMap && mapSingleSos.length > 0 && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                        {mapSingleSos.length} SOS đơn lẻ
-                      </span>
-                    )}
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Nhấp vào Vùng hoặc Điểm SOS để xem nhanh thông tin và thực hiện điều phối
-                  </p>
-                </div>
-              </div>
-
-              {/* Map Controls */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  onClick={() => setShowSingleOnMap(!showSingleOnMap)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    showSingleOnMap
-                      ? "bg-amber-100 text-amber-800 border border-amber-300"
-                      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
-                  }`}
-                  title="Bật/Tắt hiển thị các điểm SOS đơn lẻ chưa thuộc vùng"
-                >
-                  {showSingleOnMap ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                  <span>SOS đơn lẻ</span>
-                </button>
-
-                <button
-                  onClick={() => setShowResolvedOnMap(!showResolvedOnMap)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    showResolvedOnMap
-                      ? "bg-slate-800 text-white"
-                      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
-                  }`}
-                  title="Bật/Tắt hiển thị các vùng đã giải quyết (RESOLVED)"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Vùng đã đóng</span>
-                </button>
-
-                <button
-                  onClick={handleFitBounds}
-                  className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-                  title="Căn chỉnh thu phóng vừa toàn bộ các điểm trên bản đồ"
-                >
-                  <Compass className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Toàn cảnh</span>
-                </button>
-
-                <button
-                  onClick={() => setIsMapExpanded(!isMapExpanded)}
-                  className="p-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
-                  title={isMapExpanded ? "Thu nhỏ bản đồ" : "Mở rộng bản đồ"}
-                >
-                  {isMapExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                </button>
+                  )}
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Nhấp vào Vùng hoặc Điểm SOS để xem nhanh thông tin và thực hiện điều phối
+                </p>
               </div>
             </div>
 
-            {/* Sub-bar: Bộ 4 nút thao tác gắn liền với bản đồ */}
-            <div className="px-4 sm:px-5 py-3 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Công cụ quản trị vùng:</span>
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  onClick={() => openMoveSosModal()}
-                  className="bg-[#005FAF] hover:bg-blue-700 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-                  title="Gộp một hoặc nhiều tín hiệu SOS đơn lẻ vào một vùng cứu hộ"
-                >
-                  <FolderInput className="w-3.5 h-3.5" />
-                  <span>Gộp SOS vào vùng</span>
-                </button>
-
-                <button
-                  onClick={() => openMergeModal()}
-                  className="bg-slate-900 hover:bg-slate-800 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-                  title="Gộp các vùng cứu hộ vào một vùng"
-                >
-                  <Merge className="w-3.5 h-3.5" />
-                  <span>Gộp vùng</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    const activeWithSosList = zones.filter((z) => (z.sos_count || 0) > 0);
-                    if (activeWithSosList.length === 0) {
-                      alert("Không có vùng nào đang chứa tín hiệu SOS để tách.");
-                      return;
-                    }
-                    openDetachModal(activeWithSosList[0]);
-                  }}
-                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-                  title="Tách các tín hiệu SOS ra khỏi vùng"
-                >
-                  <Scissors className="w-3.5 h-3.5" />
-                  <span>Tách SOS</span>
-                </button>
-
-                <button
-                  onClick={() => setShowCreateModal(true)}
-                  className="bg-[#B7131A] hover:bg-red-700 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm shadow-red-900/10 cursor-pointer"
-                  title="Tạo khu vực cứu hộ mới"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Thêm khu vực mới</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Map Container View */}
-            <div
-              className={`w-full transition-all duration-300 relative ${
-                isMapExpanded ? "h-[460px]" : "h-72"
-              }`}
-            >
-              <MapContainer
-                center={defaultCenter}
-                zoom={13}
-                scrollWheelZoom={true}
-                className="h-full w-full z-0"
-                attributionControl={false}
+            {/* Map Controls */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                onClick={() => setShowSingleOnMap(!showSingleOnMap)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${showSingleOnMap
+                  ? "bg-amber-100 text-amber-800 border border-amber-300"
+                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+                  }`}
+                title="Bật/Tắt hiển thị các điểm SOS đơn lẻ chưa thuộc vùng"
               >
-                <TileLayer
-                  attribution='&copy; <a href="https://maps.google.com">Google Maps</a>'
-                  url="https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
-                  subdomains={['mt0', 'mt1', 'mt2', 'mt3']}
-                  maxZoom={20}
-                />
-                <MapFlyController
-                  center={flyCenter}
-                  fitBoundsPoints={fitBoundsData}
-                />
+                {showSingleOnMap ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span>SOS đơn lẻ</span>
+              </button>
 
-                {/* Circles & Markers cho các Vùng */}
-                {mapZones.map((z) => {
-                  const lat = parseFloat(z.location_lat);
-                  const lng = parseFloat(z.location_lng);
-                  const isResolved = z.status === "RESOLVED";
-                  const sevInfo = SEVERITY_COLORS[z.severity] || SEVERITY_COLORS.MEDIUM;
-                  const color = isResolved ? "#64748B" : sevInfo.hex;
+              <button
+                onClick={() => setShowResolvedOnMap(!showResolvedOnMap)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${showResolvedOnMap
+                  ? "bg-slate-800 text-white"
+                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+                  }`}
+                title="Bật/Tắt hiển thị các vùng đã giải quyết (RESOLVED)"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Vùng đã đóng</span>
+              </button>
 
-                  return (
-                    <React.Fragment key={`zone-group-${z.id}`}>
-                      {/* Vòng tròn bán kính vùng */}
-                      <Circle
-                        center={[lat, lng]}
-                        radius={1000}
-                        pathOptions={{
-                          color: color,
-                          fillColor: color,
-                          fillOpacity: isResolved ? 0.08 : 0.18,
-                          weight: isResolved ? 1.5 : 2,
-                          dashArray: isResolved ? "6, 6" : undefined,
-                        }}
-                      />
+              <button
+                onClick={handleFitBounds}
+                className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                title="Căn chỉnh thu phóng vừa toàn bộ các điểm trên bản đồ"
+              >
+                <Compass className="w-3.5 h-3.5 text-blue-600" />
+                <span>Toàn cảnh</span>
+              </button>
 
-                      {/* Marker tâm vùng */}
-                      <Marker position={[lat, lng]} icon={createZoneDivIcon(z)}>
-                        <Popup className="custom-zone-popup">
-                          <div className="p-1 min-w-[220px] max-w-[260px] text-xs">
-                            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 mb-2">
-                              <span className="font-black text-slate-900 text-sm truncate">
-                                {z.name}
-                              </span>
-                              <span
-                                className={`text-[9px] font-black px-2 py-0.5 rounded-full ${
-                                  isResolved ? "bg-slate-100 text-slate-600" : sevInfo.bg + " " + sevInfo.text
-                                }`}
-                              >
-                                {isResolved ? "Đã giải quyết" : sevInfo.label}
-                              </span>
-                            </div>
+              <button
+                onClick={() => setIsMapExpanded(!isMapExpanded)}
+                className="p-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+                title={isMapExpanded ? "Thu nhỏ bản đồ" : "Mở rộng bản đồ"}
+              >
+                {isMapExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
 
-                            <div className="space-y-1 text-slate-600 mb-3">
-                              <p className="flex justify-between">
-                                <span className="text-slate-400">Mã Sector:</span>
-                                <span className="font-bold text-slate-800">{z.sector_code || "N/A"}</span>
-                              </p>
-                              <p className="flex justify-between">
-                                <span className="text-slate-400">Tín hiệu SOS:</span>
-                                <span className="font-bold text-red-600">{z.sos_count || 0} yêu cầu</span>
-                              </p>
-                              <p className="flex justify-between">
-                                <span className="text-slate-400">Nạn nhân:</span>
-                                <span className="font-bold text-slate-800">
-                                  {z.people_affected || 0} người
-                                </span>
-                              </p>
-                              <p className="flex justify-between">
-                                <span className="text-slate-400">Đội có mặt:</span>
-                                <span className="font-bold text-blue-600">
-                                  {z.missionCount || 0}/{z.rescuers_needed || 0} đội
-                                </span>
-                              </p>
-                            </div>
+          {/* Sub-bar: Bộ 4 nút thao tác gắn liền với bản đồ */}
+          <div className="px-4 sm:px-5 py-3 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-slate-400" />
+                <span>Công cụ quản trị vùng:</span>
+              </span>
+            </div>
 
-                            {/* Action Buttons in Popup */}
-                            <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100">
-                              <button
-                                onClick={() => handleViewDetail(z.id)}
-                                className="px-2 py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-[10px] text-center cursor-pointer"
-                              >
-                                🔎 Chi tiết
-                              </button>
-                              <button
-                                onClick={() => openEditModal(z)}
-                                className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-[10px] text-center cursor-pointer"
-                              >
-                                ✏️ Sửa vùng
-                              </button>
-                              <button
-                                onClick={() => openDetachModal(z)}
-                                disabled={(z.sos_count || 0) === 0}
-                                className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-40 text-slate-700 rounded-lg font-bold text-[10px] text-center cursor-pointer"
-                              >
-                                ✂️ Tách SOS
-                              </button>
-                              <button
-                                onClick={() => openMergeModal(z)}
-                                className="px-2 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold text-[10px] text-center cursor-pointer"
-                              >
-                                🔗 Gộp vùng
-                              </button>
-                            </div>
-                          </div>
-                        </Popup>
-                      </Marker>
-                    </React.Fragment>
-                  );
-                })}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={() => openMoveSosModal()}
+                className="bg-[#005FAF] hover:bg-blue-700 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                title="Gộp một hoặc nhiều tín hiệu SOS đơn lẻ vào một vùng cứu hộ"
+              >
+                <FolderInput className="w-3.5 h-3.5" />
+                <span>Gộp SOS vào vùng</span>
+              </button>
 
-                {/* Markers cho SOS đơn lẻ */}
-                {mapSingleSos.map((s) => {
-                  const lat = parseFloat(s.location_lat);
-                  const lng = parseFloat(s.location_lng);
+              <button
+                onClick={() => openMergeModal()}
+                className="bg-slate-900 hover:bg-slate-800 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                title="Gộp các vùng cứu hộ vào một vùng"
+              >
+                <Merge className="w-3.5 h-3.5" />
+                <span>Gộp vùng</span>
+              </button>
 
-                  return (
-                    <Marker
-                      key={`single-sos-${s.id}`}
-                      position={[lat, lng]}
-                      icon={createSingleSosDivIcon(s)}
-                    >
-                      <Popup className="custom-sos-popup">
+              <button
+                onClick={() => {
+                  const activeWithSosList = zones.filter((z) => (z.sos_count || 0) > 0);
+                  if (activeWithSosList.length === 0) {
+                    alert("Không có vùng nào đang chứa tín hiệu SOS để tách.");
+                    return;
+                  }
+                  openDetachModal(activeWithSosList[0]);
+                }}
+                className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                title="Tách các tín hiệu SOS ra khỏi vùng"
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                <span>Tách SOS</span>
+              </button>
+
+              <button
+                onClick={() => setShowCreateModal(true)}
+                className="bg-[#B7131A] hover:bg-red-700 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm shadow-red-900/10 cursor-pointer"
+                title="Tạo khu vực cứu hộ mới"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm khu vực mới</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Map Container View */}
+          <div
+            className={`w-full transition-all duration-300 relative ${isMapExpanded ? "h-[460px]" : "h-72"
+              }`}
+          >
+            <MapContainer
+              center={defaultCenter}
+              zoom={13}
+              scrollWheelZoom={true}
+              className="h-full w-full z-0"
+              attributionControl={false}
+            >
+              <TileLayer
+                attribution='&copy; <a href="https://maps.google.com">Google Maps</a>'
+                url="https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
+                subdomains={['mt0', 'mt1', 'mt2', 'mt3']}
+                maxZoom={20}
+              />
+              <MapFlyController
+                center={flyCenter}
+                fitBoundsPoints={fitBoundsData}
+              />
+
+              {/* Circles & Markers cho các Vùng */}
+              {mapZones.map((z) => {
+                const lat = parseFloat(z.location_lat);
+                const lng = parseFloat(z.location_lng);
+                const isResolved = z.status === "RESOLVED";
+                const sevInfo = SEVERITY_COLORS[z.severity] || SEVERITY_COLORS.MEDIUM;
+                const color = isResolved ? "#64748B" : sevInfo.hex;
+
+                return (
+                  <React.Fragment key={`zone-group-${z.id}`}>
+                    {/* Vòng tròn bán kính vùng */}
+                    <Circle
+                      center={[lat, lng]}
+                      radius={1000}
+                      pathOptions={{
+                        color: color,
+                        fillColor: color,
+                        fillOpacity: isResolved ? 0.08 : 0.18,
+                        weight: isResolved ? 1.5 : 2,
+                        dashArray: isResolved ? "6, 6" : undefined,
+                      }}
+                    />
+
+                    {/* Marker tâm vùng */}
+                    <Marker position={[lat, lng]} icon={createZoneDivIcon(z)}>
+                      <Popup className="custom-zone-popup">
                         <div className="p-1 min-w-[220px] max-w-[260px] text-xs">
-                          <div className="flex items-center justify-between border-b border-slate-100 pb-1 mb-1.5">
-                            <span className="font-black text-red-600 text-xs uppercase">
-                              📍 SOS ĐƠN LẺ
+                          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 mb-2">
+                            <span className="font-black text-slate-900 text-sm truncate">
+                              {z.name}
                             </span>
                             <span
-                              className={`text-[9px] font-black px-2 py-0.5 rounded-full ${
-                                s.verification_status === "VERIFIED"
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-amber-100 text-amber-800"
-                              }`}
+                              className={`text-[9px] font-black px-2 py-0.5 rounded-full ${isResolved ? "bg-slate-100 text-slate-600" : sevInfo.bg + " " + sevInfo.text
+                                }`}
                             >
-                              {s.verification_status === "VERIFIED" ? "Đã xác minh" : "Chưa xác minh"}
+                              {isResolved ? "Đã giải quyết" : sevInfo.label}
                             </span>
                           </div>
 
-                          <p className="font-bold text-slate-900">
-                            {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
-                          </p>
-                          <p className="text-slate-500 text-[10px]">
-                            {s.people_count || 1} người · {s.contact_phone || "Không có SĐT"}
-                          </p>
-                          <p className="text-slate-600 text-[10px] mt-1 line-clamp-2">
-                            {s.address || `${lat.toFixed(4)}, ${lng.toFixed(4)}`}
-                          </p>
-                          {s.emergency_type && (
-                            <p className="text-red-700 font-bold text-[10px] mt-0.5">
-                              {s.emergency_type}
+                          <div className="space-y-1 text-slate-600 mb-3">
+                            <p className="flex justify-between">
+                              <span className="text-slate-400">Mã Sector:</span>
+                              <span className="font-bold text-slate-800">{z.sector_code || "N/A"}</span>
                             </p>
-                          )}
+                            <p className="flex justify-between">
+                              <span className="text-slate-400">Tín hiệu SOS:</span>
+                              <span className="font-bold text-red-600">{z.sos_count || 0} yêu cầu</span>
+                            </p>
+                            <p className="flex justify-between">
+                              <span className="text-slate-400">Nạn nhân:</span>
+                              <span className="font-bold text-slate-800">
+                                {z.people_affected || 0} người
+                              </span>
+                            </p>
+                            <p className="flex justify-between">
+                              <span className="text-slate-400">Đội có mặt:</span>
+                              <span className="font-bold text-blue-600">
+                                {z.missionCount || 0}/{z.rescuers_needed || 0} đội
+                              </span>
+                            </p>
+                          </div>
 
-                          <div className="flex flex-col gap-1.5 mt-2.5 pt-2 border-t border-slate-100">
-                            {/* Nút Gộp SOS vào vùng trực tiếp từ Bản đồ */}
+                          {/* Action Buttons in Popup */}
+                          <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100">
                             <button
-                              onClick={() => openMoveSosModal([s.id])}
-                              className="w-full py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer shadow-sm"
+                              onClick={() => handleViewDetail(z.id)}
+                              className="px-2 py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-[10px] text-center cursor-pointer"
                             >
-                              <FolderInput className="w-3.5 h-3.5" />
-                              <span>Gộp SOS này vào vùng</span>
+                              🔎 Chi tiết
                             </button>
-
-                            <div className="flex gap-1.5">
-                              <button
-                                onClick={() => openSingleDispatch(s)}
-                                className="flex-1 py-1 bg-red-50 text-[#B7131A] hover:bg-red-100 rounded-lg font-bold text-[10px] cursor-pointer"
-                              >
-                                🚑 Giao đội
-                              </button>
-                              <button
-                                onClick={() => setSelectedSosDetailId(s.id)}
-                                className="flex-1 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg font-bold text-[10px] cursor-pointer"
-                              >
-                                📄 Chi tiết
-                              </button>
-                            </div>
+                            <button
+                              onClick={() => openEditModal(z)}
+                              className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-[10px] text-center cursor-pointer"
+                            >
+                              ✏️ Sửa vùng
+                            </button>
+                            <button
+                              onClick={() => openDetachModal(z)}
+                              disabled={(z.sos_count || 0) === 0}
+                              className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-40 text-slate-700 rounded-lg font-bold text-[10px] text-center cursor-pointer"
+                            >
+                              ✂️ Tách SOS
+                            </button>
+                            <button
+                              onClick={() => openMergeModal(z)}
+                              className="px-2 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold text-[10px] text-center cursor-pointer"
+                            >
+                              🔗 Gộp vùng
+                            </button>
                           </div>
                         </div>
                       </Popup>
                     </Marker>
-                  );
-                })}
+                  </React.Fragment>
+                );
+              })}
 
-                {/* Chú thích màu sắc (Legend) nổi trên bản đồ - đặt trong MapContainer để popup (z-1000) đè lên trên */}
-                <div
-                  onMouseDown={(e) => e.stopPropagation()}
-                  className="absolute bottom-3 left-3 z-[450] bg-white/90 backdrop-blur-md px-3 py-2 rounded-2xl border border-slate-200/80 shadow-md flex items-center gap-3 text-[10px] font-bold text-slate-700 pointer-events-auto"
+              {/* Markers cho SOS đơn lẻ */}
+              {mapSingleSos.map((s) => {
+                const lat = parseFloat(s.location_lat);
+                const lng = parseFloat(s.location_lng);
+
+                return (
+                  <Marker
+                    key={`single-sos-${s.id}`}
+                    position={[lat, lng]}
+                    icon={createSingleSosDivIcon(s)}
+                  >
+                    <Popup className="custom-sos-popup">
+                      <div className="p-1 min-w-[220px] max-w-[260px] text-xs">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-1 mb-1.5">
+                          <span className="font-black text-red-600 text-xs uppercase">
+                            📍 SOS ĐƠN LẺ
+                          </span>
+                          <span
+                            className={`text-[9px] font-black px-2 py-0.5 rounded-full ${s.verification_status === "VERIFIED"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-amber-100 text-amber-800"
+                              }`}
+                          >
+                            {s.verification_status === "VERIFIED" ? "Đã xác minh" : "Chưa xác minh"}
+                          </span>
+                        </div>
+
+                        <p className="font-bold text-slate-900">
+                          {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
+                        </p>
+                        <p className="text-slate-500 text-[10px]">
+                          {s.people_count || 1} người · {s.contact_phone || "Không có SĐT"}
+                        </p>
+                        <p className="text-slate-600 text-[10px] mt-1 line-clamp-2">
+                          {s.address || `${lat.toFixed(4)}, ${lng.toFixed(4)}`}
+                        </p>
+                        {s.emergency_type && (
+                          <p className="text-red-700 font-bold text-[10px] mt-0.5">
+                            {s.emergency_type}
+                          </p>
+                        )}
+
+                        <div className="flex flex-col gap-1.5 mt-2.5 pt-2 border-t border-slate-100">
+                          {/* Nút Gộp SOS vào vùng trực tiếp từ Bản đồ */}
+                          <button
+                            onClick={() => openMoveSosModal([s.id])}
+                            className="w-full py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer shadow-sm"
+                          >
+                            <FolderInput className="w-3.5 h-3.5" />
+                            <span>Gộp SOS này vào vùng</span>
+                          </button>
+
+                          <div className="flex gap-1.5">
+                            <button
+                              onClick={() => openSingleDispatch(s)}
+                              className="flex-1 py-1 bg-red-50 text-[#B7131A] hover:bg-red-100 rounded-lg font-bold text-[10px] cursor-pointer"
+                            >
+                              🚑 Giao đội
+                            </button>
+                            <button
+                              onClick={() => setSelectedSosDetailId(s.id)}
+                              className="flex-1 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg font-bold text-[10px] cursor-pointer"
+                            >
+                              📄 Chi tiết
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </Popup>
+                  </Marker>
+                );
+              })}
+
+              {/* Chú thích màu sắc (Legend) nổi trên bản đồ - đặt trong MapContainer để popup (z-1000) đè lên trên */}
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute bottom-3 left-3 z-[450] bg-white/90 backdrop-blur-md px-3 py-2 rounded-2xl border border-slate-200/80 shadow-md flex items-center gap-3 text-[10px] font-bold text-slate-700 pointer-events-auto"
+              >
+                <span className="flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-red-600" /> Nguy cấp
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Khẩn cấp
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Trung bình
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-green-600" /> Thấp
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" /> SOS đơn lẻ
+                </span>
+              </div>
+            </MapContainer>
+          </div>
+        </div>
+
+        {/* ══════════════════════════════════════════════════════════════════════
+              BẢNG DỮ LIỆU & BỘ LỌC QUẢN TRỊ VÙNG
+              ══════════════════════════════════════════════════════════════════════ */}
+        <div className="bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-hidden">
+          {/* Toolbar: Tabs, Search, and AI Clustering */}
+          <div className="p-4 sm:p-6 border-b border-slate-100 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-slate-50/50">
+            {/* Tab filters */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setActiveTab("ACTIVE")}
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "ACTIVE"
+                  ? "bg-[#B7131A] text-white shadow-md shadow-red-900/20"
+                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  }`}
+              >
+                <span>🚨 Đang có sự cố (SOS &gt; 0)</span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "ACTIVE" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
+                    }`}
                 >
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-600" /> Nguy cấp
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Khẩn cấp
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Trung bình
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-green-600" /> Thấp
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" /> SOS đơn lẻ
-                  </span>
-                </div>
-              </MapContainer>
+                  {activeWithSos.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab("ALL")}
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "ALL"
+                  ? "bg-slate-900 text-white shadow-sm"
+                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  }`}
+              >
+                <span>Tất cả</span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "ALL" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
+                    }`}
+                >
+                  {zones.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab("SINGLE")}
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "SINGLE"
+                  ? "bg-amber-600 text-white shadow-md shadow-amber-900/20"
+                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  }`}
+              >
+                <span>📍 SOS đơn lẻ</span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "SINGLE" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
+                    }`}
+                >
+                  {singleSos.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab("RESOLVED")}
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "RESOLVED"
+                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-900/20"
+                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  }`}
+              >
+                <span>✅ Đã giải quyết</span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "RESOLVED" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
+                    }`}
+                >
+                  {resolvedZones.length}
+                </span>
+              </button>
+            </div>
+
+            {/* Actions & Search */}
+            <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto justify-start xl:justify-end">
+              <input
+                type="text"
+                placeholder={
+                  activeTab === "SINGLE" ? "Tìm người gửi, địa chỉ..." : "Tìm theo tên, mã sector..."
+                }
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-[#B7131A]/30 w-full sm:w-52"
+              />
+
+              <button
+                onClick={handleRunAIClustering}
+                disabled={runningAI}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-50 shrink-0"
+                title="Chạy thuật toán AI để tự động phân tích và gom các tín hiệu SOS lân cận vào Vùng"
+              >
+                {runningAI ? (
+                  <>
+                    <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Đang gom cụm AI...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>⚡</span>
+                    <span>AI Quét & Gom Cụm SOS</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
-          {/* ══════════════════════════════════════════════════════════════════════
-              BẢNG DỮ LIỆU & BỘ LỌC QUẢN TRỊ VÙNG
-              ══════════════════════════════════════════════════════════════════════ */}
-          <div className="bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-hidden">
-            {/* Toolbar: Tabs, Search, and AI Clustering */}
-            <div className="p-4 sm:p-6 border-b border-slate-100 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-slate-50/50">
-              {/* Tab filters */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => setActiveTab("ACTIVE")}
-                  className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
-                    activeTab === "ACTIVE"
-                      ? "bg-[#B7131A] text-white shadow-md shadow-red-900/20"
-                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-                >
-                  <span>🚨 Đang có sự cố (SOS &gt; 0)</span>
-                  <span
-                    className={`px-2 py-0.5 text-[10px] rounded-full font-black ${
-                      activeTab === "ACTIVE" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {activeWithSos.length}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => setActiveTab("ALL")}
-                  className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
-                    activeTab === "ALL"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-                >
-                  <span>Tất cả</span>
-                  <span
-                    className={`px-2 py-0.5 text-[10px] rounded-full font-black ${
-                      activeTab === "ALL" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {zones.length}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => setActiveTab("SINGLE")}
-                  className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
-                    activeTab === "SINGLE"
-                      ? "bg-amber-600 text-white shadow-md shadow-amber-900/20"
-                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-                >
-                  <span>📍 SOS đơn lẻ</span>
-                  <span
-                    className={`px-2 py-0.5 text-[10px] rounded-full font-black ${
-                      activeTab === "SINGLE" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {singleSos.length}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => setActiveTab("RESOLVED")}
-                  className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
-                    activeTab === "RESOLVED"
-                      ? "bg-emerald-600 text-white shadow-md shadow-emerald-900/20"
-                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-                >
-                  <span>✅ Đã giải quyết</span>
-                  <span
-                    className={`px-2 py-0.5 text-[10px] rounded-full font-black ${
-                      activeTab === "RESOLVED" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {resolvedZones.length}
-                  </span>
-                </button>
-              </div>
-
-              {/* Actions & Search */}
-              <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto justify-start xl:justify-end">
-                <input
-                  type="text"
-                  placeholder={
-                    activeTab === "SINGLE" ? "Tìm người gửi, địa chỉ..." : "Tìm theo tên, mã sector..."
-                  }
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-[#B7131A]/30 w-full sm:w-52"
-                />
-
-                <button
-                  onClick={handleRunAIClustering}
-                  disabled={runningAI}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-50 shrink-0"
-                  title="Chạy thuật toán AI để tự động phân tích và gom các tín hiệu SOS lân cận vào Vùng"
-                >
-                  {runningAI ? (
-                    <>
-                      <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Đang gom cụm AI...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>⚡</span>
-                      <span>AI Quét & Gom Cụm SOS</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* TAB: SOS ĐƠN LẺ */}
-            {activeTab === "SINGLE" ? (
-              <div className="p-4 sm:p-6 space-y-4">
-                {/* Thanh tác vụ hàng loạt khi đã chọn ít nhất 1 SOS */}
-                {selectedSingleSosIds.length > 0 && (
-                  <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 animate-fadeIn">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
-                      <p className="text-xs font-black text-blue-950">
-                        Đang chọn <strong>{selectedSingleSosIds.length}</strong> tín hiệu SOS đơn lẻ
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => openMoveSosModal(selectedSingleSosIds)}
-                        className="px-4 py-2 bg-[#005FAF] hover:bg-blue-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-blue-900/10 cursor-pointer"
-                      >
-                        <FolderInput className="w-4 h-4" />
-                        <span>Gộp {selectedSingleSosIds.length} SOS này vào Vùng</span>
-                      </button>
-
-                      <button
-                        onClick={() => setSelectedSingleSosIds([])}
-                        className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-bold cursor-pointer"
-                      >
-                        Bỏ chọn tất cả
-                      </button>
-                    </div>
+          {/* TAB: SOS ĐƠN LẺ */}
+          {activeTab === "SINGLE" ? (
+            <div className="p-4 sm:p-6 space-y-4">
+              {/* Thanh tác vụ hàng loạt khi đã chọn ít nhất 1 SOS */}
+              {selectedSingleSosIds.length > 0 && (
+                <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 animate-fadeIn">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+                    <p className="text-xs font-black text-blue-950">
+                      Đang chọn <strong>{selectedSingleSosIds.length}</strong> tín hiệu SOS đơn lẻ
+                    </p>
                   </div>
-                )}
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100">
-                      <tr>
-                        <th className="px-4 py-4 w-10 text-center">
-                          <input
-                            type="checkbox"
-                            checked={
-                              filteredSingleSos.length > 0 &&
-                              selectedSingleSosIds.length === filteredSingleSos.length
-                            }
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedSingleSosIds(filteredSingleSos.map((s) => s.id));
-                              } else {
-                                setSelectedSingleSosIds([]);
-                              }
-                            }}
-                            className="w-4 h-4 rounded text-[#005FAF] cursor-pointer"
-                            title="Chọn tất cả SOS trên danh sách"
-                          />
-                        </th>
-                        <th className="px-6 py-4">Người cần hỗ trợ</th>
-                        <th className="px-6 py-4">Loại yêu cầu</th>
-                        <th className="px-6 py-4">Xác minh</th>
-                        <th className="px-6 py-4">Vị trí</th>
-                        <th className="px-6 py-4">Thời gian</th>
-                        <th className="px-6 py-4 text-right">Thao tác</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredSingleSos.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="py-16 text-center text-sm font-bold text-slate-400">
-                            Không có SOS đơn lẻ đang chờ xử lý.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredSingleSos.map((s: any) => {
-                          const isChecked = selectedSingleSosIds.includes(s.id);
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => openMoveSosModal(selectedSingleSosIds)}
+                      className="px-4 py-2 bg-[#005FAF] hover:bg-blue-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-blue-900/10 cursor-pointer"
+                    >
+                      <FolderInput className="w-4 h-4" />
+                      <span>Gộp {selectedSingleSosIds.length} SOS này vào Vùng</span>
+                    </button>
 
-                          return (
-                            <tr
-                              key={s.id}
-                              className={`border-t border-slate-50 transition-colors ${
-                                isChecked ? "bg-blue-50/50" : "hover:bg-amber-50/40"
-                              }`}
-                            >
-                              <td className="px-4 py-4 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() => {
-                                    if (isChecked) {
-                                      setSelectedSingleSosIds((prev) => prev.filter((id) => id !== s.id));
-                                    } else {
-                                      setSelectedSingleSosIds((prev) => [...prev, s.id]);
-                                    }
-                                  }}
-                                  className="w-4 h-4 rounded text-[#005FAF] cursor-pointer"
-                                />
-                              </td>
-                              <td className="px-6 py-4">
-                                <p className="text-sm font-black text-slate-900">
-                                  {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
-                                </p>
-                                <p className="text-[10px] text-slate-500">
-                                  {s.people_count || 1} người · {s.contact_phone || "Chưa có SĐT"}
-                                </p>
-                              </td>
-                              <td className="px-6 py-4 text-xs font-black text-red-700">
-                                {s.emergency_type || "SOS"}
-                              </td>
-                              <td className="px-6 py-4">
-                                <span
-                                  className={`text-[10px] font-black px-2 py-1 rounded-full ${
-                                    s.verification_status === "VERIFIED"
-                                      ? "bg-emerald-100 text-emerald-700"
-                                      : "bg-amber-100 text-amber-800"
-                                  }`}
-                                >
-                                  {s.verification_status === "VERIFIED" ? "Đã xác minh" : "Chưa xác minh"}
-                                </span>
-                              </td>
-                              <td className="px-6 py-4 max-w-xs">
-                                <p className="text-xs font-bold text-slate-700 truncate">
-                                  {s.address || `${s.location_lat}, ${s.location_lng}`}
-                                </p>
-                              </td>
-                              <td className="px-6 py-4 text-[10px] text-slate-500">
-                                {s.sent_at ? new Date(s.sent_at).toLocaleString("vi-VN") : "N/A"}
-                              </td>
-                              <td className="px-6 py-4 text-right space-x-2 whitespace-nowrap">
-                                {/* Nút Gộp SOS vào vùng trực tiếp */}
-                                <button
-                                  onClick={() => openMoveSosModal([s.id])}
-                                  className="px-3 py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-xl text-xs font-black cursor-pointer shadow-sm flex-inline items-center gap-1"
-                                  title="Gộp SOS này vào một Vùng cứu hộ"
-                                >
-                                  <span>📥 Gộp vào vùng</span>
-                                </button>
-
-                                <button
-                                  onClick={() => openSingleDispatch(s)}
-                                  className="px-3 py-1.5 bg-[#B7131A] hover:bg-red-700 text-white rounded-xl text-xs font-black cursor-pointer shadow-sm"
-                                  title="Phân công trực tiếp một đội cứu hộ cho SOS này"
-                                >
-                                  Phân công đội
-                                </button>
-
-                                <button
-                                  onClick={() => setSelectedSosDetailId(s.id)}
-                                  className="text-xs font-bold text-slate-500 hover:text-[#005FAF] underline cursor-pointer"
-                                >
-                                  Chi tiết
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
+                    <button
+                      onClick={() => setSelectedSingleSosIds([])}
+                      className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Bỏ chọn tất cả
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              /* TAB: DANH SÁCH VÙNG CỨU HỘ */
+              )}
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left">
                   <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100">
                     <tr>
-                      <th className="px-6 py-4">Khu vực</th>
-                      <th className="px-6 py-4">Trạng thái</th>
-                      <th className="px-6 py-4">Mức độ</th>
-                      <th className="px-6 py-4">Số SOS</th>
-                      <th className="px-6 py-4">Nạn nhân</th>
-                      <th className="px-6 py-4">Đội có mặt</th>
-                      <th className="px-6 py-4">Cập nhật</th>
+                      <th className="px-4 py-4 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredSingleSos.length > 0 &&
+                            selectedSingleSosIds.length === filteredSingleSos.length
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedSingleSosIds(filteredSingleSos.map((s) => s.id));
+                            } else {
+                              setSelectedSingleSosIds([]);
+                            }
+                          }}
+                          className="w-4 h-4 rounded text-[#005FAF] cursor-pointer"
+                          title="Chọn tất cả SOS trên danh sách"
+                        />
+                      </th>
+                      <th className="px-6 py-4">Người cần hỗ trợ</th>
+                      <th className="px-6 py-4">Loại yêu cầu</th>
+                      <th className="px-6 py-4">Xác minh</th>
+                      <th className="px-6 py-4">Vị trí</th>
+                      <th className="px-6 py-4">Thời gian</th>
                       <th className="px-6 py-4 text-right">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredZones.length === 0 ? (
+                    {filteredSingleSos.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-16 text-center">
-                          <div className="max-w-md mx-auto space-y-3">
-                            <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto text-xl text-slate-400">
-                              🔍
-                            </div>
-                            <p className="text-sm font-black text-slate-800">
-                              {activeTab === "ACTIVE"
-                                ? "Hiện không có khu vực nào có SOS chưa giải quyết."
-                                : "Không tìm thấy khu vực nào phù hợp với bộ lọc."}
-                            </p>
-                            <p className="text-xs text-slate-400">
-                              {activeTab === "ACTIVE" && (
-                                <span>
-                                  Bạn có thể kiểm tra tab{" "}
-                                  <button
-                                    onClick={() => setActiveTab("ALL")}
-                                    className="text-[#005FAF] underline font-bold cursor-pointer"
-                                  >
-                                    Tất cả
-                                  </button>{" "}
-                                  hoặc nhấn nút gom cụm AI phía trên.
-                                </span>
-                              )}
-                            </p>
-                          </div>
+                        <td colSpan={7} className="py-16 text-center text-sm font-bold text-slate-400">
+                          Không có SOS đơn lẻ đang chờ xử lý.
                         </td>
                       </tr>
                     ) : (
-                      filteredZones.map((z) => (
-                        <tr
-                          key={z.id}
-                          className="border-t border-slate-50 hover:bg-slate-50/50 transition-colors"
-                        >
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-2">
-                              <div>
-                                <p className="text-sm font-black text-slate-900">{z.name}</p>
-                                <p className="text-[10px] text-slate-400">{z.sector_code || "N/A"}</p>
-                              </div>
-                              {z.location_lat && z.location_lng && (
-                                <button
-                                  onClick={() => handleFlyToZone(z)}
-                                  className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                                  title="Định vị vùng này trên bản đồ"
-                                >
-                                  <Compass className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4">
-                            <select
-                              value={z.status}
-                              onChange={(e) => handleQuickUpdate(z.id, { status: e.target.value })}
-                              className="text-[10px] font-black uppercase bg-slate-100 px-2 py-1 rounded-full cursor-pointer"
-                            >
-                              <option value="ACTIVE">{STATUS_LABELS.ACTIVE}</option>
-                              <option value="STABILIZING">{STATUS_LABELS.STABILIZING}</option>
-                              <option value="RESOLVED">{STATUS_LABELS.RESOLVED}</option>
-                            </select>
-                          </td>
-                          <td className="px-6 py-4">
-                            <select
-                              value={z.severity}
-                              onChange={(e) => handleQuickUpdate(z.id, { severity: e.target.value })}
-                              className="text-[10px] font-black uppercase bg-red-50 text-red-700 px-2 py-1 rounded-full cursor-pointer"
-                            >
-                              <option value="CRITICAL">🔴 Nguy hiểm</option>
-                              <option value="HIGH">🟠 Khẩn cấp</option>
-                              <option value="MEDIUM">🔵 Trung bình</option>
-                              <option value="LOW">🟢 Thấp</option>
-                            </select>
-                          </td>
-                          <td className="px-6 py-4">
-                            {(z.sos_count || 0) === 0 ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
-                                0 SOS (Trống)
+                      filteredSingleSos.map((s: any) => {
+                        const isChecked = selectedSingleSosIds.includes(s.id);
+
+                        return (
+                          <tr
+                            key={s.id}
+                            className={`border-t border-slate-50 transition-colors ${isChecked ? "bg-blue-50/50" : "hover:bg-amber-50/40"
+                              }`}
+                          >
+                            <td className="px-4 py-4 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {
+                                  if (isChecked) {
+                                    setSelectedSingleSosIds((prev) => prev.filter((id) => id !== s.id));
+                                  } else {
+                                    setSelectedSingleSosIds((prev) => [...prev, s.id]);
+                                  }
+                                }}
+                                className="w-4 h-4 rounded text-[#005FAF] cursor-pointer"
+                              />
+                            </td>
+                            <td className="px-6 py-4">
+                              <p className="text-sm font-black text-slate-900">
+                                {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
+                              </p>
+                              <p className="text-[10px] text-slate-500">
+                                {s.people_count || 1} người · {s.contact_phone || "Chưa có SĐT"}
+                              </p>
+                            </td>
+                            <td className="px-6 py-4 text-xs font-black text-red-700">
+                              {s.emergency_type || "SOS"}
+                            </td>
+                            <td className="px-6 py-4">
+                              <span
+                                className={`text-[10px] font-black px-2 py-1 rounded-full ${s.verification_status === "VERIFIED"
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-amber-100 text-amber-800"
+                                  }`}
+                              >
+                                {s.verification_status === "VERIFIED" ? "Đã xác minh" : "Chưa xác minh"}
                               </span>
-                            ) : (
-                              <span className="font-black text-slate-900 text-sm">
-                                {z.sos_count} SOS
+                            </td>
+                            <td className="px-6 py-4 max-w-xs">
+                              <p className="text-xs font-bold text-slate-700 truncate">
+                                {s.address || `${s.location_lat}, ${s.location_lng}`}
+                              </p>
+                            </td>
+                            <td className="px-6 py-4 text-[10px] text-slate-500">
+                              {s.sent_at ? new Date(s.sent_at).toLocaleString("vi-VN") : "N/A"}
+                            </td>
+                            <td className="px-6 py-4 text-right whitespace-nowrap">
+                              <div className="inline-block relative" data-action-menu>
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleActionMenu(`sos:${s.id}`, e)}
+                                  className="p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                                  title="Thao tác"
+                                  aria-label="Mở menu thao tác"
+                                >
+                                  <MoreVertical className="w-4 h-4" />
+                                </button>
+
+                                {openMenu?.id === `sos:${s.id}` && (
+                                  <div
+                                    style={{
+                                      position: "fixed",
+                                      top: openMenu.top,
+                                      right: openMenu.right,
+                                      transform: openMenu.openUp ? "translateY(-100%)" : undefined,
+                                    }}
+                                    className="z-50 w-48 bg-white rounded-2xl shadow-xl border border-slate-100 py-1.5 text-left"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenu(null);
+                                        openMoveSosModal([s.id]);
+                                      }}
+                                      className="w-full px-4 py-2 text-xs font-bold text-[#005FAF] hover:bg-blue-50 flex items-center gap-2.5 cursor-pointer"
+                                    >
+                                      <FolderInput className="w-3.5 h-3.5" />
+                                      <span>Gộp vào vùng</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenu(null);
+                                        openSingleDispatch(s);
+                                      }}
+                                      className="w-full px-4 py-2 text-xs font-bold text-[#B7131A] hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
+                                    >
+                                      <Users className="w-3.5 h-3.5" />
+                                      <span>Phân công đội</span>
+                                    </button>
+                                    <div className="my-1 border-t border-slate-100" />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenu(null);
+                                        setSelectedSosDetailId(s.id);
+                                      }}
+                                      className="w-full px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>Chi tiết</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            /* TAB: DANH SÁCH VÙNG CỨU HỘ */
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100">
+                  <tr>
+                    <th className="px-6 py-4">Khu vực</th>
+                    <th className="px-6 py-4">Trạng thái</th>
+                    <th className="px-6 py-4">Mức độ</th>
+                    <th className="px-6 py-4">Số SOS</th>
+                    <th className="px-6 py-4">Nạn nhân</th>
+                    <th className="px-6 py-4">Đội có mặt</th>
+                    <th className="px-6 py-4">Cập nhật</th>
+                    <th className="px-6 py-4 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredZones.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-16 text-center">
+                        <div className="max-w-md mx-auto space-y-3">
+                          <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto text-xl text-slate-400">
+                            🔍
+                          </div>
+                          <p className="text-sm font-black text-slate-800">
+                            {activeTab === "ACTIVE"
+                              ? "Hiện không có khu vực nào có SOS chưa giải quyết."
+                              : "Không tìm thấy khu vực nào phù hợp với bộ lọc."}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            {activeTab === "ACTIVE" && (
+                              <span>
+                                Bạn có thể kiểm tra tab{" "}
+                                <button
+                                  onClick={() => setActiveTab("ALL")}
+                                  className="text-[#005FAF] underline font-bold cursor-pointer"
+                                >
+                                  Tất cả
+                                </button>{" "}
+                                hoặc nhấn nút gom cụm AI phía trên.
                               </span>
                             )}
-                          </td>
-                          <td className="px-6 py-4 font-black text-slate-900">
-                            {z.people_affected || 0}
-                          </td>
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-2">
-                              <span className="font-black text-slate-900">
-                                {`${z.missionCount}/${z.rescuers_needed || 0} ĐỘI`}
-                              </span>
-                              {supportRequests.some(
-                                (request: any) => request.zone === z.id && request.status === "OPEN"
-                              ) && (
+                          </p>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredZones.map((z) => (
+                      <tr
+                        key={z.id}
+                        className="border-t border-slate-50 hover:bg-slate-50/50 transition-colors"
+                      >
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-2">
+                            <div>
+                              <p className="text-sm font-black text-slate-900">{z.name}</p>
+                              <p className="text-[10px] text-slate-400">{z.sector_code || "N/A"}</p>
+                            </div>
+                            {z.location_lat && z.location_lng && (
+                              <button
+                                onClick={() => handleFlyToZone(z)}
+                                className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                                title="Định vị vùng này trên bản đồ"
+                              >
+                                <Compass className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <select
+                            value={z.status}
+                            onChange={(e) => handleQuickUpdate(z.id, { status: e.target.value })}
+                            className="text-[10px] font-semibold uppercase bg-slate-100 px-2 py-1 rounded-full cursor-pointer"
+                          >
+                            <option value="ACTIVE">{STATUS_LABELS.ACTIVE}</option>
+                            <option value="STABILIZING">{STATUS_LABELS.STABILIZING}</option>
+                            <option value="RESOLVED">{STATUS_LABELS.RESOLVED}</option>
+                          </select>
+                        </td>
+                        <td className="px-6 py-4">
+                          <select
+                            value={z.severity}
+                            onChange={(e) => handleQuickUpdate(z.id, { severity: e.target.value })}
+                            className="text-[10px] font-black uppercase bg-red-50 text-red-700 px-2 py-1 rounded-full cursor-pointer"
+                          >
+                            <option value="CRITICAL">🔴 Nguy hiểm</option>
+                            <option value="HIGH">🟠 Khẩn cấp</option>
+                            <option value="MEDIUM">🔵 Trung bình</option>
+                            <option value="LOW">🟢 Thấp</option>
+                          </select>
+                        </td>
+                        <td className="px-6 py-4">
+                          {(z.sos_count || 0) === 0 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
+                              0 SOS (Trống)
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-slate-900 text-sm">
+                              {z.sos_count} SOS
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 font-semibold text-slate-900">
+                          {z.people_affected || 0}
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-900">
+                              {`${z.missionCount}/${z.rescuers_needed || 0} ĐỘI`}
+                            </span>
+                            {supportRequests.some(
+                              (request: any) => request.zone === z.id && request.status === "OPEN"
+                            ) && (
                                 <button
                                   onClick={() => setSelectedHelpZone(z)}
                                   className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-[#B7131A] rounded-xl text-[10px] font-black uppercase flex items-center gap-1 transition-all border border-red-200 animate-pulse cursor-pointer"
@@ -1569,56 +1637,102 @@ export default function RescueZoneManagementPage() {
                                   <span>🚨 Chi viện</span>
                                 </button>
                               )}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-[10px] text-slate-400 font-bold">
-                            {z.updated_at ? new Date(z.updated_at).toLocaleString("vi-VN") : "N/A"}
-                          </td>
-                          <td className="px-6 py-4 text-right whitespace-nowrap space-x-2">
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 text-[13x] text-slate-900 font-semibold">
+                          {z.updated_at ? new Date(z.updated_at).toLocaleString("vi-VN") : "N/A"}
+                        </td>
+                        <td className="px-6 py-4 text-right whitespace-nowrap">
+                          <div className="inline-block relative" data-action-menu>
                             <button
-                              className="text-[#005FAF] hover:text-blue-800 text-xs font-bold cursor-pointer"
-                              onClick={() => handleViewDetail(z.id)}
+                              type="button"
+                              onClick={(e) => toggleActionMenu(`zone:${z.id}`, e)}
+                              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                              title="Thao tác"
+                              aria-label="Mở menu thao tác"
                             >
-                              Chi tiết
+                              <MoreVertical className="w-4 h-4" />
                             </button>
-                            <button
-                              className="text-slate-600 hover:text-slate-900 text-xs font-bold cursor-pointer"
-                              onClick={() => openEditModal(z)}
-                              title="Chỉnh sửa thông tin vùng"
-                            >
-                              ✏️ Sửa
-                            </button>
-                            <button
-                              className="text-amber-700 hover:text-amber-900 text-xs font-bold cursor-pointer"
-                              onClick={() => openDetachModal(z)}
-                              title="Tách hoặc chuyển các SOS ra khỏi vùng"
-                            >
-                              ✂️ Tách SOS
-                            </button>
-                            <button
-                              className="text-slate-600 hover:text-slate-900 text-xs font-bold cursor-pointer"
-                              onClick={() => openMergeModal(z)}
-                              title="Gộp vùng này vào vùng khác"
-                            >
-                              🔗 Gộp
-                            </button>
-                            <button
-                              className="text-slate-300 hover:text-rose-600 text-xs font-bold transition-colors cursor-pointer"
-                              onClick={() => handleDeleteZone(z.id, z.name)}
-                              title="Xóa khu vực này"
-                            >
-                              🗑️ Xóa
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+
+                            {openMenu?.id === `zone:${z.id}` && (
+                              <div
+                                style={{
+                                  position: "fixed",
+                                  top: openMenu.top,
+                                  right: openMenu.right,
+                                  transform: openMenu.openUp ? "translateY(-100%)" : undefined,
+                                }}
+                                className="z-50 w-44 bg-white rounded-2xl shadow-xl border border-slate-100 py-1.5 text-left"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    handleViewDetail(z.id);
+                                  }}
+                                  className="w-full px-4 py-2 text-xs font-bold text-[#005FAF] hover:bg-blue-50 flex items-center gap-2.5 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Chi tiết</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    openEditModal(z);
+                                  }}
+                                  className="w-full px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                  <span>Sửa</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    openDetachModal(z);
+                                  }}
+                                  className="w-full px-4 py-2 text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2.5 cursor-pointer"
+                                >
+                                  <Scissors className="w-3.5 h-3.5" />
+                                  <span>Tách SOS</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    openMergeModal(z);
+                                  }}
+                                  className="w-full px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                                >
+                                  <Merge className="w-3.5 h-3.5" />
+                                  <span>Gộp</span>
+                                </button>
+                                <div className="my-1 border-t border-slate-100" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    handleDeleteZone(z.id, z.name);
+                                  }}
+                                  className="w-full px-4 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Xóa</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
+      </div>
 
       {/* ══════════════════════════════════════════════════════════════════════
           MODALS QUẢN TRỊ VÙNG
@@ -1730,17 +1844,16 @@ export default function RescueZoneManagementPage() {
                               setSelectedSingleSosIds((prev) => [...prev, s.id]);
                             }
                           }}
-                          className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${
-                            isSelected
-                              ? "bg-blue-50 border-blue-300 shadow-sm"
-                              : "bg-slate-50/70 border-slate-200 hover:bg-slate-100"
-                          }`}
+                          className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${isSelected
+                            ? "bg-blue-50 border-blue-300 shadow-sm"
+                            : "bg-slate-50/70 border-slate-200 hover:bg-slate-100"
+                            }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <input
                               type="checkbox"
                               checked={isSelected}
-                              onChange={() => {}}
+                              onChange={() => { }}
                               className="w-4 h-4 rounded text-blue-600 cursor-pointer shrink-0"
                             />
                             <div className="min-w-0">
@@ -2120,17 +2233,16 @@ export default function RescueZoneManagementPage() {
                               setMergeSourceZoneIds((prev) => [...prev, z.id]);
                             }
                           }}
-                          className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${
-                            isSelected
-                              ? "bg-blue-50 border-blue-300 shadow-sm"
-                              : "bg-slate-50/70 border-slate-200 hover:bg-slate-100"
-                          }`}
+                          className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${isSelected
+                            ? "bg-blue-50 border-blue-300 shadow-sm"
+                            : "bg-slate-50/70 border-slate-200 hover:bg-slate-100"
+                            }`}
                         >
                           <div className="flex items-center gap-3">
                             <input
                               type="checkbox"
                               checked={isSelected}
-                              onChange={() => {}}
+                              onChange={() => { }}
                               className="w-4 h-4 rounded text-blue-600 cursor-pointer"
                             />
                             <div>
@@ -2234,11 +2346,10 @@ export default function RescueZoneManagementPage() {
                   <button
                     type="button"
                     onClick={() => setDetachActionType("detach")}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${
-                      detachActionType === "detach"
-                        ? "bg-amber-50 border-amber-400 shadow-sm text-amber-900"
-                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
-                    }`}
+                    className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${detachActionType === "detach"
+                      ? "bg-amber-50 border-amber-400 shadow-sm text-amber-900"
+                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                      }`}
                   >
                     <p className="text-xs font-black">Tách thành SOS đơn lẻ</p>
                     <p className="text-[10px] opacity-75 mt-0.5">
@@ -2249,11 +2360,10 @@ export default function RescueZoneManagementPage() {
                   <button
                     type="button"
                     onClick={() => setDetachActionType("move")}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${
-                      detachActionType === "move"
-                        ? "bg-blue-50 border-blue-400 shadow-sm text-blue-900"
-                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
-                    }`}
+                    className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${detachActionType === "move"
+                      ? "bg-blue-50 border-blue-400 shadow-sm text-blue-900"
+                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                      }`}
                   >
                     <p className="text-xs font-black">Chuyển sang Vùng khác</p>
                     <p className="text-[10px] opacity-75 mt-0.5">
@@ -2327,17 +2437,16 @@ export default function RescueZoneManagementPage() {
                               setSelectedDetachSosIds((prev) => [...prev, s.id]);
                             }
                           }}
-                          className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${
-                            isSelected
-                              ? "bg-amber-50 border-amber-300 shadow-sm"
-                              : "bg-slate-50 border-slate-200 hover:bg-slate-100"
-                          }`}
+                          className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all ${isSelected
+                            ? "bg-amber-50 border-amber-300 shadow-sm"
+                            : "bg-slate-50 border-slate-200 hover:bg-slate-100"
+                            }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <input
                               type="checkbox"
                               checked={isSelected}
-                              onChange={() => {}}
+                              onChange={() => { }}
                               className="w-4 h-4 rounded text-amber-600 cursor-pointer shrink-0"
                             />
                             <div className="min-w-0">
@@ -2350,11 +2459,10 @@ export default function RescueZoneManagementPage() {
                             </div>
                           </div>
                           <span
-                            className={`text-[9px] font-black px-2 py-0.5 rounded-full shrink-0 ml-2 ${
-                              s.status === "RESOLVED"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : "bg-amber-100 text-amber-800"
-                            }`}
+                            className={`text-[9px] font-black px-2 py-0.5 rounded-full shrink-0 ml-2 ${s.status === "RESOLVED"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-amber-100 text-amber-800"
+                              }`}
                           >
                             {s.status === "RESOLVED" ? "Đã giải quyết" : "Đang chờ"}
                           </span>
@@ -2454,8 +2562,8 @@ export default function RescueZoneManagementPage() {
                         {busy
                           ? "· Đang có nhiệm vụ"
                           : unavailable
-                          ? "· Chưa xác nhận nguồn lực"
-                          : "· Sẵn sàng"}
+                            ? "· Chưa xác nhận nguồn lực"
+                            : "· Sẵn sàng"}
                       </option>
                     );
                   })}

@@ -394,20 +394,22 @@ const DashboardScreen = ({ navigation }) => {
             </View>
 
             {/* ─── 5. NÚT BÁO ĐỘNG KHẨN CẤP (FIELD PANIC BUTTON) ─── */}
-            <TouchableOpacity
-              style={styles.panicButton}
-              onPress={handlePanicHelp}
-              activeOpacity={0.85}
-            >
-              <View style={styles.panicIconBox}>
-                <MaterialCommunityIcons name="alert-octagon" size={28} color="#FFF" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.panicTitle}>BÁO ĐỘNG CẦN CHI VIỆN KHẨN CẤP</Text>
-                <Text style={styles.panicSub}>Phát tín hiệu nguy cấp về Ban Chỉ Huy & Đội lân cận</Text>
-              </View>
-              <MaterialCommunityIcons name="chevron-right" size={24} color="rgba(255,255,255,0.7)" />
-            </TouchableOpacity>
+            {zones.length > 0 && (
+              <TouchableOpacity
+                style={styles.panicButton}
+                onPress={handlePanicHelp}
+                activeOpacity={0.85}
+              >
+                <View style={styles.panicIconBox}>
+                  <MaterialCommunityIcons name="alert-octagon" size={28} color="#FFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.panicTitle}>BÁO ĐỘNG CẦN CHI VIỆN KHẨN CẤP</Text>
+                  <Text style={styles.panicSub}>Phát tín hiệu nguy cấp về Ban Chỉ Huy & Đội lân cận</Text>
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={24} color="rgba(255,255,255,0.7)" />
+              </TouchableOpacity>
+            )}
 
             {/* ─── 6. BẢN TIN THIÊN TAI THAM KHẢO (ĐƯA XUỐNG ĐÁY) ─── */}
             {news.length > 0 && (

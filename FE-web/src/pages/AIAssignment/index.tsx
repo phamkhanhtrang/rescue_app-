@@ -25,10 +25,10 @@ function ScoreMeter({ score }: { score: number }) {
     score >= 80
       ? "bg-emerald-500"
       : score >= 60
-      ? "bg-blue-500"
-      : score >= 40
-      ? "bg-amber-500"
-      : "bg-slate-300";
+        ? "bg-blue-500"
+        : score >= 40
+          ? "bg-amber-500"
+          : "bg-slate-300";
 
   return (
     <div className="flex items-center gap-2 min-w-[100px]">
@@ -75,6 +75,7 @@ export default function AIAssignment({
   }, []);
 
   const handleAccept = async (rec: any) => {
+    if (!rec.is_on_duty) return;
     setAccepting(rec.rescuer_id);
     try {
       await api.missions.create({
@@ -165,6 +166,7 @@ export default function AIAssignment({
             {recommendations.map((rec) => {
               const isAccepted = accepted.has(rec.rescuer_id);
               const isBusy = accepting === rec.rescuer_id;
+              const isOnDuty = Boolean(rec.is_on_duty);
               const sev = SEVERITY_CONFIG[rec.zone_severity?.toUpperCase()] || {
                 label: rec.zone_severity || "Bình thường",
                 badge: "bg-slate-100 text-slate-700 border-slate-200",
@@ -174,7 +176,24 @@ export default function AIAssignment({
                 <div key={rec.rescuer_id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors">
                   <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
+
+                      <span className="badge border text-[11px] bg-blue-50 text-blue-700 border-blue-200">
+                        Đội: {rec.unit_name}
+                      </span>
                       <h3 className="text-sm font-bold text-slate-900 truncate">{rec.rescuer_name}</h3>
+
+                      <span
+                        className={`badge border text-[11px] flex items-center gap-1 ${isOnDuty
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-slate-100 text-slate-500 border-slate-200"
+                          }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${isOnDuty ? "bg-emerald-500" : "bg-slate-400"
+                            }`}
+                        />
+                        {isOnDuty ? "Đang trực (ON)" : "Tạm nghỉ (OFF)"}
+                      </span>
                       <span className="badge border text-[11px] bg-slate-50 text-slate-600 border-slate-200">
                         {rec.rescuer_specialty || "Cứu hộ tổng hợp"}
                       </span>
@@ -207,12 +226,14 @@ export default function AIAssignment({
 
                     <button
                       onClick={() => handleAccept(rec)}
-                      disabled={isAccepted || isBusy}
-                      className={`text-xs font-semibold px-4 py-2 rounded-lg transition-all flex items-center gap-1.5 ${
-                        isAccepted
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
+                      disabled={isAccepted || isBusy || !isOnDuty}
+                      title={!isOnDuty ? "Đội cứu hộ đang tạm nghỉ (is_on_duty = false)" : undefined}
+                      className={`text-xs font-semibold px-4 py-2 rounded-lg transition-all flex items-center gap-1.5 ${isAccepted
+                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
+                        : !isOnDuty
+                          ? "bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed"
                           : "btn-primary"
-                      }`}
+                        }`}
                     >
                       {isAccepted ? (
                         <>

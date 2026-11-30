@@ -100,7 +100,7 @@ export const api = {
     getAll: (params?: any) => apiClient.get('/rescue_operations/sos/', { params: { include_images: 0, limit: 500, ...(params || {}) } }),
     getDetail: (id: string) => apiClient.get(`/rescue_operations/sos/${id}/`),
     updateStatus: (id: string, status: string) => apiClient.patch(`/rescue_operations/sos/${id}/`, { status }),
-    action: (id: string, data: { action: string; message?: string; verification_status?: string; [key: string]: any }) =>
+    action: (id: string, data: { action: string; message?: string; verification_status?: string;[key: string]: any }) =>
       apiClient.post(`/rescue_operations/sos/${id}/`, data),
   },
   rescuers: {
@@ -136,7 +136,7 @@ export const api = {
   ai: {
     runPipeline: () => apiClient.post('/ai/run/'),
     getPriorityZones: (params?: any) => apiClient.get('/ai/priority-zones/', { params }),
-    
+
     // AI Crawler Endpoints
     runCrawl: (data?: any) => apiClient.post('/ai/crawl/', data),
     runFacebookCrawl: (data?: { group_ids?: string[], lookback_hours?: number }) =>

@@ -40,6 +40,51 @@ const VERIFY_COLOR = {
   INCORRECT: '#C62828',
 };
 
+const parseSosNote = (data) => {
+  const rawNote = String(data?.note || '').trim();
+  let name = data?.contact_name || data?.citizen_name || '';
+  let phone = data?.contact_phone || '';
+  let address = data?.address || '';
+  let content = rawNote;
+
+  if (rawNote) {
+    const bracketMatch = rawNote.match(/^\s*\[([^\]]+)\]\s*(.*)$/s);
+    if (bracketMatch) {
+      const metaParts = bracketMatch[1].split('|').map((s) => s.trim());
+      metaParts.forEach((part) => {
+        const idx = part.indexOf(':');
+        if (idx === -1) return;
+        const key = part.slice(0, idx).trim().toLowerCase();
+        const val = part.slice(idx + 1).trim();
+        if (!val) return;
+        if (key.includes('tên') || key === 'name') name = name || val;
+        else if (key.includes('sđt') || key.includes('sdt') || key.includes('điện thoại') || key === 'phone') phone = phone || val;
+        else if (key.includes('địa chỉ') || key === 'address') address = address || val;
+      });
+      content = bracketMatch[2].trim();
+    } else {
+      const remaining = [];
+      rawNote.split(/\r?\n/).forEach((line) => {
+        const trimmed = line.trim();
+        const match = trimmed.match(/^(tên|họ tên|name|sđt|sdt|số điện thoại|phone|địa chỉ|address|nội dung|ghi chú|nd)\s*:\s*(.+)$/i);
+        if (match) {
+          const key = match[1].toLowerCase();
+          const val = match[2].trim();
+          if (key === 'tên' || key === 'họ tên' || key === 'name') name = name || val;
+          else if (key === 'sđt' || key === 'sdt' || key === 'số điện thoại' || key === 'phone') phone = phone || val;
+          else if (key === 'địa chỉ' || key === 'address') address = address || val;
+          else remaining.push(val);
+        } else if (trimmed) {
+          remaining.push(trimmed);
+        }
+      });
+      content = remaining.join('\n').trim();
+    }
+  }
+
+  return { name, phone, address, content };
+};
+
 export default function SOSTrackingScreen({ navigation, route }) {
   const sosId = route?.params?.sosId;
   const [data, setData] = useState(null);
@@ -193,7 +238,39 @@ export default function SOSTrackingScreen({ navigation, route }) {
                 <Text style={styles.metaLabel}>MÃ THEO DÕI SOS</Text>
                 <Text selectable style={styles.metaValue}>{data.id}</Text>
                 <Text style={styles.infoText}>👥 Số người cần trợ giúp: {data.people_count} người</Text>
-                {!!data.note && <Text style={styles.infoText}>📝 Ghi chú: {data.note}</Text>}
+                {!!data.note && <Text style={styles.infoText}>📝 Ghi chú:</Text>}
+
+                {(() => {
+                  const parsed = parseSosNote(data);
+                  return (
+                    <View style={styles.noteDetailsBox}>
+                      {!!parsed.name && (
+                        <Text style={styles.infoText}>
+                          <Text style={styles.infoLabel}>Tên: </Text>
+                          {parsed.name}
+                        </Text>
+                      )}
+                      {!!parsed.phone && (
+                        <Text style={styles.infoText}>
+                          <Text style={styles.infoLabel}>SĐT: </Text>
+                          {parsed.phone}
+                        </Text>
+                      )}
+                      {!!parsed.address && (
+                        <Text style={styles.infoText}>
+                          <Text style={styles.infoLabel}>Địa chỉ: </Text>
+                          {parsed.address}
+                        </Text>
+                      )}
+                      {!!parsed.content && (
+                        <Text style={styles.infoText}>
+                          <Text style={styles.infoLabel}>Nội dung: </Text>
+                          {parsed.content}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })()}
               </View>
             </View>
 
@@ -232,96 +309,100 @@ export default function SOSTrackingScreen({ navigation, route }) {
             )}
 
             {/* Event History Timeline */}
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Nhật ký xử lý hệ thống</Text>
-              {!data.events?.length && <Text style={styles.mutedText}>Chưa có cập nhật mới.</Text>}
-              {data.events?.map((e, i) => (
-                <View key={e.id || i} style={styles.eventRow}>
-                  <View
-                    style={[
-                      styles.eventDot,
-                      i === (data.events.length - 1) && { backgroundColor: COLORS.primary },
-                    ]}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.eventTime}>
-                      {new Date(e.created_at).toLocaleString('vi-VN')}
-                    </Text>
-                    <Text style={styles.eventMessage}>{e.message}</Text>
+            {data.status !== 'CANCELLED' && (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>Nhật ký xử lý hệ thống</Text>
+                {!data.events?.length && <Text style={styles.mutedText}>Chưa có cập nhật mới.</Text>}
+                {data.events?.map((e, i) => (
+                  <View key={e.id || i} style={styles.eventRow}>
+                    <View
+                      style={[
+                        styles.eventDot,
+                        i === (data.events.length - 1) && { backgroundColor: COLORS.primary },
+                      ]}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.eventTime}>
+                        {new Date(e.created_at).toLocaleString('vi-VN')}
+                      </Text>
+                      <Text style={styles.eventMessage}>{e.message}</Text>
+                    </View>
                   </View>
-                </View>
-              ))}
-            </View>
+                ))}
+              </View>
+            )}
 
             {/* Citizen Feedback Form */}
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Cập nhật thông tin từ người gửi</Text>
-              <TextInput
-                style={styles.input}
-                value={message}
-                onChangeText={setMessage}
-                multiline
-                placeholder="Bổ sung thông tin hiện trường, diễn biến nước dâng hoặc phản hồi..."
-                placeholderTextColor={COLORS.textHint}
-              />
+            {data.status !== 'CANCELLED' && (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>Cập nhật thông tin từ người gửi</Text>
+                <TextInput
+                  style={styles.input}
+                  value={message}
+                  onChangeText={setMessage}
+                  multiline
+                  placeholder="Bổ sung thông tin hiện trường, diễn biến nước dâng hoặc phản hồi..."
+                  placeholderTextColor={COLORS.textHint}
+                />
 
-              {!['RESOLVED', 'CANCELLED'].includes(data.status) && (
-                <>
-                  <TouchableOpacity
-                    style={styles.primaryBtn}
-                    disabled={busy}
-                    onPress={() => act('update')}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.primaryBtnText}>GỬI THÔNG TIN BỔ SUNG</Text>
-                  </TouchableOpacity>
-
-                  <View style={styles.btnRow}>
+                {!['RESOLVED', 'CANCELLED'].includes(data.status) && (
+                  <>
                     <TouchableOpacity
-                      style={[styles.secondaryBtn, { flex: 1 }]}
-                      onPress={upload}
+                      style={styles.primaryBtn}
+                      disabled={busy}
+                      onPress={() => act('update')}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.primaryBtnText}>GỬI THÔNG TIN BỔ SUNG</Text>
+                    </TouchableOpacity>
+
+                    <View style={styles.btnRow}>
+                      <TouchableOpacity
+                        style={[styles.secondaryBtn, { flex: 1 }]}
+                        onPress={upload}
+                        disabled={busy}
+                      >
+                        <Text style={styles.secondaryBtnText}>📷 THÊM ẢNH</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[styles.dangerOutlineBtn, { flex: 1 }]}
+                        onPress={() => act('worsened')}
+                        disabled={busy}
+                      >
+                        <Text style={styles.dangerBtnText}>🚨 KHẨN CẤP HƠN</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.secondaryBtn}
+                      onPress={() => act('cancel')}
                       disabled={busy}
                     >
-                      <Text style={styles.secondaryBtnText}>📷 THÊM ẢNH</Text>
+                      <Text style={styles.secondaryBtnText}>HỦY YÊU CẦU (KHÔNG CẦN GIÚP NỮA)</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+
+                {data.status === 'RESOLVED' && (
+                  <View style={styles.btnRow}>
+                    <TouchableOpacity
+                      style={[styles.primaryBtn, { flex: 1 }]}
+                      onPress={() => act('confirmed')}
+                    >
+                      <Text style={styles.primaryBtnText}>✓ ĐÃ ĐƯỢC HỖ TRỢ</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
                       style={[styles.dangerOutlineBtn, { flex: 1 }]}
-                      onPress={() => act('worsened')}
-                      disabled={busy}
+                      onPress={() => act('still_need_help')}
                     >
-                      <Text style={styles.dangerBtnText}>🚨 KHẨN CẤP HƠN</Text>
+                      <Text style={styles.dangerBtnText}>⚠ VẪN CẦN GIÚP</Text>
                     </TouchableOpacity>
                   </View>
-
-                  <TouchableOpacity
-                    style={styles.secondaryBtn}
-                    onPress={() => act('cancel')}
-                    disabled={busy}
-                  >
-                    <Text style={styles.secondaryBtnText}>HỦY YÊU CẦU (KHÔNG CẦN GIÚP NỮA)</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-
-              {data.status === 'RESOLVED' && (
-                <View style={styles.btnRow}>
-                  <TouchableOpacity
-                    style={[styles.primaryBtn, { flex: 1 }]}
-                    onPress={() => act('confirmed')}
-                  >
-                    <Text style={styles.primaryBtnText}>✓ ĐÃ ĐƯỢC HỖ TRỢ</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.dangerOutlineBtn, { flex: 1 }]}
-                    onPress={() => act('still_need_help')}
-                  >
-                    <Text style={styles.dangerBtnText}>⚠ VẪN CẦN GIÚP</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
+                )}
+              </View>
+            )}
           </>
         ) : (
           <ActivityIndicator size="large" color={COLORS.primary} style={{ marginVertical: 30 }} />
@@ -385,6 +466,8 @@ const styles = StyleSheet.create({
   metaLabel: { fontSize: 10, fontWeight: '800', color: COLORS.textHint, letterSpacing: 1 },
   metaValue: { fontSize: 14, fontWeight: '700', color: COLORS.textPrimary },
   infoText: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 19 },
+  infoLabel: { fontWeight: '700', color: COLORS.textPrimary },
+  noteDetailsBox: { gap: 4, marginTop: 2 },
 
   mapWrap: { height: 160, borderRadius: 16, overflow: 'hidden', ...SHADOWS.card },
   mapLabel: {
@@ -440,7 +523,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryBtnText: { color: '#FFF', fontSize: 13, fontWeight: '800' },
+  primaryBtnText: { color: '#FFF', fontSize: 10, fontWeight: '700' },
   secondaryBtn: {
     height: 44,
     borderRadius: 12,
@@ -450,7 +533,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#F8FAFC',
   },
-  secondaryBtnText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  secondaryBtnText: { color: COLORS.textSecondary, fontSize: 10, fontWeight: '700' },
   dangerOutlineBtn: {
     height: 44,
     borderRadius: 12,
@@ -459,6 +542,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dangerBtnText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  dangerBtnText: { color: COLORS.primary, fontSize: 10, fontWeight: '700' },
   btnRow: { flexDirection: 'row', gap: 8 },
 });

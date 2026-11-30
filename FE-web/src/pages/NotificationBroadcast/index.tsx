@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
 import { contentParts } from "../../utils/contentLinks";
+import ActionMenu, { ActionMenuItem } from "../../components/ActionMenu";
 import {
   Bell,
   AlertTriangle,
@@ -39,6 +40,8 @@ export default function NotificationBroadcastPage() {
   const [submitting, setSubmitting] = useState(false);
   const [selectedAlert, setSelectedAlert] = useState<any>(null);
   const [alertFilter, setAlertFilter] = useState<"ALL" | "EMERGENCY" | "BROADCAST" | "ACTIVE" | "INACTIVE">("ALL");
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
 
   const [formData, setFormData] = useState<{
     msgType: "EMERGENCY" | "BROADCAST";
@@ -235,6 +238,17 @@ export default function NotificationBroadcastPage() {
     return true;
   });
 
+  const totalPages = Math.max(1, Math.ceil(displayedAlerts.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedAlerts = displayedAlerts.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [alertFilter]);
+
   return (
     <AdminLayout>
       <div className="space-y-6">
@@ -279,11 +293,10 @@ export default function NotificationBroadcastPage() {
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, msgType: "EMERGENCY" })}
-                  className={`p-4 rounded-xl border text-left transition-all ${
-                    formData.msgType === "EMERGENCY"
-                      ? "border-red-400 bg-red-50/60 shadow-xs ring-1 ring-red-400"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
+                  className={`p-4 rounded-xl border text-left transition-all ${formData.msgType === "EMERGENCY"
+                    ? "border-red-400 bg-red-50/60 shadow-xs ring-1 ring-red-400"
+                    : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
                 >
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-lg">🚨</span>
@@ -297,11 +310,10 @@ export default function NotificationBroadcastPage() {
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, msgType: "BROADCAST" })}
-                  className={`p-4 rounded-xl border text-left transition-all ${
-                    formData.msgType === "BROADCAST"
-                      ? "border-blue-400 bg-blue-50/60 shadow-xs ring-1 ring-blue-400"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
+                  className={`p-4 rounded-xl border text-left transition-all ${formData.msgType === "BROADCAST"
+                    ? "border-blue-400 bg-blue-50/60 shadow-xs ring-1 ring-blue-400"
+                    : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
                 >
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-lg">🔔</span>
@@ -339,22 +351,20 @@ export default function NotificationBroadcastPage() {
                     <button
                       type="button"
                       onClick={() => setFormData({ ...formData, scope: "system", selectedId: "" })}
-                      className={`p-2.5 rounded-lg border text-xs font-semibold text-center transition-all ${
-                        formData.scope === "system"
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                      }`}
+                      className={`p-2.5 rounded-lg border text-xs font-semibold text-center transition-all ${formData.scope === "system"
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                        }`}
                     >
                       Toàn hệ thống
                     </button>
                     <button
                       type="button"
                       onClick={() => setFormData({ ...formData, scope: "zone" })}
-                      className={`p-2.5 rounded-lg border text-xs font-semibold text-center transition-all ${
-                        formData.scope === "zone"
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                      }`}
+                      className={`p-2.5 rounded-lg border text-xs font-semibold text-center transition-all ${formData.scope === "zone"
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                        }`}
                     >
                       Theo khu vực
                     </button>
@@ -439,8 +449,8 @@ export default function NotificationBroadcastPage() {
                   {submitting
                     ? "Đang phát tin..."
                     : formData.msgType === "EMERGENCY"
-                    ? "Phát cảnh báo khẩn cấp"
-                    : "Gửi thông báo chỉ đạo"}
+                      ? "Phát cảnh báo khẩn cấp"
+                      : "Gửi thông báo chỉ đạo"}
                 </span>
               </button>
             </div>
@@ -456,18 +466,16 @@ export default function NotificationBroadcastPage() {
 
               {/* Notification bubble simulation */}
               <div
-                className={`p-4 rounded-xl text-xs space-y-2 text-slate-900 ${
-                  formData.msgType === "EMERGENCY"
-                    ? "bg-red-50 border border-red-200"
-                    : "bg-blue-50 border border-blue-200"
-                }`}
+                className={`p-4 rounded-xl text-xs space-y-2 text-slate-900 ${formData.msgType === "EMERGENCY"
+                  ? "bg-red-50 border border-red-200"
+                  : "bg-blue-50 border border-blue-200"
+                  }`}
               >
                 <div className="flex items-center gap-2">
                   <span>{formData.msgType === "EMERGENCY" ? "🚨" : "🔔"}</span>
                   <span
-                    className={`font-bold text-[11px] uppercase ${
-                      formData.msgType === "EMERGENCY" ? "text-red-700" : "text-accent"
-                    }`}
+                    className={`font-bold text-[11px] uppercase ${formData.msgType === "EMERGENCY" ? "text-red-700" : "text-accent"
+                      }`}
                   >
                     {formData.msgType === "EMERGENCY" ? "CẢNH BÁO KHẨN CẤP" : "THÔNG BÁO CHỈ ĐẠO"}
                   </span>
@@ -533,11 +541,11 @@ export default function NotificationBroadcastPage() {
                   <th className="p-3.5">Phạm vi</th>
                   <th className="p-3.5">Thời gian</th>
                   <th className="p-3.5 text-center">Trạng thái</th>
-                  <th className="p-3.5 pr-5 text-right">Thao tác</th>
+                  <th className="p-3.5 pr-5 text-right"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {displayedAlerts.map((item) => {
+                {paginatedAlerts.map((item) => {
                   const isCritical = item.message_type === "EMERGENCY";
                   const expired = item.expires_at && new Date(item.expires_at).getTime() <= Date.now();
 
@@ -550,9 +558,8 @@ export default function NotificationBroadcastPage() {
                     >
                       <td className="p-3.5 pl-5">
                         <span
-                          className={`badge border text-[11px] ${
-                            isCritical ? "bg-red-50 text-red-700 border-red-200" : "bg-blue-50 text-blue-700 border-blue-200"
-                          }`}
+                          className={`badge border text-[11px] ${isCritical ? "bg-red-50 text-red-700 border-red-200" : "bg-blue-50 text-blue-700 border-blue-200"
+                            }`}
                         >
                           {isCritical ? "🚨 Khẩn cấp" : "🔔 Thông báo"}
                         </span>
@@ -574,39 +581,40 @@ export default function NotificationBroadcastPage() {
                       </td>
                       <td className="p-3.5 text-center">
                         <span
-                          className={`badge border text-[11px] ${
-                            item.is_active && !expired
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : "bg-slate-100 text-slate-500 border-slate-200"
-                          }`}
+                          className={`badge border text-[11px] ${item.is_active && !expired
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-slate-100 text-slate-500 border-slate-200"
+                            }`}
                         >
                           {item.is_active && !expired ? "Đang phát" : expired ? "Hết hạn" : "Đã thu hồi"}
                         </span>
                       </td>
                       <td className="p-3.5 pr-5 text-right">
-                        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            title={item.is_active ? "Tắt / Thu hồi cảnh báo" : "Bật lại cảnh báo"}
-                            disabled={!!busyId}
-                            onClick={() => handleToggleStatus(item)}
-                            className={`p-1.5 rounded-lg border transition-colors ${
-                              item.is_active
-                                ? "border-amber-200 text-amber-700 hover:bg-amber-50"
-                                : "border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                            }`}
-                          >
-                            <Power size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            title="Xóa bản tin"
-                            disabled={!!busyId}
-                            onClick={() => handleDeleteAlert(item.id, item.title)}
-                            className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors"
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <ActionMenu
+                            menuWidthClass="w-48"
+                            items={[
+                              {
+                                key: "toggle",
+                                label: item.is_active ? "Tắt / Thu hồi cảnh báo" : "Bật lại cảnh báo",
+                                icon: <Power size={14} />,
+                                disabled: !!busyId,
+                                onClick: () => handleToggleStatus(item),
+                                className: item.is_active
+                                  ? "text-amber-700 hover:bg-amber-50"
+                                  : "text-emerald-700 hover:bg-emerald-50",
+                              },
+                              {
+                                key: "delete",
+                                label: "Xóa bản tin",
+                                icon: <Trash2 size={14} />,
+                                disabled: !!busyId,
+                                dividerBefore: true,
+                                onClick: () => handleDeleteAlert(item.id, item.title),
+                                className: "text-rose-600 hover:bg-rose-50",
+                              },
+                            ]}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -617,6 +625,66 @@ export default function NotificationBroadcastPage() {
 
             {displayedAlerts.length === 0 && !alertsLoading && (
               <div className="p-10 text-center text-sm text-slate-400">Chưa có bản tin nào được phát.</div>
+            )}
+
+            {displayedAlerts.length > 0 && (
+              <div className="px-5 py-3.5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+                <span>
+                  Hiển thị{" "}
+                  <b className="text-slate-800">
+                    {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, displayedAlerts.length)}
+                  </b>{" "}
+                  / <b className="text-slate-800">{displayedAlerts.length}</b> bản tin
+                </span>
+
+                {totalPages > 1 && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      Trước
+                    </button>
+                    {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                      .filter((page) => page === 1 || page === totalPages || Math.abs(page - safePage) <= 1)
+                      .reduce<(number | "...")[]>((acc, page, idx, arr) => {
+                        if (idx > 0 && page - arr[idx - 1] > 1) acc.push("...");
+                        acc.push(page);
+                        return acc;
+                      }, [])
+                      .map((entry, idx) =>
+                        entry === "..." ? (
+                          <span key={`dots-${idx}`} className="px-1.5 text-slate-400">
+                            ...
+                          </span>
+                        ) : (
+                          <button
+                            key={entry}
+                            type="button"
+                            onClick={() => setCurrentPage(entry)}
+                            className={`min-w-[30px] h-[30px] px-2 rounded-lg font-semibold transition-colors cursor-pointer ${
+                              entry === safePage
+                                ? "bg-slate-900 text-white"
+                                : "border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+                            }`}
+                          >
+                            {entry}
+                          </button>
+                        )
+                      )}
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      Sau
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -634,11 +702,10 @@ export default function NotificationBroadcastPage() {
               <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
                 <div>
                   <span
-                    className={`badge border text-[11px] ${
-                      selectedAlert.message_type === "EMERGENCY"
-                        ? "bg-red-50 text-red-700 border-red-200"
-                        : "bg-blue-50 text-blue-700 border-blue-200"
-                    }`}
+                    className={`badge border text-[11px] ${selectedAlert.message_type === "EMERGENCY"
+                      ? "bg-red-50 text-red-700 border-red-200"
+                      : "bg-blue-50 text-blue-700 border-blue-200"
+                      }`}
                   >
                     {selectedAlert.message_type === "EMERGENCY" ? "Cảnh báo khẩn cấp" : "Thông báo chỉ đạo"}
                   </span>

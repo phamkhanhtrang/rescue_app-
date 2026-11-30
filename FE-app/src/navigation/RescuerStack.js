@@ -37,45 +37,45 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 
 // ── Tab: Dashboard (ĐIỀU HÀNH) ────────────────────────────────────────────
-import DashboardScreen          from '../screens/rescuer/dashboard/DashboardScreen';
+import DashboardScreen from '../screens/rescuer/dashboard/DashboardScreen';
 
 // ── Tab: Missions (NHIỆM VỤ) ──────────────────────────────────────────────
-import ZoneListScreen           from '../screens/rescuer/missions/ZoneListScreen';
-import ZoneDetailScreen         from '../screens/rescuer/missions/ZoneDetailScreen';
-import JoinConfirmScreen        from '../screens/rescuer/missions/JoinConfirmScreen';
-import ActiveMissionScreen      from '../screens/rescuer/missions/ActiveMissionScreen';
-import StatusUpdateScreen       from '../screens/rescuer/missions/StatusUpdateScreen';
-import MissionHistoryScreen     from '../screens/rescuer/missions/MissionHistoryScreen';
+import ZoneListScreen from '../screens/rescuer/missions/ZoneListScreen';
+import ZoneDetailScreen from '../screens/rescuer/missions/ZoneDetailScreen';
+import JoinConfirmScreen from '../screens/rescuer/missions/JoinConfirmScreen';
+import ActiveMissionScreen from '../screens/rescuer/missions/ActiveMissionScreen';
+import StatusUpdateScreen from '../screens/rescuer/missions/StatusUpdateScreen';
+import MissionHistoryScreen from '../screens/rescuer/missions/MissionHistoryScreen';
 
 // ── Tab: Map (BẢN ĐỒ) ────────────────────────────────────────────────────
-import RescuerMapScreen         from '../screens/rescuer/map/RescuerMapScreen';
-import MissionNavScreen         from '../screens/rescuer/map/MissionNavScreen';
+import RescuerMapScreen from '../screens/rescuer/map/RescuerMapScreen';
+import MissionNavScreen from '../screens/rescuer/map/MissionNavScreen';
 
 // ── Tab: Alerts (THÔNG BÁO) ───────────────────────────────────────────────
-import RescuerAlertsScreen      from '../screens/rescuer/alerts/RescuerAlertsScreen';
+import RescuerAlertsScreen from '../screens/rescuer/alerts/RescuerAlertsScreen';
 
 // ── Root modals ───────────────────────────────────────────────────────────
-import ResourceDeclareScreen    from '../screens/rescuer/resources/ResourceDeclareScreen';
-import RescuerOfflineScreen     from '../screens/rescuer/offline/RescuerOfflineScreen';
-import RescuerProfileScreen     from '../screens/rescuer/profile/RescuerProfileScreen';
-import RescuerProfileEdit       from '../screens/rescuer/profile/RescuerProfileEdit';
+import ResourceDeclareScreen from '../screens/rescuer/resources/ResourceDeclareScreen';
+import RescuerOfflineScreen from '../screens/rescuer/offline/RescuerOfflineScreen';
+import RescuerProfileScreen from '../screens/rescuer/profile/RescuerProfileScreen';
+import RescuerProfileEdit from '../screens/rescuer/profile/RescuerProfileEdit';
 
 // ── Theme ─────────────────────────────────────────────────────────────────
 import { RCOLORS, RFONTS, RSPACING } from '../constants/rescuer/theme';
 
 // ─── Navigator Factories ──────────────────────────────────────────────────────
 
-const RootStack       = createNativeStackNavigator();
-const Tab             = createBottomTabNavigator();
-const MissionsStack   = createNativeStackNavigator();
-const MapStack        = createNativeStackNavigator();
+const RootStack = createNativeStackNavigator();
+const Tab = createBottomTabNavigator();
+const MissionsStack = createNativeStackNavigator();
+const MapStack = createNativeStackNavigator();
 
 // ─── MissionsNavigator ────────────────────────────────────────────────────────
 // Sub-stack cho tab NHIỆM VỤ: ZoneList → ZoneDetail → JoinConfirm → ActiveMission → StatusUpdate → History
 
 const MissionsNavigator = () => (
   <MissionsStack.Navigator screenOptions={{ headerShown: false }}>
-    <MissionsStack.Screen name="ZoneListScreen"      component={ZoneListScreen} />
+    <MissionsStack.Screen name="ZoneListScreen" component={ZoneListScreen} />
     <MissionsStack.Screen
       name="ZoneDetailScreen"
       component={ZoneDetailScreen}
@@ -231,9 +231,9 @@ const RescuerTabs = () => (
       component={RescuerAlertsScreen}
       options={{
         tabBarIcon: ({ focused }) => (
-          <TabIcon iconName="account-group-outline" label="Đội ngũ" focused={focused} hasBadge />
+          <TabIcon iconName="bell-outline" label="Thông báo" focused={focused} hasBadge />
         ),
-        tabBarAccessibilityLabel: 'Đội ngũ',
+        tabBarAccessibilityLabel: 'Thông báo',
       }}
     />
   </Tab.Navigator>

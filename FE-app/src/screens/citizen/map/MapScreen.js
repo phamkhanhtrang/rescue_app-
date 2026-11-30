@@ -178,7 +178,14 @@ const MapScreen = ({ navigation }) => {
       const rawZones = Array.isArray(zonesRes)
         ? zonesRes
         : zonesRes?.results || [];
-      setZonesList(rawZones.filter(z => z.location_lat && z.location_lng));
+      setZonesList(
+        rawZones.filter(
+          z =>
+            z.location_lat &&
+            z.location_lng &&
+            !['RESOLVED', 'CANCELLED'].includes((z.status || '').toUpperCase())
+        )
+      );
 
       // Tập hợp zone_id có mission đang active
       const rawMissions = Array.isArray(missionsRes)
