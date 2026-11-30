@@ -94,6 +94,30 @@ test('distance helpers: RSSI, haversine, bearing and source selection', () => {
   assert.deepEqual({ ...protocol.resolveDistance(null, null) }, { distanceM: null, source: null });
 });
 
+test('META packets encode and decode guest phone and user UUID', () => {
+  const sampleUuid = '12345678-9abc-def0-1234-56789abcdef0';
+  const metaPkts = protocol.encodeMetaPackets({
+    sosId: 424242,
+    phone: '0901234567',
+    userId: sampleUuid,
+  });
+  assert.equal(metaPkts.length, 3); // 1 phone + 2 UUID parts
+  const decodedPhone = protocol.decodePacket(metaPkts[0].hexString);
+  assert.equal(decodedPhone.isValid, true);
+  assert.equal(decodedPhone.type, protocol.PACKET_TYPE.META);
+  assert.equal(decodedPhone.sosId, 424242);
+  assert.equal(decodedPhone.phone, '0901234567');
+
+  const p0 = protocol.decodePacket(metaPkts[1].hexString);
+  const p1 = protocol.decodePacket(metaPkts[2].hexString);
+  assert.equal(p0.isValid, true);
+  assert.equal(p1.isValid, true);
+  const full = new Uint8Array(16);
+  full.set(p0.uuidPart, 0);
+  full.set(p1.uuidPart, 8);
+  assert.equal(protocol.bytesToUuid(full), sampleUuid);
+});
+
 // ─── Luồng phao ↔ radar ↔ đồng bộ, với "không gian vô tuyến" giả trong bộ nhớ ──
 
 const SPEEDUP = 200; // 1 giây trong service = 5 ms trong test
@@ -267,4 +291,138 @@ test('citizen cannot send messages without an active beacon; transport errors su
   lonely.transport.prepare = async () => ({ ok: false, reason: 'Bluetooth đang tắt.' });
   await assert.rejects(() => lonely.service.startCitizenBeacon({ lat: 16, lng: 108 }), /Bluetooth đang tắt/);
   await assert.rejects(() => lonely.service.startRescuerScanner(() => {}), /Bluetooth đang tắt/);
+});
+
+test('free-text BLE messages up to 48 bytes chunk and reassemble between citizen and rescuer', async () => {
+  const sample = 'Nhà ngập tầng 1, có 2 trẻ nhỏ';
+  const encoded = protocol.encodeTextChunks({
+    targetId: 9999,
+    text: sample,
+    senderRole: protocol.SENDER_ROLE.CITIZEN,
+    msgId: 42,
+  });
+  assert.ok(encoded.totalChunks >= 2 && encoded.totalChunks <= 4);
+  assert.ok(encoded.byteLength <= protocol.TEXT_MAX_BYTES);
+
+  const decodedParts = encoded.packets.map(p => protocol.decodePacket(p.hexString));
+  assert.ok(decodedParts.every(d => d.isValid && d.type === protocol.PACKET_TYPE.TEXT));
+
+  const air = createAir();
+  const citizen = loadService('citizen-txt', air, async () => ({}));
+  const rescuer = loadService('rescuer-txt', air, async () => ({}));
+  const rescuerChats = [];
+  const citizenChats = [];
+  rescuer.service.subscribeToChatMessage(m => rescuerChats.push(m));
+  citizen.service.subscribeToChatMessage(m => citizenChats.push(m));
+
+  try {
+    const beacon = await citizen.service.startCitizenBeacon({ peopleCount: 3, lat: 16.05, lng: 108.2 });
+    await rescuer.service.startRescuerScanner(() => {});
+
+    await citizen.service.sendFreeTextChatMessage('CITIZEN', sample);
+    await wait(80);
+    assert.ok(rescuerChats.some(m => m.senderRole === 'CITIZEN' && m.text === sample));
+
+    await rescuer.service.sendFreeTextChatMessage('RESCUER', 'Ca-nô đang tới đầu ngõ', beacon.sosId);
+    await wait(80);
+    assert.ok(citizenChats.some(m => m.senderRole === 'RESCUER' && m.text === 'Ca-nô đang tới đầu ngõ'));
+  } finally {
+    await citizen.service.stopCitizenBeacon();
+    await rescuer.service.stopRescuerScanner();
+  }
+});
+
+test('chat history filters by sosId, single-advertiser fallback pauses sos, and moved SOS re-syncs', async () => {
+  const air = createAir();
+  const uploads = [];
+  let online = false;
+  const api = async (endpoint, options) => {
+    if (!online) { const e = new Error('offline'); e.status = 0; throw e; }
+    const body = JSON.parse(options.body);
+    uploads.push(body);
+    return { synced_count: body.packets.length, synced_items: body.packets.map((p, index) => ({ index })), rejected: [] };
+  };
+
+  // Máy dân chỉ hỗ trợ 1 BLE advertiser cùng lúc.
+  const citizen = loadService('citizen-1adv', air, api);
+  const rawAdvertise = citizen.transport.advertise;
+  const activeSlots = new Set();
+  citizen.transport.advertise = async (slot, hex) => {
+    if (slot === 'tx' && activeSlots.has('sos')) {
+      const err = new Error('Không phát được BLE (mã lỗi 3).');
+      err.code = 'E_BLE_TOO_MANY_ADVERTISERS';
+      throw err;
+    }
+    activeSlots.add(slot);
+    return rawAdvertise(slot, hex);
+  };
+  const rawStopAdvertise = citizen.transport.stopAdvertise;
+  citizen.transport.stopAdvertise = async (slot) => {
+    activeSlots.delete(slot);
+    return rawStopAdvertise(slot);
+  };
+
+  const rescuer = loadService('rescuer-1adv', air, api);
+  try {
+    const beacon = await citizen.service.startCitizenBeacon({ peopleCount: 2, lat: 16.05, lng: 108.2 });
+    await rescuer.service.startRescuerScanner(() => {});
+    await wait(20);
+
+    // Gửi tin nhắn khi 'sos' đang chạy -> tự tạm dừng 'sos', phát 'tx', rồi bật lại 'sos'.
+    await citizen.service.sendQuickChatMessage('CITIZEN', 1);
+    await wait(60);
+    assert.equal(activeSlots.has('sos'), true);
+
+    // Tách lịch sử chat theo sosId
+    await rescuer.service.sendQuickChatMessage('RESCUER', 101, beacon.sosId);
+    await rescuer.service.sendQuickChatMessage('RESCUER', 102, beacon.sosId + 999);
+    await rescuer.service.sendQuickChatMessage('RESCUER', 105, null); // broadcast
+    await wait(60);
+
+    const forBeaconOnly = await rescuer.service.getQuickChatHistory(beacon.sosId);
+    assert.equal(forBeaconOnly.some(m => m.code === 101), true);
+    assert.equal(forBeaconOnly.some(m => m.code === 105), false);
+    assert.equal(forBeaconOnly.some(m => m.code === 102), false);
+
+    const broadcastOnly = await rescuer.service.getQuickChatHistory(null);
+    assert.equal(broadcastOnly.some(m => m.code === 105), true);
+    assert.equal(broadcastOnly.some(m => m.code === 101), false);
+
+    const forBeaconWithBroadcast = await rescuer.service.getQuickChatHistory(beacon.sosId, { includeBroadcast: true });
+    assert.equal(forBeaconWithBroadcast.some(m => m.code === 101), true);
+    assert.equal(forBeaconWithBroadcast.some(m => m.code === 105), true);
+
+    const queueItems = await rescuer.service.getOfflineQueueItems();
+    assert.equal(queueItems.length, 1);
+    assert.equal(queueItems[0].sosId, beacon.sosId);
+
+    // Đồng bộ lần 1 (PENDING)
+    online = true;
+    const sync1 = await rescuer.service.syncOfflineQueueToBackend();
+    assert.equal(sync1.syncedCount, 1);
+    assert.equal(await rescuer.service.getOfflineQueueCount(), 0);
+    const uploadsAfterSync1 = uploads.length;
+
+    // Người dân di chuyển > 15m khi đang mất mạng -> hàng đợi tự đánh dấu cần đồng bộ lại
+    online = false;
+    await citizen.service.updateCitizenLocation(16.052, 108.202);
+    await wait(30);
+    assert.equal(await rescuer.service.getOfflineQueueCount(), 1);
+    online = true;
+    const sync2 = await rescuer.service.syncOfflineQueueToBackend();
+    assert.equal(sync2.syncedCount, 1);
+    assert.equal(uploads.length, uploadsAfterSync1 + 1);
+
+    // Khi cứu hộ đánh dấu đã cứu, máy dân nhận gói RESOLVED và tự động tắt phao.
+    const resolvedEvents = [];
+    citizen.service.subscribeToResolved((ev) => resolvedEvents.push(ev));
+    await rescuer.service.markVictimResolvedOffline({ sosId: beacon.sosId, hex: beacon.packetHex });
+    await wait(40);
+    assert.equal(resolvedEvents.length, 1);
+    assert.equal(resolvedEvents[0].targetId, beacon.sosId);
+    assert.equal(citizen.service.getCitizenBeaconState().isActive, false);
+  } finally {
+    await citizen.service.stopCitizenBeacon();
+    await rescuer.service.stopRescuerScanner();
+  }
 });

@@ -24,6 +24,7 @@ import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
+import { formatZoneDisplayName } from '../../../utils/rescuerFormatters';
 
 function calculateDistance(lat1, lon1, lat2, lon2) {
   if (!lat1 || !lon1 || !lat2 || !lon2) return null;
@@ -314,11 +315,7 @@ const ZoneListScreen = ({ navigation }) => {
                   </View>
 
                   <Text style={styles.zoneName} numberOfLines={2}>
-                    {zone.name?.includes('Zone AI')
-                      ? (zone.description && !zone.description.includes('ngoài vùng tập trung')
-                          ? `Khu vực ${zone.description}`
-                          : zone.name.replace(/Zone AI/i, 'Vùng cứu hộ trọng điểm'))
-                      : zone.name}
+                    {formatZoneDisplayName(zone.name, zone.description, zone.id)}
                   </Text>
                 </View>
               </View>

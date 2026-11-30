@@ -259,23 +259,23 @@ const AlertsScreen = ({ navigation }) => {
           onPress={() => navigation.navigate('OfflineModeScreen')}
           activeOpacity={0.88}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
             <View style={styles.offlineIconBox}>
-              <Text style={{ fontSize: 20 }}>📡</Text>
+              <Ionicons name="bluetooth" size={22} color="#38BDF8" />
             </View>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.offlineLinkText}>PHAO CỨU SINH BLE (OFFLINE)</Text>
+                <Text style={styles.offlineLinkText}>PHAO CỨU SINH BLUETOOTH</Text>
                 <View style={styles.bleOfflineBadge}>
-                  <Text style={styles.bleOfflineBadgeText}>0xGP MESH</Text>
+                  <Text style={styles.bleOfflineBadgeText}>OFFLINE</Text>
                 </View>
               </View>
               <Text style={styles.offlineLinkSub}>
-                Cứu nạn cự ly gần không cần 4G/Wi-Fi: Tự phát gói tin nhị phân 16 bytes & nhận lệnh Ping.
+                Mất sóng 4G/Wi-Fi: Phát tín hiệu cứu nạn tầm gần, nhận còi Ping & nhắn tin 1-chạm với ca-nô.
               </Text>
             </View>
           </View>
-          <Text style={styles.offlineArrow}>›</Text>
+          <Ionicons name="chevron-forward" size={20} color="#38BDF8" />
         </TouchableOpacity>
 
       </ScrollView>

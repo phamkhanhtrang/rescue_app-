@@ -4,6 +4,7 @@ import { api } from "../../services/api";
 import SOSDetailModal from "../../components/SOSDetailModal";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { getSosOriginMeta } from "../../utils/sosSource";
 import {
   Search,
   Filter,
@@ -69,6 +70,7 @@ export default function SOSAll() {
   const [verifyFilter, setVerifyFilter] = useState("ALL");
   const [emergencyFilter, setEmergencyFilter] = useState("ALL");
   const [severityFilter, setSeverityFilter] = useState("ALL");
+  const [originFilter, setOriginFilter] = useState("ALL");
   const [currentPage, setCurrentPage] = useState(1);
 
   // Modal
@@ -145,9 +147,18 @@ export default function SOSAll() {
         if (sev !== severityFilter) return false;
       }
 
+      // Origin / Source (Account, Guest, Crowd, BLE Offline)
+      if (originFilter !== "ALL") {
+        if (originFilter === "BLE_OFFLINE") {
+          if (item.location_source !== "BLE_OFFLINE") return false;
+        } else {
+          if (getSosOriginMeta(item).kind !== originFilter) return false;
+        }
+      }
+
       return true;
     });
-  }, [sosList, searchTerm, statusFilter, verifyFilter, emergencyFilter, severityFilter]);
+  }, [sosList, searchTerm, statusFilter, verifyFilter, emergencyFilter, severityFilter, originFilter]);
 
   // Pagination
   const totalPages = Math.max(1, Math.ceil(filteredSos.length / ITEMS_PER_PAGE));
@@ -158,7 +169,7 @@ export default function SOSAll() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, verifyFilter, emergencyFilter, severityFilter]);
+  }, [searchTerm, statusFilter, verifyFilter, emergencyFilter, severityFilter, originFilter]);
 
   // Quick KPI counts
   const kpis = useMemo(() => {
@@ -324,6 +335,19 @@ export default function SOSAll() {
               <option value="FIRE">Hỏa hoạn</option>
               <option value="OTHER">Khác</option>
             </select>
+
+            {/* Origin Filter */}
+            <select
+              value={originFilter}
+              onChange={(e) => setOriginFilter(e.target.value)}
+              className="input-field text-sm md:w-44"
+            >
+              <option value="ALL">Mọi nguồn SOS</option>
+              <option value="ACCOUNT">👤 Tài khoản (Đã ĐN)</option>
+              <option value="GUEST">🕵️ Khách (Chưa ĐN)</option>
+              <option value="CROWD">🌐 Crowd / Cộng đồng</option>
+              <option value="BLE_OFFLINE">📡 BLE Ngoại tuyến</option>
+            </select>
           </div>
 
           {/* Quick Active Filter Badges */}
@@ -331,7 +355,7 @@ export default function SOSAll() {
             <span>
               Tìm thấy <strong className="text-slate-900">{filteredSos.length}</strong> yêu cầu phù hợp
             </span>
-            {(searchTerm || statusFilter !== "ALL" || verifyFilter !== "ALL" || severityFilter !== "ALL") && (
+            {(searchTerm || statusFilter !== "ALL" || verifyFilter !== "ALL" || severityFilter !== "ALL" || originFilter !== "ALL") && (
               <button
                 onClick={() => {
                   setSearchTerm("");
@@ -339,6 +363,7 @@ export default function SOSAll() {
                   setVerifyFilter("ALL");
                   setEmergencyFilter("ALL");
                   setSeverityFilter("ALL");
+                  setOriginFilter("ALL");
                 }}
                 className="text-brand hover:underline font-medium"
               >
@@ -378,13 +403,28 @@ export default function SOSAll() {
                 >
                   <div className="space-y-3">
                     {/* Header Badges */}
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`badge border text-[11px] ${vConfig.bg}`}>
-                        {vConfig.label}
-                      </span>
-                      <span className="badge border text-[11px] bg-slate-50 text-slate-700 border-slate-200">
-                        {eType.icon} {eType.label}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`badge border text-[11px] ${vConfig.bg}`}>
+                          {vConfig.label}
+                        </span>
+                        <span className="badge border text-[11px] bg-slate-50 text-slate-700 border-slate-200">
+                          {eType.icon} {eType.label}
+                        </span>
+                        {(() => {
+                          const origin = getSosOriginMeta(item);
+                          return (
+                            <span className={`badge text-[10px] font-bold ${origin.badgeClass}`}>
+                              {origin.shortLabel}
+                            </span>
+                          );
+                        })()}
+                        {item.location_source === "BLE_OFFLINE" && (
+                          <span className="badge text-[10px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
+                            📡 BLE
+                          </span>
+                        )}
+                      </div>
                       <span className="text-xs text-slate-400 flex items-center gap-1">
                         <Clock className="w-3 h-3" />
                         {item.sent_at

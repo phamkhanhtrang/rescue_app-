@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { getSosOriginMeta } from '../utils/sosSource';
 import {
   X, Phone, MapPin, Users, AlertTriangle, CheckCircle,
   Clock, ShieldAlert, FileText, Image as ImageIcon,
@@ -215,6 +216,14 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    {(() => {
+                      const origin = getSosOriginMeta(sos);
+                      return (
+                        <span className={`px-2.5 py-1.5 rounded-xl text-xs font-black ${origin.badgeClass}`}>
+                          {origin.shortLabel}
+                        </span>
+                      );
+                    })()}
                     <div className={`px-3 py-1.5 rounded-xl border text-xs font-black ${vInfo.bg} ${vInfo.text} ${vInfo.border} flex items-center gap-1.5`}>
                       <ShieldAlert size={15} />
                       <span>{vInfo.label}</span>

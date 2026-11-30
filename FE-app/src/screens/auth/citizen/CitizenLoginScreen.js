@@ -76,7 +76,9 @@ const CitizenLoginScreen = ({ navigation }) => {
           setError('Vui lòng dùng màn đăng nhập phù hợp với vai trò tài khoản.');
           return;
         }
-        await signIn('CITIZEN', user, access, refresh);
+        await signIn('CITIZEN', user, access, refresh, {
+          verifyKey: responseData.ble_verify_key || null,
+        });
       } else {
         const errorMsg = result.data?.error || result.message || "Đăng nhập thất bại";
         setError(errorMsg);

@@ -22,6 +22,7 @@ import markerShadow from "leaflet/dist/images/marker-shadow.png";
 import { api } from "../../services/api";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { getSosOriginMeta } from "../../utils/sosSource";
 import {
   Phone,
   MapPin,
@@ -1445,13 +1446,23 @@ export default function AdminMapPage() {
                             </span>
                           </div>
 
-                          <h4 className="font-bold text-slate-900 text-sm flex items-center justify-between gap-1">
+                          <h4 className="font-bold text-slate-900 text-sm flex items-center justify-between gap-1 flex-wrap">
                             <span>{sos.emergency_type || "Yêu cầu Cứu nạn SOS"}</span>
-                            {sos.location_source === 'BLE_OFFLINE' && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black bg-cyan-100 text-cyan-800 border border-cyan-300">
-                                📡 BLE OFFLINE
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {(() => {
+                                const origin = getSosOriginMeta(sos);
+                                return (
+                                  <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${origin.badgeClass}`}>
+                                    {origin.shortLabel}
+                                  </span>
+                                );
+                              })()}
+                              {sos.location_source === 'BLE_OFFLINE' && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black bg-cyan-100 text-cyan-800 border border-cyan-300">
+                                  📡 BLE OFFLINE
+                                </span>
+                              )}
+                            </div>
                           </h4>
 
                           <div className="mt-1 space-y-1 text-xs text-slate-600">
@@ -1460,6 +1471,11 @@ export default function AdminMapPage() {
                               <b>{sos.contact_name || sos.citizen_name || "Ẩn danh"}</b> (
                               {sos.people_count || 1} người)
                             </p>
+                            {sos.address && (
+                              <p className="text-[11px] text-slate-500 line-clamp-2">
+                                📍 {sos.address}
+                              </p>
+                            )}
                             <p className="flex items-center gap-1 text-blue-600 font-semibold">
                               <Phone className="w-3 h-3" />
                               <a
@@ -1715,13 +1731,23 @@ export default function AdminMapPage() {
                           </span>
                         </div>
 
-                        <h4 className="font-semibold text-slate-900 text-xs flex items-center justify-between gap-1">
+                        <h4 className="font-semibold text-slate-900 text-xs flex items-center justify-between gap-1 flex-wrap">
                           <span>{s.emergency_type || "Yêu cầu Cứu nạn SOS"}</span>
-                          {s.location_source === 'BLE_OFFLINE' && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-black bg-cyan-50 text-cyan-700 border border-cyan-200">
-                              📡 BLE 0xGP
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1">
+                            {(() => {
+                              const origin = getSosOriginMeta(s);
+                              return (
+                                <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold ${origin.badgeClass}`}>
+                                  {origin.shortLabel}
+                                </span>
+                              );
+                            })()}
+                            {s.location_source === 'BLE_OFFLINE' && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-black bg-cyan-50 text-cyan-700 border border-cyan-200">
+                                📡 BLE 0xGP
+                              </span>
+                            )}
+                          </div>
                         </h4>
 
                         <p className="text-xs text-slate-600 font-medium mt-0.5">

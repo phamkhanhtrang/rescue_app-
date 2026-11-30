@@ -131,7 +131,12 @@ class GpBleModule : Module() {
           }
           if (!settled) {
             settled = true
-            promise.reject("E_BLE_ADVERTISE", "Không phát được BLE (mã lỗi $errorCode).", null)
+            val code = if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS) {
+              "E_BLE_TOO_MANY_ADVERTISERS"
+            } else {
+              "E_BLE_ADVERTISE"
+            }
+            promise.reject(code, "Không phát được BLE (mã lỗi $errorCode).", null)
           }
         }
       }

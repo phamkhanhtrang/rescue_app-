@@ -1,59 +1,51 @@
 /**
  * src/screens/auth/WelcomeScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
- * Màn hình Chào mừng — Chọn vai trò (Actor Selection).
- *
- * Bố cục thiết kế SENTINEL:
- *  1. Background tối (gradient giả lập) + logo lớn ở giữa
- *  2. "SENTINEL" title + tagline
- *  3. "CHỌN VAI TRÒ CỦA BẠN" label
- *  4. Card NGƯỜI DÂN (light, blue accent)
- *  5. Card ĐỘI CỨU HỘ (dark, red accent)
- *  6. Footer: version + blockchain badge
+ * Màn hình Chào mừng — Tối giản 3 tầng rõ ràng:
+ *  1. Nhận diện thương hiệu & trạng thái tổng đài gọn nhẹ
+ *  2. Khối khẩn cấp: 1 nút SOS Hero + 2 nút phụ (Phao BLE Offline / Tra cứu SOS)
+ *  3. Đăng nhập: 1 nút chính Người dân + liên kết tinh tế cho Đội cứu hộ
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import React, { useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  SafeAreaView, Animated, StatusBar, Dimensions,
+  SafeAreaView, Animated, StatusBar,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-const { height: SCREEN_H } = Dimensions.get('window');
+import { useNetworkStatus } from '../../context/NetworkContext';
 
-// ─── Màu sắc nội tuyến (không phụ thuộc theme) ────────────────────────────────
 const C = {
   bg: '#0B1220',
-  bgCard: '#111E30',
-  bgCardLight: '#FFFFFF',
+  surface: '#131F33',
+  surfaceBorder: 'rgba(255,255,255,0.09)',
   primary: '#B7131A',
+  primaryBorder: '#DC2626',
   blue: '#1D4ED8',
-  teal: '#0F766E',
+  sky: '#38BDF8',
+  green: '#22C55E',
   white: '#FFFFFF',
-  textDim: 'rgba(255,255,255,0.55)',
-  textDimDark: 'rgba(0,0,0,0.5)',
-  border: 'rgba(255,255,255,0.10)',
-  borderLight: '#E0E7F0',
+  textDim: 'rgba(255,255,255,0.62)',
+  textMuted: 'rgba(255,255,255,0.4)',
 };
 
 const WelcomeScreen = ({ navigation }) => {
-  // Animations
-  const logoScale = useRef(new Animated.Value(0.6)).current;
+  const { isOffline } = useNetworkStatus();
+  const logoScale = useRef(new Animated.Value(0.85)).current;
   const logoOpacity = useRef(new Animated.Value(0)).current;
-  const cardsY = useRef(new Animated.Value(60)).current;
-  const cardsOpacity = useRef(new Animated.Value(0)).current;
+  const contentY = useRef(new Animated.Value(28)).current;
+  const contentOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     Animated.sequence([
-      // 1. Logo xuất hiện
       Animated.parallel([
-        Animated.spring(logoScale, { toValue: 1, useNativeDriver: true, tension: 60, friction: 8 }),
-        Animated.timing(logoOpacity, { toValue: 1, duration: 600, useNativeDriver: true }),
+        Animated.spring(logoScale, { toValue: 1, useNativeDriver: true, tension: 70, friction: 9 }),
+        Animated.timing(logoOpacity, { toValue: 1, duration: 350, useNativeDriver: true }),
       ]),
-      // 2. Cards slide up
       Animated.parallel([
-        Animated.spring(cardsY, { toValue: 0, useNativeDriver: true, tension: 80, friction: 10 }),
-        Animated.timing(cardsOpacity, { toValue: 1, duration: 400, useNativeDriver: true }),
+        Animated.spring(contentY, { toValue: 0, useNativeDriver: true, tension: 85, friction: 11 }),
+        Animated.timing(contentOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
       ]),
     ]).start();
   }, []);
@@ -62,155 +54,134 @@ const WelcomeScreen = ({ navigation }) => {
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="light-content" backgroundColor={C.bg} />
 
-      {/* ── Background decorative circles ───────────────────────────────── */}
       <View style={styles.bgCircle1} />
       <View style={styles.bgCircle2} />
 
-      {/* ── Logo + Title ─────────────────────────────────────────────────── */}
-      <Animated.View style={[styles.logoSection, { opacity: logoOpacity, transform: [{ scale: logoScale }] }]}>
-        <View style={styles.shieldOuter}>
+      {/* ── Tầng 1: Thương hiệu & Trạng thái ───────────────────────────── */}
+      <Animated.View
+        style={[
+          styles.heroHeader,
+          { opacity: logoOpacity, transform: [{ scale: logoScale }] },
+        ]}
+      >
+        <TouchableOpacity
+          style={styles.shieldOuter}
+          onLongPress={__DEV__ ? () => navigation.navigate('RescuerOfflineScreen', { testBypass: true }) : undefined}
+          delayLongPress={600}
+          activeOpacity={0.85}
+          accessibilityLabel={__DEV__ ? 'Nhấn giữ để mở nhanh Radar Bluetooth (Test)' : 'Biểu tượng Cứu trợ 24/7'}
+        >
           <View style={styles.shieldInner}>
-            <MaterialCommunityIcons name="shield-check" size={38} color="#FFF" />
+            <MaterialCommunityIcons name="shield-check" size={32} color={C.white} />
           </View>
-        </View>
+        </TouchableOpacity>
         <Text style={styles.brandName}>CỨU TRỢ 24/7</Text>
-        <Text style={styles.tagline}>Nền tảng Hỗ trợ Ứng cứu Bão lũ & Thiên tai</Text>
+        <Text style={styles.tagline}>Hỗ trợ khẩn cấp bão lũ & thiên tai</Text>
 
-        {/* Live indicator */}
-        <View style={styles.liveRow}>
-          <View style={styles.liveDot} />
-          <Text style={styles.liveText}>TỔNG ĐÀI CỨU HỘ SẴN SÀNG</Text>
+        <View style={[styles.livePill, isOffline && styles.offlinePill]}>
+          <View style={[styles.liveDot, isOffline && { backgroundColor: C.sky }]} />
+          <Text style={[styles.liveText, isOffline && { color: C.sky }]}>
+            {isOffline ? 'Mất mạng · Sẵn sàng Phao Bluetooth' : 'Tổng đài cứu hộ sẵn sàng'}
+          </Text>
         </View>
       </Animated.View>
 
-      {/* ── Role picker cards ────────────────────────────────────────────── */}
-      <Animated.View style={[styles.cardsSection, { opacity: cardsOpacity, transform: [{ translateY: cardsY }] }]}>
-        {/* ── ANONYMOUS SOS BUTTON (RED HERO) ─────────────────────────────── */}
+      {/* ── Tầng 2 & 3: Khẩn cấp + Đăng nhập ───────────────────────────── */}
+      <Animated.View
+        style={[
+          styles.mainSection,
+          { opacity: contentOpacity, transform: [{ translateY: contentY }] },
+        ]}
+      >
+        {/* Nút SOS chính (Không cần đăng nhập) */}
         <TouchableOpacity
-          style={styles.anonymousSosBtn}
+          style={styles.sosHeroBtn}
           onPress={() => navigation.navigate('AnonymousSOSScreen')}
           activeOpacity={0.88}
+          accessibilityLabel="Gửi SOS khẩn cấp không cần đăng nhập"
         >
-          <View style={styles.anonymousSosIconBox}>
-            <MaterialCommunityIcons name="bell-ring" size={28} color="#FFF" />
+          <View style={styles.sosHeroIcon}>
+            <MaterialCommunityIcons name="bell-ring" size={26} color={C.white} />
           </View>
-          <View style={styles.cardBody}>
-            <Text style={styles.anonymousSosTitle}>GỬI SOS KHẨN CẤP</Text>
-            <Text style={styles.anonymousSosDesc}>
-              Không cần đăng nhập · Định vị GPS · Gửi ngay
+          <View style={styles.flex1}>
+            <Text style={styles.sosHeroTitle}>GỬI SOS KHẨN CẤP</Text>
+            <Text style={styles.sosHeroDesc}>
+              Không cần đăng nhập · Gửi GPS tới tổng đài ngay
             </Text>
           </View>
-          <View style={styles.anonymousArrow}>
-            <Text style={styles.anonymousArrowText}>⚡</Text>
-          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color="#FECACA" />
         </TouchableOpacity>
 
-        {/* ── BLE OFFLINE BEACON (KHÔNG CẦN MẠNG / KHÔNG CẦN ĐĂNG NHẬP) ───── */}
-        <TouchableOpacity
-          style={styles.bleOfflineHeroBtn}
-          onPress={() => navigation.navigate('OfflineModeScreen')}
-          activeOpacity={0.88}
-        >
-          <View style={styles.bleOfflineHeroIconBox}>
-            <MaterialCommunityIcons name="broadcast" size={26} color="#38BDF8" />
-          </View>
-          <View style={styles.cardBody}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.bleOfflineHeroTitle}>PHAO CỨU SINH BLE (MẤT MẠNG 4G)</Text>
-              <View style={styles.bleOfflinePill}>
-                <Text style={styles.bleOfflinePillText}>0xGP</Text>
-              </View>
+        {/* 2 nút phụ gọn nhẹ: Phao BLE Offline & Tra cứu SOS */}
+        <View style={styles.quickRow}>
+          <TouchableOpacity
+            style={[styles.quickBtn, isOffline && styles.quickBtnHighlight]}
+            onPress={() => navigation.navigate('OfflineModeScreen')}
+            activeOpacity={0.85}
+            accessibilityLabel="Phao cứu sinh Bluetooth khi mất mạng"
+          >
+            <View style={[styles.quickIconBox, { backgroundColor: 'rgba(56,189,248,0.14)' }]}>
+              <MaterialCommunityIcons name="bluetooth-audio" size={20} color={C.sky} />
             </View>
-            <Text style={styles.bleOfflineHeroDesc}>
-              Hoạt động độc lập không cần mạng & không cần đăng nhập
-            </Text>
-          </View>
-          <View style={styles.bleOfflineArrow}>
-            <Text style={styles.bleOfflineArrowText}>📡</Text>
-          </View>
-        </TouchableOpacity>
+            <View style={styles.flex1}>
+              <Text style={styles.quickTitle}>Phao Bluetooth</Text>
+              <Text style={styles.quickSub}>Khi mất 4G / Wi-Fi</Text>
+            </View>
+          </TouchableOpacity>
 
-        {/* Sub action: Track sent SOS requests */}
-        <TouchableOpacity
-          onPress={() => navigation.navigate('SOSRequestsScreen')}
-          style={styles.historySubBtn}
-          activeOpacity={0.7}
-        >
-          <MaterialCommunityIcons name="history" size={18} color="rgba(255,255,255,0.7)" />
-          <Text style={styles.historySubText}>Theo dõi các yêu cầu SOS đã gửi</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.quickBtn}
+            onPress={() => navigation.navigate('SOSRequestsScreen')}
+            activeOpacity={0.85}
+            accessibilityLabel="Tra cứu các yêu cầu SOS đã gửi"
+          >
+            <View style={[styles.quickIconBox, { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <MaterialCommunityIcons name="history" size={20} color={C.white} />
+            </View>
+            <View style={styles.flex1}>
+              <Text style={styles.quickTitle}>Tra cứu SOS</Text>
+              <Text style={styles.quickSub}>Yêu cầu đã gửi</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
 
-        {/* Radar cứu nạn offline cho đội cứu hộ */}
-        <TouchableOpacity
-          onPress={() => navigation.navigate('RescuerOfflineScreen')}
-          style={styles.radarOfflineQuickBtn}
-          activeOpacity={0.8}
-        >
-          <MaterialCommunityIcons name="radar" size={18} color="#38BDF8" />
-          <Text style={styles.radarOfflineQuickText}>Đội cứu hộ: Mở Radar Sonar cứu nạn (Offline)</Text>
-        </TouchableOpacity>
-
+        {/* Đường phân cách Đăng nhập */}
         <View style={styles.dividerRow}>
           <View style={styles.dividerLine} />
-          <Text style={styles.chooseLabel}>ĐĂNG NHẬP VÀO HỆ THỐNG</Text>
+          <Text style={styles.dividerLabel}>ĐĂNG NHẬP TÀI KHOẢN</Text>
           <View style={styles.dividerLine} />
         </View>
 
-        {/* ── CITIZEN card ─────────────────────────────────────────────── */}
+        {/* Nút Đăng nhập Người dân */}
         <TouchableOpacity
-          style={styles.citizenCard}
+          style={styles.citizenBtn}
           onPress={() => navigation.navigate('CitizenLogin')}
           activeOpacity={0.88}
           accessibilityLabel="Đăng nhập với vai trò Người dân"
         >
-          <View style={styles.cardIconBox}>
-            <MaterialCommunityIcons
-              name="account-outline"
-              size={26}
-              color="#1565C0"
-            />
+          <View style={styles.citizenIconBox}>
+            <MaterialCommunityIcons name="account-outline" size={22} color={C.blue} />
           </View>
-          <View style={styles.cardBody}>
-            <Text style={styles.citizenCardTitle}>Người dân</Text>
-            <Text style={styles.citizenCardDesc}>
-              Báo cáo khẩn cấp · Nhận cảnh báo · Theo dõi cứu hộ
-            </Text>
+          <View style={styles.flex1}>
+            <Text style={styles.citizenTitle}>Đăng nhập Người dân</Text>
+            <Text style={styles.citizenSub}>Theo dõi cảnh báo & hồ sơ y tế</Text>
           </View>
-          <View style={[styles.cardArrow, { backgroundColor: C.blue }]}>
-            <Text style={styles.cardArrowText}>›</Text>
-          </View>
+          <MaterialCommunityIcons name="chevron-right" size={22} color="#64748B" />
         </TouchableOpacity>
 
-        {/* ── RESCUER card ─────────────────────────────────────────────── */}
+        {/* Liên kết tinh tế cho Đội cứu hộ */}
         <TouchableOpacity
-          style={styles.rescuerCard}
+          style={styles.rescuerLinkBtn}
           onPress={() => navigation.navigate('RescuerLogin')}
-          activeOpacity={0.88}
+          activeOpacity={0.75}
           accessibilityLabel="Đăng nhập với vai trò Đội cứu hộ"
         >
-          <View style={[styles.cardIconBox, { backgroundColor: 'rgba(183,19,26,0.15)' }]}>
-            <MaterialCommunityIcons
-              name="shield-account"
-              size={26}
-              color="#B7131A"
-            />
-          </View>
-          <View style={styles.cardBody}>
-            <Text style={styles.rescuerCardTitle}>Đội cứu hộ</Text>
-            <Text style={styles.rescuerCardDesc}>
-              Command Center · Điều phối · Nhiệm vụ thực địa
-            </Text>
-          </View>
-          <View style={[styles.cardArrow, { backgroundColor: C.primary }]}>
-            <Text style={styles.cardArrowText}>›</Text>
-          </View>
+          <MaterialCommunityIcons name="shield-account-outline" size={16} color={C.textDim} />
+          <Text style={styles.rescuerLinkText}>
+            Bạn là Lực lượng Cứu hộ? <Text style={styles.rescuerLinkHighlight}>Đăng nhập tại đây ›</Text>
+          </Text>
         </TouchableOpacity>
       </Animated.View>
-
-      {/* ── Footer ───────────────────────────────────────────────────────── */}
-      <View style={styles.footer}>
-        <Text style={styles.footerVersion}>Hệ thống Hỗ trợ Cứu nạn & Phòng chống Thiên tai</Text>
-      </View>
     </SafeAreaView>
   );
 };
@@ -219,117 +190,183 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: C.bg,
+    justifyContent: 'space-between',
   },
-
-  // Background decorative
+  flex1: { flex: 1 },
   bgCircle1: {
     position: 'absolute',
-    width: 400, height: 400,
-    borderRadius: 200,
-    backgroundColor: 'rgba(229,57,53,0.06)',
-    top: -100, right: -100,
+    width: 340,
+    height: 340,
+    borderRadius: 170,
+    backgroundColor: 'rgba(183,19,26,0.08)',
+    top: -110,
+    right: -90,
   },
   bgCircle2: {
     position: 'absolute',
-    width: 300, height: 300,
-    borderRadius: 150,
-    backgroundColor: 'rgba(21,101,192,0.05)',
-    bottom: 50, left: -80,
+    width: 280,
+    height: 280,
+    borderRadius: 140,
+    backgroundColor: 'rgba(29,78,216,0.07)',
+    bottom: 20,
+    left: -90,
   },
 
-  // Logo section
-  logoSection: {
+  // Tầng 1
+  heroHeader: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 20,
-    gap: 12,
+    paddingHorizontal: 24,
+    paddingTop: 16,
+    gap: 8,
   },
   shieldOuter: {
-    width: 100, height: 100,
-    borderRadius: 28,
-    backgroundColor: 'rgba(229,57,53,0.12)',
+    width: 82,
+    height: 82,
+    borderRadius: 24,
+    backgroundColor: 'rgba(183,19,26,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: 'rgba(229,57,53,0.3)',
+    borderWidth: 1,
+    borderColor: 'rgba(183,19,26,0.35)',
+    marginBottom: 4,
   },
   shieldInner: {
-    width: 72, height: 72,
-    borderRadius: 18,
+    width: 60,
+    height: 60,
+    borderRadius: 16,
     backgroundColor: C.primary,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: C.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.5,
-    shadowRadius: 16,
-    elevation: 12,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    elevation: 10,
   },
-  shieldText: { fontSize: 36 },
   brandName: {
-    fontSize: 40,
+    fontSize: 30,
     fontWeight: '900',
     color: C.white,
-    letterSpacing: 6,
+    letterSpacing: 3,
   },
   tagline: {
-    fontSize: 13,
+    fontSize: 14,
     color: C.textDim,
     textAlign: 'center',
-    lineHeight: 20,
-    letterSpacing: 0.5,
   },
-  liveRow: {
+  livePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    marginTop: 4,
-    backgroundColor: 'rgba(67,160,71,0.12)',
+    marginTop: 6,
+    backgroundColor: 'rgba(34,197,94,0.12)',
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 99,
     borderWidth: 1,
-    borderColor: 'rgba(67,160,71,0.25)',
+    borderColor: 'rgba(34,197,94,0.28)',
+  },
+  offlinePill: {
+    backgroundColor: 'rgba(56,189,248,0.14)',
+    borderColor: 'rgba(56,189,248,0.38)',
   },
   liveDot: {
-    width: 7, height: 7,
+    width: 7,
+    height: 7,
     borderRadius: 3.5,
-    backgroundColor: '#43A047',
+    backgroundColor: C.green,
   },
   liveText: {
-    color: '#43A047',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1,
+    color: '#4ADE80',
+    fontSize: 12,
+    fontWeight: '600',
   },
 
-  // Cards section
-  cardsSection: {
+  // Tầng 2 & 3
+  mainSection: {
     paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingBottom: 72,
     gap: 12,
   },
-  historySubBtn: {
+  sosHeroBtn: {
+    backgroundColor: C.primary,
+    borderRadius: 18,
     flexDirection: 'row',
     alignItems: 'center',
+    padding: 18,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: C.primaryBorder,
+    shadowColor: C.primary,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.42,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  sosHeroIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    alignSelf: 'center',
   },
-  historySubText: {
+  sosHeroTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: C.white,
+    letterSpacing: 0.4,
+  },
+  sosHeroDesc: {
+    fontSize: 12.5,
+    color: '#FEE2E2',
+    marginTop: 3,
+  },
+
+  quickRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  quickBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: C.surface,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: C.surfaceBorder,
+  },
+  quickBtnHighlight: {
+    borderColor: '#38BDF8',
+    backgroundColor: 'rgba(2,132,199,0.22)',
+  },
+  quickIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickTitle: {
     fontSize: 13,
-    color: 'rgba(255,255,255,0.7)',
-    fontWeight: '500',
+    fontWeight: '700',
+    color: C.white,
   },
+  quickSub: {
+    fontSize: 11,
+    color: C.textMuted,
+    marginTop: 1,
+  },
+
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 6,
+    marginTop: 6,
+    marginBottom: 2,
     gap: 12,
   },
   dividerLine: {
@@ -337,241 +374,60 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: 'rgba(255,255,255,0.1)',
   },
-  chooseLabel: {
+  dividerLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: C.textDim,
-    letterSpacing: 1.5,
-    textAlign: 'center',
+    color: C.textMuted,
+    letterSpacing: 1.2,
   },
 
-  // Anonymous SOS button
-  anonymousSosBtn: {
-    backgroundColor: '#B7131A',
+  citizenBtn: {
+    backgroundColor: C.white,
     borderRadius: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    gap: 14,
-    shadowColor: '#B7131A',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 14,
-    elevation: 8,
-    borderWidth: 1,
-    borderColor: '#8B0E13',
-  },
-  anonymousSosIconBox: {
-    width: 52, height: 52,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  anonymousSosTitle: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  anonymousSosDesc: {
-    fontSize: 12,
-    color: '#FDEAEA',
-    marginTop: 3,
-    lineHeight: 16,
-  },
-  anonymousArrow: {
-    width: 36, height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  anonymousArrowText: {
-    fontSize: 18,
-  },
-
-  // Citizen card (light background)
-  citizenCard: {
-    backgroundColor: C.bgCardLight,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    gap: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 5,
-    borderTopWidth: 3,
-    borderTopColor: C.blue,
-  },
-  rescuerCard: {
-    backgroundColor: '#16273C',
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    gap: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(183,19,26,0.25)',
-    borderTopWidth: 3,
-    borderTopColor: C.primary,
-    shadowColor: C.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
-    elevation: 5,
-  },
-  cardIconBox: {
-    width: 52, height: 52,
-    borderRadius: 14,
-    backgroundColor: '#E3F2FD',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardIcon: { fontSize: 26 },
-  cardBody: { flex: 1 },
-  citizenCardTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0D1A2D',
-  },
-  citizenCardDesc: {
-    fontSize: 12,
-    color: 'rgba(0,0,0,0.5)',
-    marginTop: 3,
-    lineHeight: 16,
-  },
-  rescuerCardTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: C.white,
-  },
-  rescuerCardDesc: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.55)',
-    marginTop: 3,
-    lineHeight: 16,
-  },
-  cardArrow: {
-    width: 36, height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardArrowText: {
-    color: C.white,
-    fontSize: 20,
-    fontWeight: '900',
-    lineHeight: 22,
-  },
-
-  // Footer
-  footer: {
-    alignItems: 'center',
-    paddingBottom: 20,
-    gap: 8,
-  },
-  footerBadge: {
-    backgroundColor: 'rgba(0,188,212,0.12)',
-    borderRadius: 99,
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: 'rgba(0,188,212,0.2)',
-  },
-  footerBadgeText: {
-    color: '#00BCD4',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  footerVersion: {
-    color: 'rgba(255,255,255,0.25)',
-    fontSize: 11,
-  },
-
-  // BLE Offline Hero Button
-  bleOfflineHeroBtn: {
-    backgroundColor: '#0F172A',
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    gap: 14,
-    borderWidth: 1.5,
-    borderColor: '#0284C7',
-    shadowColor: '#0284C7',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.14,
     shadowRadius: 10,
-    elevation: 6,
-    marginTop: 6,
+    elevation: 4,
   },
-  bleOfflineHeroIconBox: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: 'rgba(2, 132, 199, 0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.4)',
-  },
-  bleOfflineHeroTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  bleOfflinePill: {
-    backgroundColor: '#0284C7',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  bleOfflinePillText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: '#FFF',
-  },
-  bleOfflineHeroDesc: {
-    fontSize: 11,
-    color: '#94A3B8',
-    marginTop: 3,
-    lineHeight: 15,
-  },
-  bleOfflineArrow: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(2, 132, 199, 0.15)',
+  citizenIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  bleOfflineArrowText: {
-    fontSize: 18,
+  citizenTitle: {
+    fontSize: 15.5,
+    fontWeight: '800',
+    color: '#0F172A',
   },
-
-  // Radar Quick Button
-  radarOfflineQuickBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+  citizenSub: {
+    fontSize: 12,
+    color: '#64748B',
     marginTop: 2,
   },
-  radarOfflineQuickText: {
-    fontSize: 12,
+
+  rescuerLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+  },
+  rescuerLinkText: {
+    fontSize: 13,
+    color: C.textDim,
+  },
+  rescuerLinkHighlight: {
+    color: '#FCA5A5',
     fontWeight: '700',
-    color: '#38BDF8',
   },
 });
 

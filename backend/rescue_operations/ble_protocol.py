@@ -1,17 +1,22 @@
 """Giải mã gói tin 0xGP của tính năng cứu nạn ngoại tuyến BLE.
 
 Phải khớp với FE-app/src/services/bleProtocol.js:
+- v3: 24 bytes, có 4 bytes HMAC-SHA256 rút gọn [19..22] và CRC-8 [23].
 - v2: 20 bytes, có byte loại gói và CRC-8 ở cuối.
 - v1: 16 bytes đời cũ, chỉ có SOS, không CRC.
 """
+import hashlib
+import hmac
 import math
 import struct
 import uuid
 
 MAGIC = b'GP'
 PACKET_LENGTH = 20
+PACKET_LENGTH_V3 = 24
 LEGACY_PACKET_LENGTH = 16
 PROTOCOL_VERSION = 2
+PROTOCOL_VERSION_V3 = 3
 TYPE_SOS, TYPE_PING, TYPE_MSG = 1, 2, 3
 
 # Không gian tên cố định để suy ra request_key (UUID) từ ID phao 32-bit.
@@ -54,7 +59,27 @@ def _coordinates(raw: bytes) -> tuple:
     return round(lat, 6), round(lng, 6)
 
 
-def decode_sos_packet(hex_str: str) -> dict:
+def get_ble_offline_key() -> bytes:
+    """Khoá HMAC-SHA256 (32 bytes) dùng để ký/kiểm tra gói BLE v3 ngoại tuyến."""
+    from django.conf import settings
+    configured = getattr(settings, 'BLE_OFFLINE_HMAC_KEY', '') or ''
+    if configured:
+        try:
+            raw = bytes.fromhex(configured)
+            if len(raw) >= 16:
+                return raw[:32]
+        except ValueError:
+            pass
+        return hashlib.sha256(configured.encode('utf-8')).digest()
+    return hashlib.sha256((settings.SECRET_KEY + ':ble_offline_v3').encode('utf-8')).digest()
+
+
+def compute_packet_mac(payload_19: bytes, key: bytes) -> bytes:
+    """Tính 4 bytes HMAC-SHA256 rút gọn cho 19 bytes đầu của gói 0xGP v3."""
+    return hmac.new(key, payload_19, hashlib.sha256).digest()[:4]
+
+
+def decode_sos_packet(hex_str: str, verify_key: bytes = None) -> dict:
     """Giải mã một gói SOS từ chuỗi hex. Ném PacketError nếu gói hỏng."""
     try:
         raw = bytes.fromhex(str(hex_str or '').strip())
@@ -78,12 +103,22 @@ def decode_sos_packet(hex_str: str) -> dict:
             'hex': raw[:LEGACY_PACKET_LENGTH].hex().upper(),
         }
 
-    raw = raw[:PACKET_LENGTH]
     version, packet_type = raw[2] >> 4, raw[2] & 0x0F
-    if version != PROTOCOL_VERSION:
+    if version == PROTOCOL_VERSION_V3:
+        if len(raw) < PACKET_LENGTH_V3:
+            raise PacketError('Gói tin v3 ngắn hơn 24 bytes.')
+        raw = raw[:PACKET_LENGTH_V3]
+        if crc8(raw[:23]) != raw[23]:
+            raise PacketError('Sai CRC (gói tin bị nhiễu).')
+        if verify_key is not None and not hmac.compare_digest(compute_packet_mac(raw[:19], verify_key), raw[19:23]):
+            raise PacketError('Sai chữ ký xác thực BLE v3.')
+    elif version == PROTOCOL_VERSION:
+        raw = raw[:PACKET_LENGTH]
+        if crc8(raw[:19]) != raw[19]:
+            raise PacketError('Sai CRC (gói tin bị nhiễu).')
+    else:
         raise PacketError(f'Phiên bản giao thức {version} không hỗ trợ.')
-    if crc8(raw[:19]) != raw[19]:
-        raise PacketError('Sai CRC (gói tin bị nhiễu).')
+
     if packet_type != TYPE_SOS:
         raise PacketError('Không phải gói SOS.')
     lat, lng = _coordinates(raw[9:17])

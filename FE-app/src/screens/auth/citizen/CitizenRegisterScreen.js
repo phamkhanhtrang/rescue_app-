@@ -95,7 +95,9 @@ const CitizenRegisterScreen = ({ navigation }) => {
       });
 
       if (!login.access || login.user?.role !== 'CITIZEN') throw new Error('Không thể tạo phiên đăng nhập.');
-      await signIn('CITIZEN', login.user, login.access, login.refresh);
+      await signIn('CITIZEN', login.user, login.access, login.refresh, {
+        verifyKey: login.ble_verify_key || null,
+      });
     } catch (e) {
       setError(e?.message || 'Đăng ký thất bại. Vui lòng thử lại.');
       shake();

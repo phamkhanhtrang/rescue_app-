@@ -20,12 +20,25 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
 import { useAuth } from '../../../context/AuthContext';
 import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import useLiveRefresh from '../../../hooks/useLiveRefresh';
+import { getOfflineQueueCount, subscribeToQueueChange } from '../../../services/bleGridService';
+import {
+  checkPermissionsBatch,
+  isPermissionPromptInCooldown,
+  markPermissionPromptCooldown,
+} from '../../../services/permissionService';
+import {
+  formatZoneDisplayName,
+  parseSosDetails,
+  formatTimeAgo,
+  getEmergencyTypeLabel,
+} from '../../../utils/rescuerFormatters';
 
 const MISSION_STATUS_LABEL = {
   PENDING_ACCEPTANCE: 'Chờ tiếp nhận',
@@ -34,20 +47,11 @@ const MISSION_STATUS_LABEL = {
   ACTIVE: 'Đang thực hiện',
   COMPLETED: 'Đã hoàn thành',
   CANCELLED: 'Đã hủy',
-  NEEDS_HELP: '🚨 Cần chi viện',
+  NEEDS_HELP: 'Cần chi viện',
 };
 const getMissionStatusText = (status) => MISSION_STATUS_LABEL[status] || status || 'Đang xử lý';
 
-const formatDisplayName = (name, desc) => {
-  if (!name) return desc || 'Khu vực cứu nạn';
-  if (name.includes('Zone AI')) {
-    if (desc && desc !== 'Hiện trường ngoài vùng tập trung' && desc !== 'Địa điểm chưa xác định cụ thể') {
-      return `Vùng cứu hộ ${desc}`;
-    }
-    return name.replace(/Zone AI/i, 'Vùng cứu nạn trọng điểm');
-  }
-  return name;
-};
+const formatDisplayName = (name, desc, id) => formatZoneDisplayName(name, desc, id);
 
 const DashboardScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
@@ -59,6 +63,33 @@ const DashboardScreen = ({ navigation }) => {
   const [error, setError] = useState('');
   const [news, setNews] = useState([]);
   const [showNews, setShowNews] = useState(false);
+  const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const [permModal, setPermModal] = useState({ visible: false, list: [] });
+
+  useEffect(() => {
+    getOfflineQueueCount().then(setOfflineQueueCount).catch(() => {});
+    const unsub = subscribeToQueueChange(setOfflineQueueCount);
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    let timer = null;
+    let cancelled = false;
+    (async () => {
+      const inCooldown = await isPermissionPromptInCooldown('dashboard_auto');
+      if (inCooldown || cancelled) return;
+      timer = setTimeout(async () => {
+        const { results, missing } = await checkPermissionsBatch(['location', 'notifications']);
+        if (!cancelled && missing.length > 0) {
+          setPermModal({ visible: true, list: results });
+        }
+      }, 800);
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   const [modalConfig, setModalConfig] = useState({
     visible: false,
@@ -194,13 +225,23 @@ const DashboardScreen = ({ navigation }) => {
                       {getMissionStatusText(topActiveMission._mission?.status).toUpperCase()}
                     </Text>
                   </View>
-                  <Text style={styles.heroTimeLabel}>Nhiệm vụ trọng điểm</Text>
+                  <View style={styles.heroMetaRight}>
+                    <MaterialCommunityIcons name="alert-circle-outline" size={14} color="#64748B" />
+                    <Text style={styles.heroTimeLabel}>
+                      {topActiveMission._mission?.sos?.length || 1} điểm SOS
+                    </Text>
+                  </View>
                 </View>
 
-                <Text style={styles.heroTitle}>{formatDisplayName(topActiveMission.name, topActiveMission.description)}</Text>
-                <Text style={styles.heroDesc} numberOfLines={2}>
-                  📍 {topActiveMission.description}
+                <Text style={styles.heroTitle} numberOfLines={2}>
+                  {formatDisplayName(topActiveMission.name, topActiveMission.description, topActiveMission.id)}
                 </Text>
+                <View style={styles.heroDescRow}>
+                  <MaterialCommunityIcons name="map-marker-outline" size={16} color={RCOLORS.primary} />
+                  <Text style={styles.heroDesc} numberOfLines={2}>
+                    {topActiveMission.description}
+                  </Text>
+                </View>
 
                 <View style={styles.heroDivider} />
 
@@ -284,14 +325,19 @@ const DashboardScreen = ({ navigation }) => {
                 <MaterialCommunityIcons name="radar" size={28} color="#38BDF8" />
               </View>
               <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <Text style={styles.bleTacticalTitle}>RADAR CỨU NẠN NGOẠI TUYẾN</Text>
                   <View style={styles.bleLiveBadge}>
-                    <Text style={styles.bleLiveText}>BLE GRID</Text>
+                    <Text style={styles.bleLiveText}>BLE</Text>
                   </View>
+                  {offlineQueueCount > 0 && (
+                    <View style={[styles.bleLiveBadge, { backgroundColor: '#F59E0B' }]}>
+                      <Text style={styles.bleLiveText}>{offlineQueueCount} CHỜ ĐỒNG BỘ</Text>
+                    </View>
+                  )}
                 </View>
                 <Text style={styles.bleTacticalSub}>
-                  Dò tìm phao cứu sinh 0xGP, đo cự ly RSSI, kích hoạt còi hú & đồng bộ khi mất mạng.
+                  Dò tìm phao cứu sinh mất mạng, đo cự ly hướng & phát còi định vị.
                 </Text>
               </View>
               <MaterialCommunityIcons name="chevron-right" size={22} color="#38BDF8" />
@@ -307,51 +353,73 @@ const DashboardScreen = ({ navigation }) => {
                   </View>
                 </View>
 
-                {pendingSos.map(sos => (
-                  <View key={sos.id} style={styles.sosCard}>
-                    <View style={styles.sosHeader}>
-                      <View style={styles.sosTypeBadge}>
-                        <Text style={styles.sosTypeText}>{sos.emergency_type || 'SOS KHẨN CẤP'}</Text>
+                {pendingSos.map(sos => {
+                  const parsed = parseSosDetails(sos);
+                  const timeAgo = formatTimeAgo(sos.created_at);
+                  return (
+                    <View key={sos.id} style={styles.sosCard}>
+                      <View style={styles.sosHeader}>
+                        <View style={styles.sosTypeBadge}>
+                          <Text style={styles.sosTypeText}>{getEmergencyTypeLabel(sos.emergency_type)}</Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          {timeAgo ? <Text style={styles.sosTimeText}>{timeAgo}</Text> : null}
+                          <Text style={styles.sosPeopleText}>👥 {sos.people_count || 1} người</Text>
+                        </View>
                       </View>
-                      <Text style={styles.sosPeopleText}>👥 {sos.people_count || 1} người</Text>
-                    </View>
 
-                    <Text style={styles.sosAddress} numberOfLines={2}>
-                      📍 {sos.address || sos.note || 'Địa điểm chưa xác định cụ thể'}
-                    </Text>
+                      <Text style={styles.sosAddress} numberOfLines={2}>
+                        📍 {parsed.address}
+                      </Text>
+                      {parsed.cleanNote ? (
+                        <Text style={styles.sosNotePreview} numberOfLines={1}>
+                          “{parsed.cleanNote}”
+                        </Text>
+                      ) : null}
 
-                    <View style={styles.sosActionRow}>
-                      <TouchableOpacity
-                        style={styles.sosAcceptBtn}
-                        onPress={() => {
-                          if (sos.zone) {
-                            navigation.navigate('MissionsTab', {
-                              screen: 'ZoneDetailScreen',
-                              params: { zoneId: sos.zone }
-                            });
-                          } else {
-                            navigation.navigate('MapTab');
-                          }
-                        }}
-                      >
-                        <Text style={styles.sosAcceptText}>XEM & TIẾP NHẬN</Text>
-                      </TouchableOpacity>
+                      <View style={styles.sosActionRow}>
+                        <TouchableOpacity
+                          style={styles.sosAcceptBtn}
+                          onPress={() => {
+                            if (sos.zone) {
+                              navigation.navigate('MissionsTab', {
+                                screen: 'ZoneDetailScreen',
+                                params: { zoneId: sos.zone }
+                              });
+                            } else {
+                              navigation.navigate('MapTab');
+                            }
+                          }}
+                        >
+                          <Text style={styles.sosAcceptText}>XEM & TIẾP NHẬN</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
-                  </View>
-                ))}
+                  );
+                })}
               </View>
             )}
 
             {/* ─── 3. THỐNG KÊ & CHỈ SỐ NHANH ─── */}
             <View style={styles.statsRow}>
               <View style={[styles.statCard, styles.statCardLeft]}>
-                <Text style={styles.statLabel}>CA ĐÃ HOÀN THÀNH</Text>
+                <View style={styles.statTopRow}>
+                  <Text style={styles.statLabel}>CA ĐÃ HOÀN THÀNH</Text>
+                  <View style={[styles.statIconPill, { backgroundColor: '#DCFCE7' }]}>
+                    <MaterialCommunityIcons name="check-decagram" size={16} color="#16A34A" />
+                  </View>
+                </View>
                 <Text style={styles.statValue}>{extraStats.completed}</Text>
                 <Text style={styles.statSub}>Đã cứu nạn thành công</Text>
               </View>
 
               <View style={[styles.statCard, styles.statCardRight]}>
-                <Text style={styles.statLabel}>QUÂN SỐ NHÓM</Text>
+                <View style={styles.statTopRow}>
+                  <Text style={styles.statLabel}>QUÂN SỐ NHÓM</Text>
+                  <View style={[styles.statIconPill, { backgroundColor: '#DBEAFE' }]}>
+                    <MaterialCommunityIcons name="account-group" size={16} color="#1D4ED8" />
+                  </View>
+                </View>
                 <Text style={styles.statValue}>{extraStats.staff}</Text>
                 <Text style={styles.statSub}>Chiến sĩ trực chiến</Text>
               </View>
@@ -475,6 +543,17 @@ const DashboardScreen = ({ navigation }) => {
         onConfirm={modalConfig.onConfirm}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
+
+      <PermissionPromptModal
+        visible={permModal.visible}
+        theme="light"
+        title="Sẵn sàng tác chiến cứu hộ"
+        subtitle="Cấp quyền Vị trí và Thông báo để nhận điều phối nhiệm vụ mới và dẫn đường GPS:"
+        permissions={permModal.list}
+        onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
+        onDismissLater={() => markPermissionPromptCooldown('dashboard_auto')}
+        onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
+      />
     </SafeAreaView>
   );
 };
@@ -527,13 +606,24 @@ const styles = StyleSheet.create({
     color: '#64748B',
     fontWeight: '600',
   },
+  heroMetaRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   heroTitle: {
     fontSize: 18,
     fontWeight: '800',
     color: RCOLORS.textPrimary,
     lineHeight: 24,
   },
+  heroDescRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
   heroDesc: {
+    flex: 1,
     fontSize: 14,
     color: RCOLORS.textSecondary,
     lineHeight: 20,
@@ -700,6 +790,16 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#475569',
   },
+  sosTimeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  sosNotePreview: {
+    fontSize: 12,
+    fontStyle: 'italic',
+    color: '#64748B',
+  },
   sosAddress: {
     fontSize: 13,
     color: '#334155',
@@ -733,7 +833,21 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 16,
     gap: 4,
-    ...RSHADOWS.card,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  statTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  statIconPill: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statCardLeft: {
     borderTopWidth: 3,

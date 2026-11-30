@@ -18,6 +18,7 @@ import {
   StatusBar, Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNetworkStatus } from '../../../context/NetworkContext';
 import { COLORS, FONTS, SPACING } from '../../../constants/citizen/theme';
 
 // ─── Shield Icon SVG thay thế bằng Text emoji ────────────────────────────────
@@ -30,7 +31,8 @@ const SentinelHeader = ({
   onBack,
 }) => {
   const insets = useSafeAreaInsets();
-  const topInset = Platform.OS === 'android' ? insets.top : 0;
+  const { isOffline, justReconnected } = useNetworkStatus();
+  const topInset = Platform.OS === 'android' && !(isOffline || justReconnected) ? insets.top : 0;
   const bgColor = dark ? COLORS.bgDark   : COLORS.bgWhite;
   const textColor= dark ? COLORS.textWhite: COLORS.textPrimary;
   const logoRed  = COLORS.primary;

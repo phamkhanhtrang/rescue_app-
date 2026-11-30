@@ -18,17 +18,20 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, StatusBar, Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNetworkStatus } from '../../../context/NetworkContext';
 import { RCOLORS, RFONTS, RSPACING } from '../../../constants/rescuer/theme';
 
 const RescuerHeader = ({
   dark = false,
   showBack = false,
   onBack,
+  title,
   liveMode = false,
   showAvatar = true,
 }) => {
   const insets = useSafeAreaInsets();
-  const topInset = Platform.OS === 'android' ? insets.top : 0;
+  const { isOffline, justReconnected } = useNetworkStatus();
+  const topInset = Platform.OS === 'android' && !(isOffline || justReconnected) ? insets.top : 0;
   const navigation = useNavigation();
   const bg        = dark ? RCOLORS.bgDark   : RCOLORS.bgWhite;
   const textColor = dark ? RCOLORS.textWhite: RCOLORS.textPrimary;
@@ -41,9 +44,16 @@ const RescuerHeader = ({
         {/* Left slot */}
         <View style={styles.leftSlot}>
           {showBack ? (
-            <TouchableOpacity onPress={onBack} hitSlop={{ top:8,bottom:8,left:8,right:8 }}>
-              <Text style={[styles.back, { color: textColor }]}>←</Text>
-            </TouchableOpacity>
+            <View style={styles.backRow}>
+              <TouchableOpacity onPress={onBack} hitSlop={{ top:8,bottom:8,left:8,right:8 }}>
+                <Text style={[styles.back, { color: textColor }]}>←</Text>
+              </TouchableOpacity>
+              {title ? (
+                <Text style={[styles.headerTitle, { color: textColor }]} numberOfLines={1}>
+                  {title}
+                </Text>
+              ) : null}
+            </View>
           ) : (
             /* Shield logo */
             <View style={styles.logoRow}>
@@ -107,6 +117,17 @@ const styles = StyleSheet.create({
   leftSlot: {
     flex: 1,
     alignItems: 'flex-start',
+  },
+  backRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  headerTitle: {
+    fontSize: RFONTS.sm,
+    fontWeight: RFONTS.black,
+    letterSpacing: 0.6,
+    flexShrink: 1,
   },
   logoRow: {
     flexDirection: 'row',

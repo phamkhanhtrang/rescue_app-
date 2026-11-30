@@ -4,21 +4,25 @@
  * Phao Cứu Sinh Ngoại Tuyến Bluetooth (giao thức 0xGP v2).
  *
  * Chức năng:
- * 1. Lấy toạ độ GPS của máy (không cần mạng) và cập nhật liên tục vào gói SOS.
- * 2. Thiết lập nhân khẩu (số người, trẻ nhỏ, người già, chấn thương) và mức độ.
- * 3. Phát gói SOS 20 bytes bằng BLE Advertising cho ca-nô cứu hộ ở gần.
- * 4. Nghe lệnh PING của cứu hộ: hú còi và chớp đèn flash để chỉ vị trí.
- * 5. Gửi / nhận tin nhắn soạn sẵn với cứu hộ ở tầm gần.
- *
- * Khi chạy trong Expo Go, web hoặc iOS, sóng BLE được giả lập qua máy chủ
- * (xem services/bleTransport.js) và giao diện ghi rõ "MÔ PHỎNG".
+ * 1. Thanh trạng thái GPS / Kênh truyền BLE / Đèn Flash gọn nhẹ.
+ * 2. Thiết lập nhân khẩu & mức độ nguy cấp dễ bấm bằng 1 tay.
+ * 3. Phát gói SOS 20 bytes bằng BLE Advertising với hiệu ứng sóng sonar trực quan.
+ * 4. Nghe lệnh PING của cứu hộ: hú còi và chớp đèn flash (có nút tắt/bật âm còi).
+ * 5. Nhắn tin nhanh 2 chiều chuẩn chat app với đội cứu hộ ở tầm gần.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView, Animated, Platform,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  SafeAreaView,
+  Animated,
+  Platform,
+  TextInput,
 } from 'react-native';
 import * as Location from 'expo-location';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -26,8 +30,14 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
+import StatusPillBar from '../../../components/ble/StatusPillBar';
+import BleQuickChatPanel from '../../../components/ble/BleQuickChatPanel';
+import BeaconPulseVisualizer from '../../../components/citizen/ble/BeaconPulseVisualizer';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
+import { useAuth } from '../../../context/AuthContext';
 import { CITIZEN_MESSAGES } from '../../../services/bleProtocol';
+import { checkPermissionsBatch } from '../../../services/permissionService';
 import {
   startCitizenBeacon,
   stopCitizenBeacon,
@@ -36,10 +46,16 @@ import {
   getTransportInfo,
   subscribeToPulse,
   subscribeToPing,
+  subscribeToResolved,
   sendQuickChatMessage,
+  sendFreeTextChatMessage,
   getQuickChatHistory,
   subscribeToChatMessage,
   stopAlarmSiren,
+  setCitizenPingMuted,
+  isCitizenPingMuted,
+  setCitizenContactPhone,
+  getCitizenContactPhone,
   triggerHaptic,
 } from '../../../services/bleGridService';
 
@@ -52,9 +68,10 @@ const formatElapsed = (totalSec) => {
 };
 
 const OfflineModeScreen = ({ navigation }) => {
+  const { userInfo } = useAuth();
   const transport = getTransportInfo();
 
-  // Trạng thái GPS (lat/lng = 0 nghĩa là chưa có toạ độ)
+  // Trạng thái GPS
   const [gps, setGps] = useState({ lat: 0, lng: 0, accuracy: null, ready: false, denied: false });
 
   // Cấu hình phao cứu sinh
@@ -62,7 +79,8 @@ const OfflineModeScreen = ({ navigation }) => {
   const [hasElderly, setHasElderly] = useState(false);
   const [hasChildren, setHasChildren] = useState(false);
   const [hasInjury, setHasInjury] = useState(false);
-  const [severity, setSeverity] = useState(2); // 1: Cần hỗ trợ, 2: Ngập sâu/Hết lương thực, 3: Nguy kịch
+  const [severity, setSeverity] = useState(2);
+  const [guestPhone, setGuestPhone] = useState('');
 
   // Trạng thái phát sóng
   const [isBroadcasting, setIsBroadcasting] = useState(false);
@@ -70,7 +88,9 @@ const OfflineModeScreen = ({ navigation }) => {
   const [beaconId, setBeaconId] = useState(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [packetHex, setPacketHex] = useState('');
+  const [showTechDetails, setShowTechDetails] = useState(false);
   const [pingAlert, setPingAlert] = useState(null);
+  const [pingMuted, setPingMuted] = useState(isCitizenPingMuted());
 
   // Đèn flash chớp khi nhận PING
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -79,11 +99,13 @@ const OfflineModeScreen = ({ navigation }) => {
 
   // Tin nhắn soạn sẵn
   const [chatMessages, setChatMessages] = useState([]);
+  const [chatFilter, setChatFilter] = useState('private'); // 'private' | 'broadcast'
 
-  // Animation nhịp thở
+  // Animation nhịp thở cho nút chính
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
-  // Modal thông báo
+  // Modal thông báo & xin quyền
+  const [permModal, setPermModal] = useState({ visible: false, list: [] });
   const [modalConfig, setModalConfig] = useState({
     visible: false,
     type: 'info',
@@ -92,7 +114,22 @@ const OfflineModeScreen = ({ navigation }) => {
   });
   const showModal = (type, title, message) => setModalConfig({ visible: true, type, title, message });
 
-  // 1. Theo dõi vị trí GPS và cập nhật vào gói SOS đang phát
+  // 0. Tự động kiểm tra quyền cần thiết khi mở màn hình Phao BLE
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const keys = transport.isSimulated
+        ? (Platform.OS !== 'web' ? ['location', 'camera'] : ['location'])
+        : ['location', 'bluetooth', 'camera'];
+      const { results, missing } = await checkPermissionsBatch(keys);
+      if (!cancelled && missing.length > 0) {
+        setPermModal({ visible: true, list: results });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // 1. Theo dõi vị trí GPS
   useEffect(() => {
     let subscription = null;
     let cancelled = false;
@@ -123,7 +160,7 @@ const OfflineModeScreen = ({ navigation }) => {
     };
   }, []);
 
-  // 2. Khôi phục phao đang bật (kể cả sau khi app bị đóng) và lịch sử tin nhắn
+  // 2. Khôi phục phao đang bật & lịch sử chat
   useEffect(() => {
     (async () => {
       const state = await restoreCitizenBeacon();
@@ -141,10 +178,12 @@ const OfflineModeScreen = ({ navigation }) => {
         }
       }
       setChatMessages(await getQuickChatHistory());
+      const savedPhone = await getCitizenContactPhone();
+      if (savedPhone) setGuestPhone(savedPhone);
     })();
   }, []);
 
-  // 3. Animation khi đang phát sóng
+  // 3. Animation nhẹ khi đang phát sóng
   useEffect(() => {
     if (!isBroadcasting) {
       pulseAnim.setValue(1);
@@ -152,15 +191,15 @@ const OfflineModeScreen = ({ navigation }) => {
     }
     const loopAnim = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.12, duration: 600, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1.08, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
       ])
     );
     loopAnim.start();
     return () => loopAnim.stop();
   }, [isBroadcasting]);
 
-  // 4. Lắng nghe nhịp phát, lệnh PING và tin nhắn từ cứu hộ
+  // 4. Lắng nghe nhịp phát, lệnh PING và tin nhắn
   useEffect(() => {
     const unsubPulse = subscribeToPulse((info) => {
       setElapsedSec(info.elapsedSec);
@@ -176,13 +215,25 @@ const OfflineModeScreen = ({ navigation }) => {
     });
 
     const unsubChat = subscribeToChatMessage((msg) => {
-      setChatMessages((prev) => [msg, ...prev.filter((m) => m.id !== msg.id)].slice(0, 30));
+      setChatMessages((prev) => [msg, ...prev.filter((m) => m.id !== msg.id)].slice(0, 100));
+    });
+
+    const unsubResolved = subscribeToResolved(() => {
+      setIsBroadcasting(false);
+      setPingAlert(null);
+      setShowTechDetails(false);
+      showModal(
+        'success',
+        'Đã được xác nhận cứu an toàn',
+        'Đội cứu hộ đã xác nhận cứu bạn an toàn. Phao cứu sinh Bluetooth đã tự động tắt.'
+      );
     });
 
     return () => {
       unsubPulse();
       unsubPing();
       unsubChat();
+      unsubResolved();
     };
   }, []);
 
@@ -203,16 +254,17 @@ const OfflineModeScreen = ({ navigation }) => {
     };
   }, [pingAlert?.key]);
 
-  // Bật/tắt phát phao cứu sinh
   const toggleBroadcast = async () => {
     if (starting) return;
     if (!isBroadcasting) {
       triggerHaptic('impact');
       setStarting(true);
       try {
-        // Xin quyền camera để có thể chớp đèn flash khi cứu hộ PING (từ chối vẫn phát phao được).
         if (Platform.OS !== 'web' && !cameraPermission?.granted) {
           await requestCameraPermission().catch(() => {});
+        }
+        if (!userInfo?.id) {
+          await setCitizenContactPhone(guestPhone);
         }
         const beacon = await startCitizenBeacon({
           peopleCount,
@@ -238,6 +290,7 @@ const OfflineModeScreen = ({ navigation }) => {
       await stopCitizenBeacon();
       setIsBroadcasting(false);
       setPingAlert(null);
+      setShowTechDetails(false);
     }
   };
 
@@ -246,201 +299,257 @@ const OfflineModeScreen = ({ navigation }) => {
     setPingAlert(null);
   };
 
-  // Gửi tin nhắn soạn sẵn
-  const handleSendQuickChat = async (code) => {
+  const handleToggleMute = () => {
+    const next = !pingMuted;
+    setCitizenPingMuted(next);
+    setPingMuted(next);
+    if (next) stopAlarmSiren();
+  };
+
+  const handleSendQuickChat = async (code, txCallbacks) => {
     try {
-      await sendQuickChatMessage('CITIZEN', code);
+      await sendQuickChatMessage('CITIZEN', code, null, txCallbacks);
     } catch (e) {
       showModal('warning', 'Chưa gửi được tin nhắn', e?.message || 'Không phát được tín hiệu.');
     }
   };
 
-  const gpsText = gps.ready
-    ? `${gps.lat.toFixed(4)}°, ${gps.lng.toFixed(4)}°`
-    : gps.denied ? 'Chưa có quyền vị trí' : 'Đang dò vệ tinh…';
-  const gpsSub = gps.ready
-    ? (gps.accuracy ? `Sai số ±${Math.round(gps.accuracy)}m` : 'Đã có toạ độ')
-    : 'Cứu hộ vẫn dò được theo sóng';
+  const handleSendFreeText = async (text, txCallbacks) => {
+    try {
+      await sendFreeTextChatMessage('CITIZEN', text, null, txCallbacks);
+    } catch (e) {
+      showModal('warning', 'Chưa gửi được tin nhắn', e?.message || 'Không phát được tín hiệu.');
+    }
+  };
+
+  const statusPills = [
+    {
+      key: 'gps',
+      icon: 'satellite-variant',
+      tone: gps.ready ? 'ok' : gps.denied ? 'error' : 'warn',
+      label: gps.ready ? 'GPS Đã khóa' : gps.denied ? 'Thiếu quyền GPS' : 'Đang dò GPS…',
+      sub: gps.ready
+        ? gps.accuracy ? `Sai số ±${Math.round(gps.accuracy)}m` : `${gps.lat.toFixed(3)}°, ${gps.lng.toFixed(3)}°`
+        : 'Vẫn phát sóng BLE',
+      onPress: gps.denied
+        ? () => showModal('info', 'Quyền vị trí GPS', 'Bật quyền Vị trí để gửi kèm toạ độ chính xác cho đội cứu hộ.')
+        : undefined,
+    },
+    {
+      key: 'ble',
+      icon: transport.isSimulated ? 'lan-connect' : 'bluetooth',
+      tone: transport.isSimulated ? 'warn' : 'ok',
+      label: transport.isSimulated ? 'Chế độ Mô phỏng' : 'Bluetooth BLE',
+      sub: transport.isSimulated ? 'Chạm xem chi tiết' : 'Sẵn sàng phát 0xGP',
+      onPress: transport.isSimulated
+        ? () =>
+            showModal(
+              'info',
+              'Chế độ Mô phỏng qua mạng',
+              'Thiết bị đang chạy trên Expo Go, web hoặc iOS nên không phát sóng BLE phần cứng. Tín hiệu được giả lập qua máy chủ để thử nghiệm với máy cứu hộ.'
+            )
+        : undefined,
+    },
+    {
+      key: 'flash',
+      icon: canStrobe ? 'flashlight' : 'flashlight-off',
+      tone: canStrobe ? 'info' : 'warn',
+      label: canStrobe ? 'Flash sẵn sàng' : 'Chưa bật Flash',
+      sub: canStrobe ? 'Chớp khi có Ping' : 'Chạm để cấp quyền',
+      onPress: !canStrobe && Platform.OS !== 'web' ? () => requestCameraPermission().catch(() => {}) : undefined,
+    },
+  ];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: isBroadcasting ? '#090D16' : COLORS.bgDark }]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: isBroadcasting ? '#070C18' : COLORS.bgDark }]}>
       <SentinelHeader
         dark
         showBack
         onBack={() => navigation.goBack()}
-        title={isBroadcasting ? 'PHAO CỨU SINH BLE (ĐANG PHÁT)' : 'CỨU NẠN NGOẠI TUYẾN BLE'}
+        title={isBroadcasting ? 'PHAO CỨU SINH (ĐANG PHÁT)' : 'PHAO CỨU SINH OFFLINE'}
       />
 
-      {/* Camera ẩn chỉ để điều khiển đèn flash khi nhận PING */}
       {pingAlert && canStrobe && (
         <CameraView style={styles.hiddenCamera} facing="back" enableTorch={strobeOn} />
       )}
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-
-        {/* ─── 1. Báo động khi nhận lệnh Ping từ Ca-nô cứu hộ ────────────── */}
+        {/* 1. Báo động khẩn khi Ca-nô PING */}
         {pingAlert && (
           <View style={styles.pingAlertCard}>
             <View style={styles.pingAlertHeader}>
-              <MaterialCommunityIcons name="bullhorn" size={26} color="#FFF" />
+              <View style={styles.pingIconCircle}>
+                <MaterialCommunityIcons name="bullhorn" size={26} color="#FFF" />
+              </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.pingAlertTitle}>CỨU HỘ ĐANG Ở GẦN BẠN!</Text>
+                <Text style={styles.pingAlertTitle}>CỨU HỘ ĐANG Ở RẤT GẦN BẠN!</Text>
                 <Text style={styles.pingAlertSub}>
-                  Đội cứu hộ vừa gửi lệnh Ping lúc {pingAlert.receivedAt}
-                  {pingAlert.rescuerDistanceM != null ? `, cách bạn khoảng ${pingAlert.rescuerDistanceM}m theo GPS` : ''}.
-                  {' '}Điện thoại đang hú còi{canStrobe ? ' và chớp đèn flash' : ''} để chỉ vị trí.
+                  Nhận lệnh Ping lúc {pingAlert.receivedAt}
+                  {pingAlert.rescuerDistanceM != null ? ` (cách khoảng ${pingAlert.rescuerDistanceM}m)` : ''}.
+                  {' '}Máy đang phát còi{canStrobe ? ' và chớp đèn flash' : ''} để chỉ vị trí.
                 </Text>
               </View>
             </View>
-            <TouchableOpacity style={styles.pingDismissBtn} onPress={dismissPingAlert}>
-              <Text style={styles.pingDismissText}>ĐÃ NHẬN BIẾT / TẮT BÁO ĐỘNG</Text>
+            <TouchableOpacity style={styles.pingDismissBtn} onPress={dismissPingAlert} activeOpacity={0.85}>
+              <MaterialCommunityIcons name="bell-off-outline" size={16} color="#FEF08A" />
+              <Text style={styles.pingDismissText}>ĐÃ NHẬN BIẾT · TẮT BÁO ĐỘNG</Text>
             </TouchableOpacity>
           </View>
         )}
 
-        {/* ─── 2. Trạng thái GPS & kênh truyền ────────────────────────────── */}
-        <View style={styles.sensorCard}>
-          <View style={styles.sensorRow}>
-            <View style={styles.sensorItem}>
-              <MaterialCommunityIcons name="satellite-variant" size={20} color="#38BDF8" />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.sensorLabel}>GPS CỦA MÁY</Text>
-                <Text style={styles.sensorValue}>{gpsText}</Text>
-                <Text style={styles.sensorSub}>{gpsSub}</Text>
-              </View>
-            </View>
+        {/* 2. Thanh trạng thái hệ thống gọn */}
+        <StatusPillBar items={statusPills} />
 
-            <View style={styles.sensorItem}>
-              <MaterialCommunityIcons
-                name={transport.isSimulated ? 'lan-connect' : 'bluetooth'}
-                size={20}
-                color={transport.isSimulated ? '#F59E0B' : '#34D399'}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.sensorLabel}>KÊNH TRUYỀN</Text>
-                <Text style={styles.sensorValue}>{transport.isSimulated ? 'MÔ PHỎNG QUA MẠNG' : 'BLUETOOTH BLE'}</Text>
-                <Text style={styles.sensorSub}>Gói 0xGP 20 bytes</Text>
-              </View>
-            </View>
-          </View>
-          {transport.isSimulated && (
-            <Text style={styles.simNotice}>
-              Bản chạy này không dùng được sóng Bluetooth thật (Expo Go, web hoặc iOS). Tín hiệu đang
-              được giả lập qua máy chủ nên cần có mạng. Cài bản build Android để phát BLE thật.
-            </Text>
-          )}
-        </View>
-
-        {/* ─── 3. Cấu hình nhân khẩu học & mức độ nguy cấp ───────────────── */}
+        {/* 3. Thiết lập (trước khi phát) HOẶC Trực quan hoá Sóng Sonar (đang phát) */}
         {!isBroadcasting ? (
           <View style={styles.configCard}>
-            <Text style={styles.cardHeaderTitle}>1. THIẾT LẬP THÔNG TIN CẦN CỨU</Text>
+            <View style={styles.sectionHeaderRow}>
+              <MaterialCommunityIcons name="tune-variant" size={16} color="#38BDF8" />
+              <Text style={styles.cardHeaderTitle}>THIẾT LẬP THÔNG TIN CẦN CỨU</Text>
+            </View>
 
-            {/* Số người */}
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Số người đang mắc kẹt:</Text>
+            {/* Bộ chọn số người */}
+            <View style={styles.peopleBox}>
+              <View>
+                <Text style={styles.configLabel}>Số người đang mắc kẹt</Text>
+                <Text style={styles.configHint}>Gửi kèm trong gói tín hiệu cứu nạn</Text>
+              </View>
               <View style={styles.counterRow}>
                 <TouchableOpacity
                   style={styles.counterBtn}
                   onPress={() => setPeopleCount((p) => Math.max(1, p - 1))}
+                  activeOpacity={0.7}
                 >
-                  <Text style={styles.counterBtnText}>-</Text>
+                  <MaterialCommunityIcons name="minus" size={20} color="#FFF" />
                 </TouchableOpacity>
-                <Text style={styles.counterValue}>{peopleCount} người</Text>
+                <Text style={styles.counterValue}>{peopleCount}</Text>
                 <TouchableOpacity
                   style={styles.counterBtn}
                   onPress={() => setPeopleCount((p) => Math.min(31, p + 1))}
+                  activeOpacity={0.7}
                 >
-                  <Text style={styles.counterBtnText}>+</Text>
+                  <MaterialCommunityIcons name="plus" size={20} color="#FFF" />
                 </TouchableOpacity>
               </View>
             </View>
 
-            {/* Phân loại đặc biệt */}
-            <Text style={[styles.configLabel, { marginTop: 8 }]}>Trường hợp cần ưu tiên:</Text>
+            {/* Đối tượng ưu tiên */}
+            <Text style={styles.configLabel}>Trường hợp cần ưu tiên</Text>
             <View style={styles.tagsGrid}>
-              <TouchableOpacity
-                style={[styles.tagItem, hasElderly && styles.tagActive]}
-                onPress={() => setHasElderly(!hasElderly)}
-              >
-                <Text style={styles.tagIcon}>🧓</Text>
-                <Text style={[styles.tagText, hasElderly && styles.tagTextActive]}>Người cao tuổi</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.tagItem, hasChildren && styles.tagActive]}
-                onPress={() => setHasChildren(!hasChildren)}
-              >
-                <Text style={styles.tagIcon}>👶</Text>
-                <Text style={[styles.tagText, hasChildren && styles.tagTextActive]}>Trẻ em / Sơ sinh</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.tagItem, hasInjury && styles.tagActive]}
-                onPress={() => setHasInjury(!hasInjury)}
-              >
-                <Text style={styles.tagIcon}>🩹</Text>
-                <Text style={[styles.tagText, hasInjury && styles.tagTextActive]}>Chấn thương / Bệnh</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Mức độ nguy cấp */}
-            <Text style={[styles.configLabel, { marginTop: 12 }]}>Mức độ khẩn cấp:</Text>
-            <View style={styles.severityRow}>
               {[
-                { level: 1, label: 'Cần hỗ trợ', color: '#38BDF8' },
-                { level: 2, label: 'Ngập sâu / Hết thức ăn', color: '#F59E0B' },
-                { level: 3, label: 'Nguy kịch', color: '#EF4444' },
-              ].map((s) => (
+                { key: 'elderly', label: 'Người cao tuổi', icon: 'human-cane', active: hasElderly, toggle: () => setHasElderly(!hasElderly) },
+                { key: 'child', label: 'Trẻ em / Sơ sinh', icon: 'baby-face-outline', active: hasChildren, toggle: () => setHasChildren(!hasChildren) },
+                { key: 'injury', label: 'Chấn thương', icon: 'medical-bag', active: hasInjury, toggle: () => setHasInjury(!hasInjury) },
+              ].map((item) => (
                 <TouchableOpacity
-                  key={s.level}
-                  style={[
-                    styles.severityBtn,
-                    severity === s.level && { borderColor: s.color, backgroundColor: `${s.color}22` },
-                  ]}
-                  onPress={() => setSeverity(s.level)}
+                  key={item.key}
+                  style={[styles.tagItem, item.active && styles.tagActive]}
+                  onPress={item.toggle}
+                  activeOpacity={0.8}
                 >
-                  <View style={[styles.severityDot, { backgroundColor: s.color }]} />
-                  <Text
-                    style={[
-                      styles.severityBtnText,
-                      severity === s.level && { color: '#FFF', fontWeight: 'bold' },
-                    ]}
-                  >
-                    {s.label}
+                  <MaterialCommunityIcons
+                    name={item.icon}
+                    size={20}
+                    color={item.active ? '#38BDF8' : '#94A3B8'}
+                  />
+                  <Text style={[styles.tagText, item.active && styles.tagTextActive]}>
+                    {item.label}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
+
+            {/* Mức độ khẩn cấp */}
+            <Text style={[styles.configLabel, { marginTop: 4 }]}>Mức độ khẩn cấp</Text>
+            <View style={styles.severityRow}>
+              {[
+                { level: 1, label: 'Cần hỗ trợ', sub: 'An toàn tạm thời', color: '#38BDF8' },
+                { level: 2, label: 'Ngập sâu', sub: 'Thiếu nước / đồ ăn', color: '#F59E0B' },
+                { level: 3, label: 'Nguy kịch', sub: 'Cần cứu ngay', color: '#EF4444' },
+              ].map((s) => {
+                const selected = severity === s.level;
+                return (
+                  <TouchableOpacity
+                    key={s.level}
+                    style={[
+                      styles.severityBtn,
+                      selected && { borderColor: s.color, backgroundColor: `${s.color}20` },
+                    ]}
+                    onPress={() => setSeverity(s.level)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.severityDot, { backgroundColor: s.color }]} />
+                    <Text style={[styles.severityBtnText, selected && { color: '#FFF' }]}>
+                      {s.label}
+                    </Text>
+                    <Text style={styles.severitySubText} numberOfLines={1}>
+                      {s.sub}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* SĐT liên hệ cho khách chưa đăng nhập */}
+            {!userInfo?.id && (
+              <View style={styles.guestPhoneBox}>
+                <Text style={styles.configLabel}>SĐT liên hệ (tùy chọn)</Text>
+                <TextInput
+                  style={styles.guestPhoneInput}
+                  value={guestPhone}
+                  onChangeText={(t) => setGuestPhone(t.replace(/[^0-9]/g, '').slice(0, 11))}
+                  placeholder="Nhập SĐT để đội cứu hộ / Admin liên hệ"
+                  placeholderTextColor="#64748B"
+                  keyboardType="phone-pad"
+                  maxLength={11}
+                />
+              </View>
+            )}
           </View>
         ) : (
-          /* Màn hình hiển thị khi đang phát sóng */
-          <View style={styles.activeBeaconCard}>
-            <View style={styles.activeBeaconHeader}>
-              <Animated.View style={[styles.activeBeaconDot, { transform: [{ scale: pulseAnim }] }]} />
-              <Text style={styles.activeBeaconTitle}>PHAO CỨU SINH ĐANG PHÁT</Text>
-            </View>
+          <View style={{ gap: 10 }}>
+            <BeaconPulseVisualizer
+              beaconId={beaconId}
+              elapsedText={formatElapsed(elapsedSec)}
+              peopleCount={peopleCount}
+              hasElderly={hasElderly}
+              hasChildren={hasChildren}
+              hasInjury={hasInjury}
+              severity={severity}
+              isSimulated={transport.isSimulated}
+              isMuted={pingMuted}
+              onToggleMute={handleToggleMute}
+            />
 
-            <Text style={styles.activeBeaconSub}>
-              {transport.isSimulated
-                ? 'Tín hiệu SOS đang được giả lập qua máy chủ cho các máy cứu hộ cùng chạy chế độ mô phỏng.'
-                : 'Điện thoại đang phát tín hiệu SOS cho ca-nô cứu hộ trong tầm khoảng 10–30m (xa hơn nếu thoáng). Hãy giữ ứng dụng mở trên màn hình để phao tiếp tục phát.'}
-            </Text>
+            {/* Chi tiết kỹ thuật thu gọn */}
+            <TouchableOpacity
+              style={styles.techToggleBtn}
+              onPress={() => setShowTechDetails((v) => !v)}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.techToggleText}>
+                {showTechDetails ? 'Ẩn thông số kỹ thuật' : 'Xem thông số gói tin BLE (0xGP)'}
+              </Text>
+              <MaterialCommunityIcons
+                name={showTechDetails ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color="#64748B"
+              />
+            </TouchableOpacity>
 
-            {/* Thông số gói tin */}
-            <View style={styles.packetHexBox}>
-              <Text style={styles.packetHexLabel}>GÓI TIN ĐANG PHÁT (20 BYTES 0xGP):</Text>
-              <Text style={styles.packetHexValue}>{packetHex || '4750...'}</Text>
-              <View style={styles.packetStatRow}>
-                <Text style={styles.packetStat}>Mã phao: GP-#{beaconId}</Text>
-                <Text style={styles.packetStat}>Đã phát: {formatElapsed(elapsedSec)}</Text>
-                <Text style={styles.packetStat}>Số người: {peopleCount}</Text>
+            {showTechDetails && (
+              <View style={styles.packetHexBox}>
+                <Text style={styles.packetHexLabel}>GÓI TIN ĐANG PHÁT (20 BYTES 0xGP):</Text>
+                <Text style={styles.packetHexValue}>{packetHex || '4750...'}</Text>
+                <Text style={styles.packetMetaText}>
+                  GPS: {gps.ready ? `${gps.lat.toFixed(5)}°, ${gps.lng.toFixed(5)}°` : 'Chưa có toạ độ'}
+                </Text>
               </View>
-            </View>
+            )}
           </View>
         )}
 
-        {/* ─── 4. Nút bấm chính Kích hoạt / Tắt Phao cứu sinh ─────────────── */}
+        {/* 4. Nút bấm chính Kích hoạt / Tắt Phao */}
         <TouchableOpacity
           style={[
             styles.mainActionButton,
@@ -453,86 +562,92 @@ const OfflineModeScreen = ({ navigation }) => {
         >
           <Animated.View style={{ transform: [{ scale: isBroadcasting ? pulseAnim : 1 }] }}>
             <MaterialCommunityIcons
-              name={isBroadcasting ? 'radiobox-marked' : 'broadcast'}
+              name={isBroadcasting ? 'stop-circle-outline' : 'broadcast'}
               size={32}
               color="#FFF"
             />
           </Animated.View>
           <View style={{ marginLeft: 12, flex: 1 }}>
             <Text style={styles.mainActionTitle}>
-              {isBroadcasting ? 'DỪNG PHÁT PHAO CỨU SINH' : starting ? 'ĐANG KHỞI ĐỘNG...' : 'KÍCH HOẠT PHAO CỨU SINH BLE'}
+              {isBroadcasting
+                ? 'DỪNG PHÁT PHAO CỨU SINH'
+                : starting
+                ? 'ĐANG KHỞI ĐỘNG...'
+                : 'KÍCH HOẠT PHAO CỨU SINH'}
             </Text>
             <Text style={styles.mainActionSub}>
               {isBroadcasting
-                ? 'Nhấn để dừng phát khi đã được cứu'
+                ? 'Nhấn để tắt tín hiệu khi đã an toàn'
                 : transport.isSimulated
-                ? 'Chế độ mô phỏng: cần kết nối tới máy chủ'
+                ? 'Chế độ mô phỏng: phát qua máy chủ'
                 : 'Phát sóng Bluetooth tầm gần, không cần Internet'}
             </Text>
           </View>
         </TouchableOpacity>
 
-        {/* ─── 5. Tin nhắn soạn sẵn với cứu hộ ────────────────────────────── */}
-        <View style={styles.chatCard}>
-          <View style={styles.chatHeader}>
-            <MaterialCommunityIcons name="message-flash" size={20} color="#38BDF8" />
-            <Text style={styles.chatTitle}>TIN NHẮN NHANH 1-CHẠM</Text>
-          </View>
-          <Text style={styles.chatSubtitle}>
-            {isBroadcasting
-              ? 'Chạm để phát tin nhắn cho ca-nô cứu hộ ở gần (mỗi tin phát trong vài giây):'
-              : 'Kích hoạt phao cứu sinh trước, sau đó chạm để gửi tin cho ca-nô cứu hộ ở gần:'}
-          </Text>
-
-          <View style={styles.presetGrid}>
-            {CITIZEN_MESSAGES.map((m) => (
-              <TouchableOpacity
-                key={m.code}
-                style={[styles.presetChip, !isBroadcasting && { opacity: 0.5 }]}
-                onPress={() => handleSendQuickChat(m.code)}
-              >
-                <Text style={styles.presetChipText}>+ {m.text}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {chatMessages.length > 0 && (
-            <View style={styles.chatHistory}>
-              <Text style={styles.chatHistoryTitle}>TIN NHẮN GẦN ĐÂY:</Text>
-              {chatMessages.slice(0, 4).map((m) => (
-                <View
-                  key={m.id}
-                  style={[
-                    styles.chatBubble,
-                    m.senderRole === 'CITIZEN' ? styles.chatBubbleCitizen : styles.chatBubbleRescuer,
-                  ]}
+        {/* 5. Khung nhắn tin nhanh 2 chiều */}
+        {(() => {
+          const privateMsgs = beaconId ? chatMessages.filter((m) => m.sosId === beaconId) : [];
+          const broadcastMsgs = chatMessages.filter((m) => m.sosId == null);
+          const displayedMsgs = chatFilter === 'broadcast' ? broadcastMsgs : privateMsgs;
+          return (
+            <View style={{ gap: 8 }}>
+              <View style={styles.chatFilterRow}>
+                <TouchableOpacity
+                  style={[styles.chatFilterBtn, chatFilter === 'private' && styles.chatFilterBtnActive]}
+                  onPress={() => setChatFilter('private')}
+                  activeOpacity={0.8}
                 >
-                  <Text style={styles.chatRole}>
-                    {m.senderRole === 'CITIZEN' ? 'Tôi (Người dân):' : '🛡️ Ca-nô cứu hộ:'}
+                  <Text style={[styles.chatFilterText, chatFilter === 'private' && styles.chatFilterTextActive]}>
+                    Riêng phao này ({privateMsgs.length})
                   </Text>
-                  <Text style={styles.chatText}>{m.text}</Text>
-                  <Text style={styles.chatTime}>{m.sentAt}</Text>
-                </View>
-              ))}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.chatFilterBtn, chatFilter === 'broadcast' && styles.chatFilterBtnActive]}
+                  onPress={() => setChatFilter('broadcast')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.chatFilterText, chatFilter === 'broadcast' && styles.chatFilterTextActive]}>
+                    Thông báo chung ({broadcastMsgs.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <BleQuickChatPanel
+                role="CITIZEN"
+                presets={CITIZEN_MESSAGES}
+                messages={displayedMsgs}
+                onSend={handleSendQuickChat}
+                onSendText={handleSendFreeText}
+                disabled={!isBroadcasting}
+                disabledHint="Kích hoạt phao trước để mở kênh nhắn tin với ca-nô cứu hộ:"
+              />
             </View>
-          )}
-        </View>
-
+          );
+        })()}
       </ScrollView>
 
       <CustomModal
         visible={modalConfig.visible}
+        theme="dark"
         type={modalConfig.type}
         title={modalConfig.title}
         message={modalConfig.message}
         onConfirm={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
         onCancel={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
       />
+
+      <PermissionPromptModal
+        visible={permModal.visible}
+        theme="dark"
+        title="Cấp quyền Phao Cứu Sinh"
+        subtitle="Để phát tín hiệu cầu cứu chính xác và chớp đèn Flash khi có cứu hộ ở gần, vui lòng cấp các quyền còn thiếu:"
+        permissions={permModal.list}
+        onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
+        onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
+      />
     </SafeAreaView>
   );
 };
-
-// ─── Stylesheet ───────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
@@ -544,401 +659,289 @@ const styles = StyleSheet.create({
     height: 1,
     opacity: 0.01,
   },
-  simNotice: {
-    marginTop: 10,
-    fontSize: 11,
-    lineHeight: 16,
-    color: '#FCD34D',
-  },
   content: {
     padding: LAYOUT.screenPadding,
     paddingBottom: 40,
     gap: SPACING.md,
   },
 
-  // ── Sensor Card ────────────────────────────────
-  sensorCard: {
-    backgroundColor: 'rgba(30, 41, 59, 0.75)',
-    borderRadius: RADIUS.lg,
-    padding: SPACING.base,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  sensorRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  sensorItem: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'flex-start',
-  },
-  sensorLabel: {
-    fontSize: 10,
-    fontWeight: FONTS.bold,
-    color: '#94A3B8',
-    letterSpacing: 0.5,
-  },
-  sensorValue: {
-    fontSize: 12,
-    fontWeight: FONTS.bold,
-    color: '#F8FAFC',
-    marginTop: 2,
-  },
-  sensorSub: {
-    fontSize: 10,
-    color: '#64748B',
-    marginTop: 1,
-  },
-
-  // ── Ping Alert ─────────────────────────────────
+  // Ping Alert
   pingAlertCard: {
     backgroundColor: '#DC2626',
-    borderRadius: RADIUS.lg,
-    padding: SPACING.base,
+    borderRadius: 16,
+    padding: 14,
     borderWidth: 2,
     borderColor: '#FEF08A',
-    gap: SPACING.sm,
+    gap: 10,
   },
   pingAlertHeader: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
     alignItems: 'center',
+  },
+  pingIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0,0,0,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pingAlertTitle: {
-    fontSize: FONTS.md,
-    fontWeight: FONTS.black,
+    fontSize: 15,
+    fontWeight: '900',
     color: '#FFF',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   pingAlertSub: {
-    fontSize: FONTS.xs,
+    fontSize: 12,
     color: '#FEF2F2',
-    lineHeight: 16,
-    marginTop: 4,
+    lineHeight: 17,
+    marginTop: 3,
   },
   pingDismissBtn: {
-    backgroundColor: '#991B1B',
-    paddingVertical: 8,
-    borderRadius: RADIUS.sm,
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#991B1B',
+    paddingVertical: 10,
+    borderRadius: 10,
   },
   pingDismissText: {
-    fontSize: FONTS.xs,
-    fontWeight: FONTS.bold,
+    fontSize: 12,
+    fontWeight: '800',
     color: '#FEF08A',
   },
 
-  // ── Config Card ────────────────────────────────
+  // Config Card
   configCard: {
-    backgroundColor: 'rgba(30, 41, 59, 0.85)',
-    borderRadius: RADIUS.lg,
-    padding: SPACING.base,
+    backgroundColor: 'rgba(17, 24, 39, 0.92)',
+    borderRadius: 18,
+    padding: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    gap: SPACING.sm,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    gap: 12,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   cardHeaderTitle: {
-    fontSize: FONTS.xs,
-    fontWeight: FONTS.black,
+    fontSize: 11,
+    fontWeight: '900',
     color: '#38BDF8',
-    letterSpacing: 1,
+    letterSpacing: 0.9,
   },
-  configRow: {
+  peopleBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
   },
   configLabel: {
-    fontSize: FONTS.sm,
-    color: '#CBD5E1',
-    fontWeight: FONTS.semibold,
+    fontSize: 13,
+    color: '#E2E8F0',
+    fontWeight: '700',
+  },
+  configHint: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
   },
   counterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.8)',
-    borderRadius: RADIUS.md,
-    padding: 3,
+    gap: 8,
   },
   counterBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: RADIUS.sm,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  counterBtnText: {
-    fontSize: 18,
-    fontWeight: FONTS.bold,
-    color: '#FFF',
-  },
   counterValue: {
-    fontSize: FONTS.sm,
-    fontWeight: FONTS.bold,
+    fontSize: 20,
+    fontWeight: '900',
     color: '#FFF',
-    paddingHorizontal: 12,
+    minWidth: 32,
+    textAlign: 'center',
   },
   tagsGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
-    marginTop: 4,
   },
   tagItem: {
-    flexDirection: 'row',
+    flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: RADIUS.md,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    paddingVertical: 12,
+    paddingHorizontal: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.04)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.1)',
   },
   tagActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.2)',
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
     borderColor: '#38BDF8',
   },
-  tagIcon: { fontSize: 14 },
   tagText: {
-    fontSize: FONTS.xs,
+    fontSize: 11,
     color: '#94A3B8',
-    fontWeight: FONTS.medium,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   tagTextActive: {
-    color: '#38BDF8',
-    fontWeight: FONTS.bold,
+    color: '#E0F2FE',
+    fontWeight: '800',
   },
   severityRow: {
     flexDirection: 'row',
-    gap: 6,
-    marginTop: 4,
+    gap: 8,
   },
   severityBtn: {
     flex: 1,
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingVertical: 8,
+    gap: 4,
+    paddingVertical: 10,
     paddingHorizontal: 6,
-    borderRadius: RADIUS.md,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'transparent',
-    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.08)',
   },
   severityDot: {
-    width: 7,
-    height: 7,
+    width: 8,
+    height: 8,
     borderRadius: 4,
   },
   severityBtnText: {
-    fontSize: 10,
-    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#CBD5E1',
+  },
+  severitySubText: {
+    fontSize: 9,
+    color: '#64748B',
+    textAlign: 'center',
   },
 
-  // ── Active Beacon Card ─────────────────────────
-  activeBeaconCard: {
-    backgroundColor: '#0F172A',
-    borderRadius: RADIUS.lg,
-    padding: SPACING.base,
-    borderWidth: 1.5,
-    borderColor: '#22C55E',
-    gap: SPACING.sm,
-  },
-  activeBeaconHeader: {
+  // Tech details
+  techToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 4,
   },
-  activeBeaconDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#22C55E',
-  },
-  activeBeaconTitle: {
-    fontSize: FONTS.sm,
-    fontWeight: FONTS.black,
-    color: '#22C55E',
-    letterSpacing: 1,
-  },
-  activeBeaconSub: {
-    fontSize: FONTS.xs,
-    color: '#94A3B8',
-    lineHeight: 16,
+  techToggleText: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '600',
   },
   packetHexBox: {
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    borderRadius: RADIUS.md,
-    padding: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    borderRadius: 12,
+    padding: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 4,
   },
   packetHexLabel: {
-    fontSize: 9,
-    fontWeight: FONTS.bold,
+    fontSize: 10,
+    fontWeight: '800',
     color: '#64748B',
-    letterSpacing: 0.5,
   },
   packetHexValue: {
     fontSize: 12,
     fontWeight: 'bold',
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     color: '#38BDF8',
-    marginTop: 3,
   },
-  packetStatRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
-    paddingTop: 6,
-  },
-  packetStat: {
-    fontSize: 10,
+  packetMetaText: {
+    fontSize: 11,
     color: '#94A3B8',
   },
-  testPingBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(251, 191, 36, 0.15)',
-    borderWidth: 1,
-    borderColor: '#F59E0B',
-    paddingVertical: 8,
-    borderRadius: RADIUS.md,
-    marginTop: 4,
-  },
-  testPingText: {
-    fontSize: FONTS.xs,
-    fontWeight: FONTS.bold,
-    color: '#FBBF24',
-  },
 
-  // ── Main Action Button ─────────────────────────
+  // Main button
   mainActionButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: SPACING.base,
-    borderRadius: RADIUS.xl,
-    marginTop: 4,
+    padding: 16,
+    borderRadius: 18,
   },
   startButton: {
     backgroundColor: '#DC2626',
     ...SHADOWS.primary,
   },
   stopButton: {
-    backgroundColor: '#334155',
-    borderWidth: 1,
-    borderColor: '#94A3B8',
+    backgroundColor: '#1E293B',
+    borderWidth: 1.5,
+    borderColor: '#64748B',
   },
   mainActionTitle: {
-    fontSize: FONTS.md,
-    fontWeight: FONTS.black,
+    fontSize: 15,
+    fontWeight: '900',
     color: '#FFF',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   mainActionSub: {
-    fontSize: FONTS.xs,
+    fontSize: 12,
     color: 'rgba(255,255,255,0.8)',
     marginTop: 2,
   },
-
-  // ── Quick Chat Card ────────────────────────────
-  chatCard: {
-    backgroundColor: 'rgba(30, 41, 59, 0.75)',
-    borderRadius: RADIUS.lg,
-    padding: SPACING.base,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    gap: SPACING.sm,
-  },
-  chatHeader: {
+  chatFilterRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
   },
-  chatTitle: {
-    fontSize: FONTS.xs,
-    fontWeight: FONTS.black,
-    color: '#38BDF8',
-    letterSpacing: 1,
-  },
-  chatSubtitle: {
-    fontSize: FONTS.xs,
-    color: '#94A3B8',
-    lineHeight: 16,
-  },
-  presetGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 4,
-  },
-  presetChip: {
-    backgroundColor: 'rgba(56, 189, 248, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-    paddingVertical: 6,
+  chatFilterBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
     paddingHorizontal: 10,
-    borderRadius: RADIUS.pill,
+    borderRadius: 10,
+    backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.2)',
   },
-  presetChipText: {
-    fontSize: 11,
-    color: '#E0F2FE',
-    fontWeight: FONTS.medium,
+  chatFilterBtnActive: {
+    backgroundColor: '#0284C7',
+    borderColor: '#38BDF8',
   },
-  chatHistory: {
+  chatFilterText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#94A3B8',
+  },
+  chatFilterTextActive: {
+    color: '#FFFFFF',
+  },
+  guestPhoneBox: {
     marginTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
-    paddingTop: 8,
     gap: 6,
   },
-  chatHistoryTitle: {
-    fontSize: 10,
-    fontWeight: FONTS.bold,
-    color: '#64748B',
-  },
-  chatBubble: {
-    padding: 8,
-    borderRadius: RADIUS.md,
-    gap: 2,
-  },
-  chatBubbleCitizen: {
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    alignSelf: 'flex-start',
-    borderLeftWidth: 3,
-    borderLeftColor: '#38BDF8',
-  },
-  chatBubbleRescuer: {
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
-    alignSelf: 'flex-start',
-    borderLeftWidth: 3,
-    borderLeftColor: '#22C55E',
-  },
-  chatRole: {
-    fontSize: 10,
-    fontWeight: FONTS.bold,
-    color: '#CBD5E1',
-  },
-  chatText: {
-    fontSize: FONTS.xs,
-    color: '#F8FAFC',
-  },
-  chatTime: {
-    fontSize: 9,
-    color: '#64748B',
-    alignSelf: 'flex-end',
+  guestPhoneInput: {
+    backgroundColor: '#070C18',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.25)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
 

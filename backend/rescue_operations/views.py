@@ -512,6 +512,8 @@ def get_rescue_route_api(request):
         return Response({
             'status': 'success',
             'path': result['path'],
+            'steps': result.get('steps', []),
+            'hazards': hazards_list[:40],
             'waypoints': waypoints,
             'google_maps_url': google_maps_url,
             'distance_meters': result['distance_meters'],
@@ -1460,6 +1462,53 @@ BLE_SYNC_MAX_PACKETS = 200
 BLE_SEVERITY_LABELS = {1: 'Cần hỗ trợ', 2: 'Ngập sâu / hết lương thực', 3: 'Nguy kịch'}
 
 
+def _reverse_geocode_address(lat, lng):
+    """Tra ngược tọa độ GPS ra địa chỉ cụ thể (không làm gián đoạn sync nếu lỗi/timeout)."""
+    if not lat or not lng or (abs(float(lat)) < 1e-6 and abs(float(lng)) < 1e-6):
+        return ''
+    try:
+        import urllib.request
+        import json as _json
+        url = (
+            f"https://nominatim.openstreetmap.org/reverse"
+            f"?lat={float(lat)}&lon={float(lng)}&format=jsonv2&accept-language=vi"
+        )
+        req = urllib.request.Request(url, headers={'User-Agent': 'GuardianPulseRescueApp/1.0'})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = _json.loads(resp.read().decode('utf-8'))
+            return str(data.get('display_name') or '')[:500]
+    except Exception:
+        return ''
+
+
+def _resolve_ble_citizen(item, actor):
+    """Đối chiếu tài khoản User từ citizen_id, contact_phone hoặc chính actor đang đăng nhập."""
+    import uuid as _uuid
+    from accounts.models import User
+
+    raw_phone = ''.join(ch for ch in str(item.get('contact_phone') or '') if ch.isdigit())[:20]
+    raw_cid = str(item.get('citizen_id') or '').strip()
+    matched = None
+
+    if raw_cid:
+        try:
+            _uuid.UUID(raw_cid)
+            matched = User.objects.filter(id=raw_cid).first()
+        except (ValueError, TypeError):
+            matched = None
+
+    if matched is None and item.get('is_own_beacon') and actor is not None:
+        matched = actor
+
+    if matched is None and raw_phone:
+        matched = User.objects.filter(phone=raw_phone).first()
+
+    contact_name = matched.full_name if matched else ''
+    contact_phone = (matched.phone if matched and matched.phone else raw_phone)[:20]
+    address = (matched.address if matched and matched.address else '')[:500]
+    return matched, contact_name, contact_phone, address
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def bulk_offline_sync(request):
@@ -1514,20 +1563,27 @@ def bulk_offline_sync(request):
             'raw_hex': packet['hex'],
         }
         key = request_key_for(packet['sos_id'])
+        matched_user, contact_name, contact_phone, resolved_addr = _resolve_ble_citizen(item, actor)
 
         try:
             with transaction.atomic():
                 action = None
                 sos_signal = SOSSignal.objects.select_for_update().filter(request_key=key).first()
                 if sos_signal is None:
+                    if not resolved_addr:
+                        resolved_addr = _reverse_geocode_address(packet['lat'], packet['lng'])
                     try:
                         with transaction.atomic():
                             sos_signal = SOSSignal.objects.create(
                                 request_key=key,
+                                citizen=matched_user,
                                 signal_type='SOS',
                                 status='RESOLVED' if resolve else 'PENDING',
                                 location_lat=packet['lat'],
                                 location_lng=packet['lng'],
+                                address=resolved_addr,
+                                contact_name=contact_name,
+                                contact_phone=contact_phone,
                                 people_count=packet['people_count'],
                                 emergency_type='Cứu nạn Ngoại tuyến BLE',
                                 note=(
@@ -1555,6 +1611,14 @@ def bulk_offline_sync(request):
                         sos_signal.location_lng = packet['lng']
                         sos_signal.people_count = packet['people_count']
                         sos_signal.supplies_needed = {**(sos_signal.supplies_needed or {}), **ble_meta}
+                        if matched_user and not sos_signal.citizen:
+                            sos_signal.citizen = matched_user
+                        if contact_name and not sos_signal.contact_name:
+                            sos_signal.contact_name = contact_name
+                        if contact_phone and not sos_signal.contact_phone:
+                            sos_signal.contact_phone = contact_phone
+                        if not sos_signal.address:
+                            sos_signal.address = resolved_addr or _reverse_geocode_address(packet['lat'], packet['lng'])
                         if resolve:
                             sos_signal.status = 'RESOLVED'
                             sos_signal.verification_status = 'VERIFIED'

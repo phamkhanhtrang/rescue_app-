@@ -27,6 +27,12 @@ import {
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
+import {
+  formatZoneDisplayName,
+  parseSosDetails as parseSosClean,
+  formatTimeAgo,
+  getEmergencyTypeLabel,
+} from '../../../utils/rescuerFormatters';
 
 const MISSION_STEPS = [
   { key: 'PENDING_ACCEPTANCE', label: 'Nhận lệnh', icon: 'clipboard-check-outline' },
@@ -56,30 +62,7 @@ const SUPPLY_LABELS = {
 
 const SUPPLY_PRESETS = ['Áo phao', 'Xuồng cao su', 'Nước uống', 'Lương khô', 'Túi sơ cấp cứu'];
 
-const parseSosDetails = (sos) => {
-  let phone = sos?.contact_phone || sos?.phone || null;
-  let address = sos?.address || null;
-  let name = null;
-
-  if (sos?.note) {
-    if (!phone) {
-      const pMatch = sos.note.match(/(?:SĐT|SDT|Điện thoại|Phone|Tel)?[:\s]*([0-9]{9,11})/i);
-      if (pMatch) phone = pMatch[1];
-    }
-    if (!address || address.includes('chưa có địa chỉ chi tiết')) {
-      const aMatch = sos.note.match(/Địa chỉ[:\s]*([^|\]]+)/i);
-      if (aMatch && aMatch[1].trim()) address = aMatch[1].trim();
-    }
-    const nMatch = sos.note.match(/Tên[:\s]*([^|\]]+)/i);
-    if (nMatch && nMatch[1].trim()) name = nMatch[1].trim();
-  }
-
-  return {
-    phone,
-    address: address || 'Hiện trường chưa có địa chỉ chi tiết',
-    name,
-  };
-};
+const parseSosDetails = (sos) => parseSosClean(sos);
 
 const ActiveMissionScreen = ({ navigation, route }) => {
   const { userInfo } = useAuth();
@@ -111,11 +94,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
   });
 
   const rawZoneName = mission?.zone_name || (mission && !mission.zone ? 'Điểm SOS Đơn Lẻ' : route?.params?.zoneName) || 'Khu vực cứu hộ';
-  const zoneName = rawZoneName.includes('Zone AI')
-    ? (currentZone?.description && !currentZone.description.includes('ngoài vùng tập trung')
-        ? `Khu vực ${currentZone.description}`
-        : rawZoneName.replace(/Zone AI/i, 'Vùng cứu hộ trọng điểm'))
-    : rawZoneName;
+  const zoneName = formatZoneDisplayName(rawZoneName, currentZone?.description, currentZone?.id || mission?.id);
   const sosSignals = mission?.sos || [];
 
   const fetchData = async () => {
@@ -480,8 +459,8 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                 disabled={busy}
                 onPress={() => act('next')}
               >
-                <MaterialCommunityIcons name="map-marker-check" size={22} color="#FFF" />
-                <Text style={styles.bigActionBtnText}>ĐÃ TIẾP CẬN HIỆN TRƯỜNG</Text>
+                <MaterialCommunityIcons name="map-marker-check" size={20} color="#FFF" />
+                <Text style={styles.bigActionBtnText} numberOfLines={1}>ĐÃ ĐẾN HIỆN TRƯỜNG</Text>
               </TouchableOpacity>
             )}
 
@@ -610,14 +589,19 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                     )}
                   </View>
 
-                  {/* Địa chỉ & mô tả */}
+                  {/* Địa chỉ & mô tả (đã parse sạch) */}
+                  {parsed.name && parsed.name !== 'Người dân cầu cứu' && (
+                    <Text style={styles.sosVictimName}>
+                      👤 {parsed.name}
+                    </Text>
+                  )}
                   <Text style={styles.sosAddress}>
                     <MaterialCommunityIcons name="map-marker" size={15} color={RCOLORS.primary} />
                     {' '}{parsed.address}
                   </Text>
-                  {!!sos.note && (
+                  {!!parsed.cleanNote && (
                     <Text style={styles.sosNote} numberOfLines={2}>
-                      💬 {sos.note}
+                      💬 {parsed.cleanNote}
                     </Text>
                   )}
 
@@ -730,31 +714,40 @@ const ActiveMissionScreen = ({ navigation, route }) => {
               </View>
             </View>
 
-            {availableSos.map(sos => (
-              <View key={sos.id} style={styles.availableSosRow}>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={styles.availableSosTitle}>
-                    {sos.emergency_type || 'SOS'} · {sos.people_count || 1} người
-                  </Text>
-                  <Text style={styles.availableSosAddress} numberOfLines={2}>
-                    📍 {sos.address || 'Khu vực chưa rõ địa chỉ'}
-                  </Text>
-                  {!!sos.note && (
-                    <Text style={styles.availableSosNote} numberOfLines={2}>
-                      💬 {sos.note}
+            {availableSos.map(sos => {
+              const parsedAvail = parseSosDetails(sos);
+              const timeAgo = formatTimeAgo(sos.created_at);
+              return (
+                <View key={sos.id} style={styles.availableSosRow}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <Text style={styles.availableSosTitle}>
+                        {getEmergencyTypeLabel(sos.emergency_type)} · {sos.people_count || 1} người
+                      </Text>
+                      {timeAgo ? (
+                        <Text style={styles.availableSosTime}>· {timeAgo}</Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.availableSosAddress} numberOfLines={2}>
+                      📍 {parsedAvail.address}
                     </Text>
-                  )}
+                    {!!parsedAvail.cleanNote && (
+                      <Text style={styles.availableSosNote} numberOfLines={2}>
+                        💬 {parsedAvail.cleanNote}
+                      </Text>
+                    )}
+                  </View>
+                  <TouchableOpacity
+                    style={styles.claimSosBtn}
+                    disabled={busy}
+                    onPress={() => act('claim_sos', { sos_id: sos.id })}
+                  >
+                    <MaterialCommunityIcons name="plus-box" size={18} color="#FFF" />
+                    <Text style={styles.claimSosBtnText}>Nhận điểm</Text>
+                  </TouchableOpacity>
                 </View>
-                <TouchableOpacity
-                  style={styles.claimSosBtn}
-                  disabled={busy}
-                  onPress={() => act('claim_sos', { sos_id: sos.id })}
-                >
-                  <MaterialCommunityIcons name="plus-box" size={18} color="#FFF" />
-                  <Text style={styles.claimSosBtnText}>Nhận điểm</Text>
-                </TouchableOpacity>
-              </View>
-            ))}
+              );
+            })}
           </View>
         )}
 
@@ -1008,6 +1001,7 @@ const styles = StyleSheet.create({
   pendingPill: { backgroundColor: '#FEF3C7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: RRADIUS.sm },
   pendingPillText: { fontSize: RFONTS.xs, fontWeight: '700', color: '#92400E' },
 
+  sosVictimName: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.bgNavy },
   sosAddress: { fontSize: RFONTS.base, fontWeight: '600', color: RCOLORS.textPrimary, lineHeight: 20 },
   sosNote: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 18, backgroundColor: '#F8FAFC', padding: 8, borderRadius: RRADIUS.sm },
 
@@ -1040,6 +1034,7 @@ const styles = StyleSheet.create({
   // Available SOS
   availableSosRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, borderRadius: RRADIUS.md, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', gap: 10 },
   availableSosTitle: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
+  availableSosTime: { fontSize: RFONTS.xs, fontWeight: '600', color: RCOLORS.textHint },
   availableSosAddress: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary },
   availableSosNote: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
   claimSosBtn: { backgroundColor: RCOLORS.bgNavy, paddingHorizontal: 12, height: 38, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', gap: 6 },

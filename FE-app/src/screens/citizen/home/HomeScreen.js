@@ -22,8 +22,15 @@ import * as Location from 'expo-location';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import SOSButton from '../../../components/citizen/home/SOSButton';
+import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
+import { useNetworkStatus } from '../../../context/NetworkContext';
+import {
+  checkPermissionsBatch,
+  isPermissionPromptInCooldown,
+  markPermissionPromptCooldown,
+} from '../../../services/permissionService';
 
 const { width } = Dimensions.get('window');
 
@@ -80,12 +87,33 @@ const mapDarkStyle = [
 ];
 
 const HomeScreen = ({ navigation }) => {
+  const { isOffline } = useNetworkStatus();
   const [userLocation, setUserLocation] = useState(null);
   const [safetyStatus, setSafetyStatus] = useState(null);
   const [newsList, setNewsList] = useState([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedNews, setSelectedNews] = useState(null);
+  const [permModal, setPermModal] = useState({ visible: false, list: [] });
+
+  useEffect(() => {
+    let timer = null;
+    let cancelled = false;
+    (async () => {
+      const inCooldown = await isPermissionPromptInCooldown('home_auto');
+      if (inCooldown || cancelled) return;
+      timer = setTimeout(async () => {
+        const { results, missing } = await checkPermissionsBatch(['location', 'notifications']);
+        if (!cancelled && missing.length > 0) {
+          setPermModal({ visible: true, list: results });
+        }
+      }, 800);
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   const fetchSafetyStatus = async (lat, lng) => {
     if (!lat || !lng) return;
@@ -169,62 +197,94 @@ const HomeScreen = ({ navigation }) => {
           />
         }
       >
-        {/* ─── 1. GPS Safety Status Card (S2 - Bán kính 1km & Quy tắc 6) ──────────────── */}
-        <View
-          style={[
-            styles.safetyStatusCard,
-            safetyStatus?.level === 'DANGER' && { backgroundColor: '#7F1D1D' },
-            safetyStatus?.level === 'WARNING' && { backgroundColor: '#78350F' },
-            (!safetyStatus || safetyStatus?.level === 'NO_DATA') && { backgroundColor: '#1E293B' },
-          ]}
-        >
-          <View style={styles.safetyCardLeft}>
-            <View style={styles.statusLiveBadge}>
-              <View
-                style={[
-                  styles.livePulseDot,
-                  safetyStatus?.level === 'DANGER' && { backgroundColor: '#FCA5A5' },
-                  safetyStatus?.level === 'WARNING' && { backgroundColor: '#FDE047' },
-                  (!safetyStatus || safetyStatus?.level === 'NO_DATA') && { backgroundColor: '#94A3B8' },
-                ]}
-              />
-              <Text style={styles.statusLiveText}>
-                {safetyStatus?.level === 'DANGER'
-                  ? '🔴 CẢNH BÁO NGUY HIỂM QUANH BẠN (1KM)'
-                  : safetyStatus?.level === 'WARNING'
-                  ? '🟡 CẢNH GIÁC KHU VỰC LÂN CẬN (1KM)'
-                  : '⚪ RADAR BÁN KÍNH 1KM (DỮ LIỆU CỘNG ĐỒNG)'}
-              </Text>
-            </View>
-            <Text style={styles.safetyLocationText} numberOfLines={1}>
-              {safetyStatus?.headline ||
-                (userLocation ? 'Chưa ghi nhận nguy hiểm (Bán kính 1km)' : 'Đang xác định vị trí của bạn...')}
-            </Text>
-            <Text style={styles.safetySubtitle} numberOfLines={2}>
-              {safetyStatus?.subtitle || 'Chưa có báo cáo sự cố quanh bạn — hãy luôn quan sát thực tế'}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={styles.openMapActionBtn}
-            onPress={() =>
-              safetyStatus?.closest_hazard?.type === 'FIELD_REPORT'
-                ? navigation.navigate('CommunityVerifyScreen', { reportId: safetyStatus.closest_hazard.id })
-                : navigation.navigate('MapTab')
-            }
-            activeOpacity={0.8}
-          >
-            <Text style={styles.openMapActionText}>
-              {safetyStatus?.closest_hazard?.type === 'FIELD_REPORT' ? 'Chi tiết ↗' : 'Bản đồ ↗'}
-            </Text>
-          </TouchableOpacity>
-        </View>
+        {/* ─── 1. Tình trạng khu vực bán kính 1km ───────────────────────── */}
+        {(() => {
+          const level = safetyStatus?.level || 'NO_DATA';
+          const isDanger = level === 'DANGER';
+          const isWarning = level === 'WARNING';
+          const theme = isDanger
+            ? {
+                bg: '#FEF2F2',
+                border: '#FECACA',
+                iconBg: '#FEE2E2',
+                iconColor: '#DC2626',
+                iconName: 'alert-circle',
+                badgeText: 'Cảnh báo nguy hiểm · 1km',
+                badgeColor: '#B91C1C',
+              }
+            : isWarning
+            ? {
+                bg: '#FFFBEB',
+                border: '#FDE68A',
+                iconBg: '#FEF3C7',
+                iconColor: '#D97706',
+                iconName: 'warning',
+                badgeText: 'Cần chú ý · 1km',
+                badgeColor: '#B45309',
+              }
+            : isOffline && !safetyStatus
+            ? {
+                bg: '#F1F5F9',
+                border: '#CBD5E1',
+                iconBg: '#E2E8F0',
+                iconColor: '#475569',
+                iconName: 'cloud-offline',
+                badgeText: 'Đang ngoại tuyến',
+                badgeColor: '#475569',
+              }
+            : {
+                bg: '#F0FDF4',
+                border: '#BBF7D0',
+                iconBg: '#DCFCE7',
+                iconColor: '#16A34A',
+                iconName: 'shield-checkmark',
+                badgeText: userLocation ? 'Khu vực quanh bạn · 1km' : 'Đang định vị GPS',
+                badgeColor: '#15803D',
+              };
+
+          return (
+            <TouchableOpacity
+              style={[styles.safetyStatusCard, { backgroundColor: theme.bg, borderColor: theme.border }]}
+              onPress={() =>
+                safetyStatus?.closest_hazard?.type === 'FIELD_REPORT'
+                  ? navigation.navigate('CommunityVerifyScreen', { reportId: safetyStatus.closest_hazard.id })
+                  : navigation.navigate('MapTab')
+              }
+              activeOpacity={0.85}
+            >
+              <View style={[styles.safetyIconBox, { backgroundColor: theme.iconBg }]}>
+                <Ionicons name={theme.iconName} size={22} color={theme.iconColor} />
+              </View>
+              <View style={styles.safetyCardLeft}>
+                <Text style={[styles.statusLiveText, { color: theme.badgeColor }]}>
+                  {theme.badgeText}
+                </Text>
+                <Text style={styles.safetyLocationText} numberOfLines={1}>
+                  {safetyStatus?.headline ||
+                    (isOffline
+                      ? 'Chưa có kết nối Internet'
+                      : userLocation
+                      ? 'Khu vực hiện tại ổn định'
+                      : 'Đang xác định vị trí của bạn...')}
+                </Text>
+                <Text style={styles.safetySubtitle} numberOfLines={2}>
+                  {safetyStatus?.subtitle ||
+                    (isOffline
+                      ? 'Không thể cập nhật dữ liệu mới. Hãy dùng Phao Bluetooth nếu cần cứu hộ.'
+                      : 'Chưa ghi nhận ngập lụt hay sự cố quanh bạn. Chạm để xem bản đồ.')}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={theme.badgeColor} />
+            </TouchableOpacity>
+          );
+        })()}
 
         {/* ─── 2. Hero SOS Section ────────────────────────────────────────── */}
         <View style={styles.heroSosSection}>
           <View style={styles.sosPromptWrap}>
             <Text style={styles.sosPromptTitle}>BẠN ĐANG CẦN CỨU TRỢ?</Text>
             <Text style={styles.sosPromptDesc}>
-              Nhấn giữ nút tròn 2 giây để gửi tọa độ khẩn cấp tới Đội cứu hộ.
+              Nhấn giữ nút tròn 2 giây để gửi tọa độ khẩn cấp tới Đội cứu hộ
             </Text>
           </View>
 
@@ -232,119 +292,67 @@ const HomeScreen = ({ navigation }) => {
             <SOSButton onPress={handleSOS} countdownSec={2} />
           </View>
 
-
+          <View style={styles.sosTrustPill}>
+            <Ionicons name="location-sharp" size={13} color="#64748B" />
+            <Text style={styles.sosTrustText}>Tự động đính kèm GPS & Hồ sơ y tế</Text>
+          </View>
         </View>
 
-        {/* ─── 3. Quick Actions 4-Grid (2x2) ─────────────────────────────── */}
+        {/* ─── 3. Hành động thiết thực (Không trùng Tab Bar) ─────────────── */}
         <View style={styles.quickSectionHeader}>
-          <Text style={styles.sectionHeading}>TRUY CẬP NHANH</Text>
+          <Text style={styles.sectionHeading}>TIỆN ÍCH KHẨN CẤP</Text>
         </View>
+
+        <TouchableOpacity
+          style={styles.fieldReportCard}
+          onPress={() => navigation.navigate('FieldReportScreen')}
+          activeOpacity={0.85}
+        >
+          <View style={[styles.tileIconBox, { backgroundColor: '#FFF7ED' }]}>
+            <Ionicons name="megaphone" size={21} color="#EA580C" />
+          </View>
+          <View style={styles.tileTextWrap}>
+            <Text style={styles.fieldReportTitle}>Báo tình hình đường sá thực tế</Text>
+            <Text style={styles.tileSub}>
+              Báo đường ngập, cây đổ, sạt lở hoặc xác nhận nước đã rút
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+        </TouchableOpacity>
 
         <View style={styles.quickGridContainer}>
-          {/* Tile 1: Bản đồ */}
-          <TouchableOpacity
-            style={styles.quickTile}
-            onPress={() => navigation.navigate('MapTab')}
-            activeOpacity={0.8}
-          >
-            <View style={[styles.tileIconBox, { backgroundColor: '#EFF6FF' }]}>
-              <Ionicons name="map" size={22} color="#1D4ED8" />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>Bản đồ Cứu hộ</Text>
-              <Text style={styles.tileSub}>Vùng ngập & Đội cứu hộ</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* Tile 2: Lịch sử SOS */}
           <TouchableOpacity
             style={styles.quickTile}
             onPress={() => navigation.navigate('SOSRequestsScreen')}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
           >
             <View style={[styles.tileIconBox, { backgroundColor: '#FEF2F2' }]}>
-              <Ionicons name="time" size={22} color="#B7131A" />
+              <Ionicons name="time" size={20} color="#B7131A" />
             </View>
             <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>Yêu cầu cứu trợ</Text>
+              <Text style={styles.tileTitle}>Yêu cầu SOS</Text>
               <Text style={styles.tileSub}>Theo dõi tiến độ</Text>
             </View>
           </TouchableOpacity>
 
-          {/* Tile 3: Hồ sơ Y tế */}
           <TouchableOpacity
             style={styles.quickTile}
             onPress={() => navigation.navigate('ProfileTab')}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
           >
             <View style={[styles.tileIconBox, { backgroundColor: '#F0FDF4' }]}>
-              <Ionicons name="medical" size={22} color="#16A34A" />
+              <Ionicons name="medical" size={20} color="#16A34A" />
             </View>
             <View style={styles.tileTextWrap}>
               <Text style={styles.tileTitle}>Hồ sơ Y tế</Text>
               <Text style={styles.tileSub}>Bệnh nền & Người thân</Text>
             </View>
           </TouchableOpacity>
-
-          {/* Tile 4: Tin Cảnh báo */}
-          <TouchableOpacity
-            style={styles.quickTile}
-            onPress={() => navigation.navigate('AlertsTab')}
-            activeOpacity={0.8}
-          >
-            <View style={[styles.tileIconBox, { backgroundColor: '#FFF7ED' }]}>
-              <Ionicons name="megaphone" size={22} color="#EA580C" />
-            </View>
-            <View style={styles.tileTextWrap}>
-              <Text style={styles.tileTitle}>Cảnh báo Bão lũ</Text>
-              <Text style={styles.tileSub}>Thông báo khẩn cấp</Text>
-            </View>
-          </TouchableOpacity>
         </View>
 
-        {/* ─── 4. Nút Báo Tình Hình Thực Tế Đường Sá (T2 + T3 + T4) ──────── */}
-        <TouchableOpacity
-          style={{
-            backgroundColor: '#FFF7ED',
-            borderWidth: 1.5,
-            borderColor: '#FB923C',
-            borderRadius: RADIUS.md,
-            padding: 14,
-            marginBottom: SPACING.md,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-            ...SHADOWS.card,
-          }}
-          onPress={() => navigation.navigate('FieldReportScreen')}
-          activeOpacity={0.85}
-        >
-          <View
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              backgroundColor: '#EA580C',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Ionicons name="warning" size={24} color="#FFF" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 15, fontWeight: '800', color: '#9A3412' }}>
-              📢 Báo tình hình đường sá thực tế
-            </Text>
-            <Text style={{ fontSize: 12, color: '#C2410C', marginTop: 2 }}>
-              Báo đường ngập, cây đổ, sạt lở hoặc Vote xác nhận & báo nước đã rút
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color="#EA580C" />
-        </TouchableOpacity>
-
-        {/* ─── 5. Disaster & Relief News Feed ─────────────────────────── */}
+        {/* ─── 4. Disaster & Relief News Feed ─────────────────────────── */}
         <View style={styles.newsHeaderRow}>
-          <Text style={styles.sectionHeading}>TIN TỨC CỨU TRỢ & BÃO LŨ MỚI NHẤT</Text>
+          <Text style={styles.sectionHeading}>TIN TỨC THIÊN TAI MỚI NHẤT</Text>
         </View>
 
         {newsLoading && newsList.length === 0 ? (
@@ -354,7 +362,7 @@ const HomeScreen = ({ navigation }) => {
           </View>
         ) : newsList.length === 0 ? (
           <View style={styles.newsEmptyCard}>
-            <Text style={{ fontSize: 24, marginBottom: 4 }}>🗞️</Text>
+            <Ionicons name="newspaper-outline" size={28} color="#94A3B8" style={{ marginBottom: 6 }} />
             <Text style={styles.newsEmptyTitle}>Chưa có bản tin mới</Text>
             <Text style={styles.newsEmptySub}>
               Tin tức cứu trợ và thiên tai chính thống từ báo chí sẽ hiển thị tại đây.
@@ -364,7 +372,7 @@ const HomeScreen = ({ navigation }) => {
           <View style={styles.newsList}>
             {newsList.map((item) => {
               const platformKey = (item.source_platform || '').toUpperCase();
-              const plt = PLATFORM_CONFIG[platformKey] || { label: item.source_platform || 'BÁO CHÍ', color: '#4338CA', bg: '#EEF2FF', border: '#C7D2FE' };
+              const plt = PLATFORM_CONFIG[platformKey] || { label: item.source_platform || 'Báo chí' };
               const sevKey = (item.severity || item.extracted_severity || 'LOW').toUpperCase();
               const sev = SEVERITY_CONFIG[sevKey] || SEVERITY_CONFIG.LOW;
               const title = item.title || item.raw_title || 'Bản tin thiên tai';
@@ -380,73 +388,34 @@ const HomeScreen = ({ navigation }) => {
                   activeOpacity={0.85}
                   onPress={() => setSelectedNews(item)}
                 >
-                  {/* Header: Nguồn + Mức độ + Thời gian */}
                   <View style={styles.newsCardHeader}>
-                    <View style={[styles.newsSourceBadge, { backgroundColor: plt.bg, borderColor: plt.border }]}>
-                      <Text style={[styles.newsSourceText, { color: plt.color }]}>{plt.label}</Text>
-                    </View>
-
-                    <View style={styles.newsHeaderRight}>
-                      {sevKey !== 'LOW' && (
-                        <View style={[styles.newsSevBadge, { backgroundColor: sev.bg, borderColor: sev.border }]}>
-                          <Text style={[styles.newsSevText, { color: sev.color }]}>
-                            {sev.icon} {sev.label}
-                          </Text>
-                        </View>
-                      )}
-                      <Text style={styles.newsTime}>{timeStr}</Text>
-                    </View>
+                    <Text style={styles.newsSourceLabel}>
+                      {plt.label} · {timeStr}
+                    </Text>
+                    {sevKey !== 'LOW' && (
+                      <View style={[styles.newsSevBadge, { backgroundColor: sev.bg, borderColor: sev.border }]}>
+                        <Text style={[styles.newsSevText, { color: sev.color }]}>
+                          {sev.label}
+                        </Text>
+                      </View>
+                    )}
                   </View>
 
-                  {/* Tiêu đề bài viết */}
                   <Text style={styles.newsCardTitle} numberOfLines={2}>
                     {title}
                   </Text>
 
-                  {/* Thông tin trích xuất: Địa bàn & Loại sự cố */}
-                  {(location || incident) ? (
-                    <View style={styles.newsMetaRow}>
-                      {location ? (
-                        <View style={styles.newsMetaChip}>
-                          <Text style={styles.newsMetaChipIcon}>📍</Text>
-                          <Text style={styles.newsMetaChipText} numberOfLines={1}>
-                            {location}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {incident ? (
-                        <View style={styles.newsMetaChip}>
-                          <Text style={styles.newsMetaChipIcon}>🌊</Text>
-                          <Text style={styles.newsMetaChipText} numberOfLines={1}>
-                            {incident}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  ) : null}
-
-                  {/* Tóm tắt / Đoạn trích bài báo */}
                   {summary ? (
                     <Text style={styles.newsCardSummary} numberOfLines={2}>
                       {cleanHtml(summary)}
                     </Text>
                   ) : null}
 
-                  {/* Footer: Xem toàn văn & Mở link báo gốc */}
                   <View style={styles.newsCardFooter}>
-                    <Text style={styles.newsReadDetailText}>📖 Xem toàn văn bài viết ›</Text>
-                    {(item.source_url || item.url) ? (
-                      <TouchableOpacity
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          const target = item.source_url || item.url;
-                          if (target) Linking.openURL(target).catch(() => {});
-                        }}
-                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                      >
-                        <Text style={styles.newsReadMore}>Báo gốc ↗</Text>
-                      </TouchableOpacity>
-                    ) : null}
+                    <Text style={styles.newsMetaLine} numberOfLines={1}>
+                      {[location, incident].filter(Boolean).join(' · ') || 'Thông tin thiên tai'}
+                    </Text>
+                    <Text style={styles.newsReadDetailText}>Đọc tiếp ›</Text>
                   </View>
                 </TouchableOpacity>
               );
@@ -574,6 +543,17 @@ const HomeScreen = ({ navigation }) => {
           </SafeAreaView>
         </View>
       </Modal>
+
+      <PermissionPromptModal
+        visible={permModal.visible}
+        theme="light"
+        title="Sẵn sàng ứng cứu khẩn cấp"
+        subtitle="Cấp quyền Vị trí và Thông báo để nhận cảnh báo thiên tai và định vị SOS chính xác:"
+        permissions={permModal.list}
+        onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
+        onDismissLater={() => markPermissionPromptCooldown('home_auto')}
+        onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
+      />
     </SafeAreaView>
   );
 };
@@ -594,59 +574,38 @@ const styles = StyleSheet.create({
 
   // ── Safety Status Card ─────────────────────────
   safetyStatusCard: {
-    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
     ...SHADOWS.card,
+  },
+  safetyIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   safetyCardLeft: {
     flex: 1,
-    gap: 4,
-    marginRight: 10,
-  },
-  statusLiveBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  livePulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#10B981',
+    gap: 2,
   },
   statusLiveText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#059669',
-    letterSpacing: 0.8,
+    fontSize: 11,
+    fontWeight: '700',
   },
   safetyLocationText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1E293B',
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
   },
   safetySubtitle: {
-    fontSize: 11,
-    color: '#64748B',
-  },
-  openMapActionBtn: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-  },
-  openMapActionText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#1E293B',
+    color: '#475569',
+    lineHeight: 16,
   },
 
   // ── Hero SOS Section ───────────────────────────
@@ -656,60 +615,80 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     ...SHADOWS.card,
   },
   sosPromptWrap: {
     alignItems: 'center',
     gap: 4,
-    marginBottom: SPACING.md,
+    marginBottom: SPACING.sm,
   },
   sosPromptTitle: {
     fontSize: 17,
     fontWeight: '900',
-    color: '#DC2626',
-    letterSpacing: 0.5,
+    color: '#B7131A',
+    letterSpacing: 0.4,
   },
   sosPromptDesc: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#64748B',
     textAlign: 'center',
     lineHeight: 18,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
   },
   sosCircleContainer: {
     paddingVertical: 6,
   },
-  directSosLink: {
-    marginTop: 8,
-    paddingVertical: 6,
+  sosTrustPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 6,
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#FEF2F2',
+    paddingVertical: 5,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
-  directSosLinkText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#DC2626',
+  sosTrustText: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '600',
   },
 
-  // ── Quick 4-Grid ───────────────────────────────
+  // ── Quick Actions ──────────────────────────────
   quickSectionHeader: {
-    marginTop: 4,
+    marginTop: 2,
   },
   sectionHeading: {
     fontSize: 11,
     fontWeight: '800',
     color: COLORS.textSecondary,
-    letterSpacing: 1.2,
+    letterSpacing: 1.1,
+  },
+  fieldReportCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    ...SHADOWS.card,
+  },
+  fieldReportTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
   },
   quickGridContainer: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 10,
   },
   quickTile: {
-    width: '48.5%',
+    flex: 1,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 12,
@@ -717,7 +696,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     ...SHADOWS.card,
   },
   tileIconBox: {
@@ -727,19 +706,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tileEmoji: {
-    fontSize: 18,
-  },
   tileTextWrap: {
     flex: 1,
   },
   tileTitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    color: '#1E293B',
+    color: '#0F172A',
   },
   tileSub: {
-    fontSize: 10,
+    fontSize: 11,
     color: '#64748B',
     marginTop: 1,
   },
@@ -751,22 +727,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: SPACING.xs,
   },
-  newsTag: {
-    backgroundColor: '#E8F5E9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#C8E6C9',
-  },
-  newsTagText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#2E7D32',
-    letterSpacing: 0.5,
-  },
   newsList: {
-    gap: 12,
+    gap: 10,
   },
   newsCard: {
     backgroundColor: COLORS.bgWhite,
@@ -775,14 +737,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     ...SHADOWS.card,
-    gap: 8,
+    gap: 6,
   },
   newsCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 6,
+    gap: 8,
+  },
+  newsSourceLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
   },
   newsSourceBadge: {
     paddingHorizontal: 8,
@@ -795,59 +761,26 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.3,
   },
-  newsHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   newsSevBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
   },
   newsSevText: {
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '700',
   },
-  newsTime: {
-    fontSize: 10,
-    color: COLORS.textSecondary,
-    fontWeight: '500',
-  },
   newsCardTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
     lineHeight: 20,
   },
-  newsMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  newsMetaChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 6,
-    gap: 4,
-  },
-  newsMetaChipIcon: {
-    fontSize: 10,
-  },
-  newsMetaChipText: {
-    fontSize: 11,
-    color: '#334155',
-    fontWeight: '600',
-  },
   newsCardSummary: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: COLORS.textSecondary,
-    lineHeight: 17,
+    lineHeight: 18,
   },
   newsCardFooter: {
     marginTop: 4,
@@ -857,16 +790,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
+  },
+  newsMetaLine: {
+    flex: 1,
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '500',
   },
   newsReadDetailText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#0284C7',
-  },
-  newsReadMore: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#2563EB',
+    color: '#1D4ED8',
   },
   newsLoadingBox: {
     paddingVertical: 20,
