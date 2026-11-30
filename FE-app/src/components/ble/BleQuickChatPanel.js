@@ -180,7 +180,7 @@ const BleQuickChatPanel = ({
             showsVerticalScrollIndicator={false}
           >
             {orderedMessages.map((m) => {
-              const isMine = m.senderRole === role;
+              const isMine = typeof m.mine === 'boolean' ? m.mine : m.senderRole === role;
               const broadcastTag = m.sosId == null ? ' · Chung' : '';
               const senderLabel = isMine
                 ? `Bạn${broadcastTag}`

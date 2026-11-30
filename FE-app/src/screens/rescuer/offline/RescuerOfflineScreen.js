@@ -51,6 +51,7 @@ import {
   markVictimResolvedOffline,
   syncOfflineQueueToBackend,
   getOfflineQueueCount,
+  getOfflineQueueItems,
   subscribeToQueueChange,
   playSonarBeep,
   triggerHaptic,
@@ -86,10 +87,12 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
 
   // Trạng thái đồng bộ hàng đợi
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const [offlineQueueItems, setOfflineQueueItems] = useState([]);
   const [syncing, setSyncing] = useState(false);
 
   // Tin nhắn
   const [chatMessages, setChatMessages] = useState([]);
+  const [chatChannel, setChatChannel] = useState('target'); // 'target' | 'broadcast'
   const lastBeepAt = useRef(0);
 
   // Modal thông báo & xin quyền
@@ -135,10 +138,14 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
   const selectedSignal =
     sortedSignals.find((s) => s.sosId === selectedId) || sortedSignals[0] || null;
 
+  const isBroadcastChat = chatChannel === 'broadcast' || !selectedSignal;
+
   const visibleChatMessages = useMemo(() => {
-    if (!selectedSignal) return chatMessages;
-    return chatMessages.filter((m) => m.sosId === selectedSignal.sosId || m.sosId == null);
-  }, [chatMessages, selectedSignal?.sosId]);
+    if (isBroadcastChat) {
+      return chatMessages.filter((m) => m.sosId == null);
+    }
+    return chatMessages.filter((m) => m.sosId === selectedSignal.sosId);
+  }, [chatMessages, isBroadcastChat, selectedSignal?.sosId]);
 
   // 1. GPS và la bàn của máy cứu hộ
   useEffect(() => {
@@ -214,14 +221,20 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
 
   // 3. Tin nhắn & số hồ sơ chờ đồng bộ
   useEffect(() => {
+    const refreshQueue = async () => {
+      setOfflineQueueCount(await getOfflineQueueCount());
+      setOfflineQueueItems(await getOfflineQueueItems());
+    };
     (async () => {
       setChatMessages(await getQuickChatHistory());
-      setOfflineQueueCount(await getOfflineQueueCount());
+      await refreshQueue();
     })();
     const unsubChat = subscribeToChatMessage((msg) => {
-      setChatMessages((prev) => [msg, ...prev.filter((m) => m.id !== msg.id)].slice(0, 30));
+      setChatMessages((prev) => [msg, ...prev.filter((m) => m.id !== msg.id)].slice(0, 100));
     });
-    const unsubQueue = subscribeToQueueChange(setOfflineQueueCount);
+    const unsubQueue = subscribeToQueueChange(() => {
+      refreshQueue();
+    });
     return () => {
       unsubChat();
       unsubQueue();
@@ -289,7 +302,8 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
 
   const handleSendRescuerChat = async (code, txCallbacks) => {
     try {
-      await sendQuickChatMessage('RESCUER', code, selectedSignal?.sosId ?? null, txCallbacks);
+      const targetId = isBroadcastChat ? null : selectedSignal?.sosId ?? null;
+      await sendQuickChatMessage('RESCUER', code, targetId, txCallbacks);
     } catch (e) {
       showModal('warning', 'Chưa gửi được tin nhắn', e?.message || 'Không phát được tín hiệu.');
     }
@@ -297,7 +311,8 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
 
   const handleSendFreeText = async (text, txCallbacks) => {
     try {
-      await sendFreeTextChatMessage('RESCUER', text, selectedSignal?.sosId ?? null, txCallbacks);
+      const targetId = isBroadcastChat ? null : selectedSignal?.sosId ?? null;
+      await sendFreeTextChatMessage('RESCUER', text, targetId, txCallbacks);
     } catch (e) {
       showModal('warning', 'Chưa gửi được tin nhắn', e?.message || 'Không phát được tín hiệu.');
     }
@@ -568,16 +583,60 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
 
         {/* ─── TAB 2: NHẮN TIN NHANH 2 CHIỀU ─── */}
         {activeTab === 'chat' && (
-          <BleQuickChatPanel
-            role="RESCUER"
-            presets={RESCUER_MESSAGES}
-            messages={visibleChatMessages}
-            onSend={handleSendRescuerChat}
-            onSendText={handleSendFreeText}
-            targetLabel={
-              selectedSignal ? `Phao GP-#${selectedSignal.sosId}` : 'Tất cả phao ở gần (Broadcast)'
-            }
-          />
+          <View style={styles.tabContent}>
+            <View style={styles.chatChannelRow}>
+              <TouchableOpacity
+                style={[
+                  styles.chatChannelBtn,
+                  !isBroadcastChat && styles.chatChannelBtnActive,
+                  !selectedSignal && styles.chatChannelBtnDisabled,
+                ]}
+                onPress={() => { if (selectedSignal) setChatChannel('target'); }}
+                disabled={!selectedSignal}
+                activeOpacity={0.8}
+              >
+                <MaterialCommunityIcons
+                  name="account-voice"
+                  size={14}
+                  color={!isBroadcastChat ? '#FFF' : '#94A3B8'}
+                />
+                <Text
+                  style={[styles.chatChannelText, !isBroadcastChat && styles.chatChannelTextActive]}
+                  numberOfLines={1}
+                >
+                  {selectedSignal ? `Riêng GP-#${String(selectedSignal.sosId).slice(-4)}` : 'Chưa chọn phao'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.chatChannelBtn, isBroadcastChat && styles.chatChannelBtnActive]}
+                onPress={() => setChatChannel('broadcast')}
+                activeOpacity={0.8}
+              >
+                <MaterialCommunityIcons
+                  name="broadcast"
+                  size={14}
+                  color={isBroadcastChat ? '#FFF' : '#94A3B8'}
+                />
+                <Text style={[styles.chatChannelText, isBroadcastChat && styles.chatChannelTextActive]}>
+                  Kênh chung (Broadcast)
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <BleQuickChatPanel
+              role="RESCUER"
+              presets={RESCUER_MESSAGES}
+              messages={visibleChatMessages}
+              onSend={handleSendRescuerChat}
+              onSendText={handleSendFreeText}
+              targetLabel={
+                isBroadcastChat
+                  ? 'Tất cả phao ở gần (Broadcast)'
+                  : `Phao GP-#${selectedSignal.sosId}`
+              }
+            />
+          </View>
         )}
 
         {/* ─── TAB 3: BỒ CÂU ĐƯA THƯ SỐ (ĐỒNG BỘ OFFLINE) ─── */}
@@ -590,7 +649,7 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
               <View style={{ flex: 1 }}>
                 <Text style={styles.mulingTitle}>BỒ CÂU ĐƯA THƯ SỐ (STORE-AND-FORWARD)</Text>
                 <Text style={styles.mulingDesc}>
-                  Mọi tín hiệu SOS thu được và hồ sơ đã cứu đều được lưu cục bộ trên máy. Khi có kết nối mạng, hệ thống tự động đồng bộ mỗi phút.
+                  Mọi tín hiệu SOS thu được và hồ sơ đã cứu đều được lưu cục bộ trên máy. Hệ thống sẽ tự động đồng bộ ngay khi thiết bị có kết nối mạng trở lại.
                 </Text>
               </View>
             </View>
@@ -599,6 +658,30 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
               <Text style={styles.queueStatLabel}>Hồ sơ đang chờ đẩy lên máy chủ:</Text>
               <Text style={styles.queueStatValue}>{offlineQueueCount} hồ sơ</Text>
             </View>
+
+            {offlineQueueItems.length > 0 && (
+              <View style={styles.queueList}>
+                {offlineQueueItems.slice(0, 10).map((item) => (
+                  <View key={item.sosId} style={styles.queueItemRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.queueItemTitle}>Phao GP-#{item.sosId}</Text>
+                      <Text style={styles.queueItemSub}>
+                        {item.heardAt ? new Date(item.heardAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''}
+                        {item.rssi != null ? ` · ${item.rssi} dBm` : ''}
+                      </Text>
+                    </View>
+                    <View style={[styles.queueStatusBadge, item.status === 'RESOLVED' ? styles.queueBadgeResolved : styles.queueBadgePending]}>
+                      <Text style={styles.queueStatusText}>
+                        {item.status === 'RESOLVED' ? 'Đã cứu' : 'Chờ cứu'}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+                {offlineQueueItems.length > 10 && (
+                  <Text style={styles.queueMoreText}>...và {offlineQueueItems.length - 10} hồ sơ khác</Text>
+                )}
+              </View>
+            )}
 
             <TouchableOpacity
               style={styles.syncBtn}
@@ -1059,6 +1142,85 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#FFF',
     letterSpacing: 0.4,
+  },
+  chatChannelRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  chatChannelBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.2)',
+  },
+  chatChannelBtnActive: {
+    backgroundColor: '#0284C7',
+    borderColor: '#38BDF8',
+  },
+  chatChannelBtnDisabled: {
+    opacity: 0.45,
+  },
+  chatChannelText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#94A3B8',
+  },
+  chatChannelTextActive: {
+    color: '#FFF',
+  },
+  queueList: {
+    gap: 6,
+    backgroundColor: '#070C18',
+    padding: 10,
+    borderRadius: 12,
+  },
+  queueItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  queueItemTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#E2E8F0',
+  },
+  queueItemSub: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  queueStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  queueBadgeResolved: {
+    backgroundColor: 'rgba(34, 197, 94, 0.2)',
+  },
+  queueBadgePending: {
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+  },
+  queueStatusText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#F8FAFC',
+  },
+  queueMoreText: {
+    fontSize: 11,
+    color: '#64748B',
+    textAlign: 'center',
+    marginTop: 4,
   },
 });
 

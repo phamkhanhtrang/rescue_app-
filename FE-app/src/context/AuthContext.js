@@ -78,6 +78,8 @@ export const AuthProvider = ({ children }) => {
       refreshExp: meta?.refreshExp || null,
       signingKey: keys?.signingKey || null,
       verifyKey: keys?.verifyKey || null,
+      userId: info?.id || null,
+      userPhone: info?.phone || null,
     });
   }, []);
 

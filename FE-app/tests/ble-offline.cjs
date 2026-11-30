@@ -94,6 +94,30 @@ test('distance helpers: RSSI, haversine, bearing and source selection', () => {
   assert.deepEqual({ ...protocol.resolveDistance(null, null) }, { distanceM: null, source: null });
 });
 
+test('META packets encode and decode guest phone and user UUID', () => {
+  const sampleUuid = '12345678-9abc-def0-1234-56789abcdef0';
+  const metaPkts = protocol.encodeMetaPackets({
+    sosId: 424242,
+    phone: '0901234567',
+    userId: sampleUuid,
+  });
+  assert.equal(metaPkts.length, 3); // 1 phone + 2 UUID parts
+  const decodedPhone = protocol.decodePacket(metaPkts[0].hexString);
+  assert.equal(decodedPhone.isValid, true);
+  assert.equal(decodedPhone.type, protocol.PACKET_TYPE.META);
+  assert.equal(decodedPhone.sosId, 424242);
+  assert.equal(decodedPhone.phone, '0901234567');
+
+  const p0 = protocol.decodePacket(metaPkts[1].hexString);
+  const p1 = protocol.decodePacket(metaPkts[2].hexString);
+  assert.equal(p0.isValid, true);
+  assert.equal(p1.isValid, true);
+  const full = new Uint8Array(16);
+  full.set(p0.uuidPart, 0);
+  full.set(p1.uuidPart, 8);
+  assert.equal(protocol.bytesToUuid(full), sampleUuid);
+});
+
 // ─── Luồng phao ↔ radar ↔ đồng bộ, với "không gian vô tuyến" giả trong bộ nhớ ──
 
 const SPEEDUP = 200; // 1 giây trong service = 5 ms trong test
@@ -355,10 +379,22 @@ test('chat history filters by sosId, single-advertiser fallback pauses sos, and 
     await rescuer.service.sendQuickChatMessage('RESCUER', 105, null); // broadcast
     await wait(60);
 
-    const forBeacon = await rescuer.service.getQuickChatHistory(beacon.sosId);
-    assert.equal(forBeacon.some(m => m.code === 101), true);
-    assert.equal(forBeacon.some(m => m.code === 105), true);
-    assert.equal(forBeacon.some(m => m.code === 102), false);
+    const forBeaconOnly = await rescuer.service.getQuickChatHistory(beacon.sosId);
+    assert.equal(forBeaconOnly.some(m => m.code === 101), true);
+    assert.equal(forBeaconOnly.some(m => m.code === 105), false);
+    assert.equal(forBeaconOnly.some(m => m.code === 102), false);
+
+    const broadcastOnly = await rescuer.service.getQuickChatHistory(null);
+    assert.equal(broadcastOnly.some(m => m.code === 105), true);
+    assert.equal(broadcastOnly.some(m => m.code === 101), false);
+
+    const forBeaconWithBroadcast = await rescuer.service.getQuickChatHistory(beacon.sosId, { includeBroadcast: true });
+    assert.equal(forBeaconWithBroadcast.some(m => m.code === 101), true);
+    assert.equal(forBeaconWithBroadcast.some(m => m.code === 105), true);
+
+    const queueItems = await rescuer.service.getOfflineQueueItems();
+    assert.equal(queueItems.length, 1);
+    assert.equal(queueItems[0].sosId, beacon.sosId);
 
     // Đồng bộ lần 1 (PENDING)
     online = true;
@@ -376,6 +412,15 @@ test('chat history filters by sosId, single-advertiser fallback pauses sos, and 
     const sync2 = await rescuer.service.syncOfflineQueueToBackend();
     assert.equal(sync2.syncedCount, 1);
     assert.equal(uploads.length, uploadsAfterSync1 + 1);
+
+    // Khi cứu hộ đánh dấu đã cứu, máy dân nhận gói RESOLVED và tự động tắt phao.
+    const resolvedEvents = [];
+    citizen.service.subscribeToResolved((ev) => resolvedEvents.push(ev));
+    await rescuer.service.markVictimResolvedOffline({ sosId: beacon.sosId, hex: beacon.packetHex });
+    await wait(40);
+    assert.equal(resolvedEvents.length, 1);
+    assert.equal(resolvedEvents[0].targetId, beacon.sosId);
+    assert.equal(citizen.service.getCitizenBeaconState().isActive, false);
   } finally {
     await citizen.service.stopCitizenBeacon();
     await rescuer.service.stopRescuerScanner();

@@ -19,6 +19,7 @@ import usePushNotifications from '../hooks/usePushNotifications';
 
 import { useAuth } from '../context/AuthContext';
 import { useNetworkStatus } from '../context/NetworkContext';
+import { syncOfflineQueueToBackend } from '../services/bleGridService';
 import OfflineBanner from '../components/common/OfflineBanner';
 import OfflinePromptModal from '../components/common/OfflinePromptModal';
 import AuthStack from './AuthStack';
@@ -41,10 +42,11 @@ const RootNavigator = () => {
 
   const [promptDismissed, setPromptDismissed] = useState(false);
 
-  // Reset trạng thái đóng modal mỗi khi mạng có lại để lần mất mạng sau vẫn nhắc
+  // Reset trạng thái đóng modal & tự động đồng bộ hàng đợi BLE mỗi khi có mạng
   useEffect(() => {
     if (!isOffline) {
       setPromptDismissed(false);
+      syncOfflineQueueToBackend();
     }
   }, [isOffline]);
 

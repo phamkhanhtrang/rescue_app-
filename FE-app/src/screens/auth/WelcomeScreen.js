@@ -66,10 +66,10 @@ const WelcomeScreen = ({ navigation }) => {
       >
         <TouchableOpacity
           style={styles.shieldOuter}
-          onLongPress={() => navigation.navigate('RescuerOfflineScreen', { testBypass: true })}
+          onLongPress={__DEV__ ? () => navigation.navigate('RescuerOfflineScreen', { testBypass: true }) : undefined}
           delayLongPress={600}
           activeOpacity={0.85}
-          accessibilityLabel="Nhấn giữ để mở nhanh Radar Bluetooth (Test)"
+          accessibilityLabel={__DEV__ ? 'Nhấn giữ để mở nhanh Radar Bluetooth (Test)' : 'Biểu tượng Cứu trợ 24/7'}
         >
           <View style={styles.shieldInner}>
             <MaterialCommunityIcons name="shield-check" size={32} color={C.white} />

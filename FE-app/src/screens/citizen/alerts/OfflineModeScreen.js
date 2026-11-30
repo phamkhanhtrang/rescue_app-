@@ -22,6 +22,7 @@ import {
   SafeAreaView,
   Animated,
   Platform,
+  TextInput,
 } from 'react-native';
 import * as Location from 'expo-location';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -34,6 +35,7 @@ import StatusPillBar from '../../../components/ble/StatusPillBar';
 import BleQuickChatPanel from '../../../components/ble/BleQuickChatPanel';
 import BeaconPulseVisualizer from '../../../components/citizen/ble/BeaconPulseVisualizer';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
+import { useAuth } from '../../../context/AuthContext';
 import { CITIZEN_MESSAGES } from '../../../services/bleProtocol';
 import { checkPermissionsBatch } from '../../../services/permissionService';
 import {
@@ -44,6 +46,7 @@ import {
   getTransportInfo,
   subscribeToPulse,
   subscribeToPing,
+  subscribeToResolved,
   sendQuickChatMessage,
   sendFreeTextChatMessage,
   getQuickChatHistory,
@@ -51,6 +54,8 @@ import {
   stopAlarmSiren,
   setCitizenPingMuted,
   isCitizenPingMuted,
+  setCitizenContactPhone,
+  getCitizenContactPhone,
   triggerHaptic,
 } from '../../../services/bleGridService';
 
@@ -63,6 +68,7 @@ const formatElapsed = (totalSec) => {
 };
 
 const OfflineModeScreen = ({ navigation }) => {
+  const { userInfo } = useAuth();
   const transport = getTransportInfo();
 
   // Trạng thái GPS
@@ -74,6 +80,7 @@ const OfflineModeScreen = ({ navigation }) => {
   const [hasChildren, setHasChildren] = useState(false);
   const [hasInjury, setHasInjury] = useState(false);
   const [severity, setSeverity] = useState(2);
+  const [guestPhone, setGuestPhone] = useState('');
 
   // Trạng thái phát sóng
   const [isBroadcasting, setIsBroadcasting] = useState(false);
@@ -92,6 +99,7 @@ const OfflineModeScreen = ({ navigation }) => {
 
   // Tin nhắn soạn sẵn
   const [chatMessages, setChatMessages] = useState([]);
+  const [chatFilter, setChatFilter] = useState('private'); // 'private' | 'broadcast'
 
   // Animation nhịp thở cho nút chính
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -170,6 +178,8 @@ const OfflineModeScreen = ({ navigation }) => {
         }
       }
       setChatMessages(await getQuickChatHistory());
+      const savedPhone = await getCitizenContactPhone();
+      if (savedPhone) setGuestPhone(savedPhone);
     })();
   }, []);
 
@@ -205,13 +215,25 @@ const OfflineModeScreen = ({ navigation }) => {
     });
 
     const unsubChat = subscribeToChatMessage((msg) => {
-      setChatMessages((prev) => [msg, ...prev.filter((m) => m.id !== msg.id)].slice(0, 30));
+      setChatMessages((prev) => [msg, ...prev.filter((m) => m.id !== msg.id)].slice(0, 100));
+    });
+
+    const unsubResolved = subscribeToResolved(() => {
+      setIsBroadcasting(false);
+      setPingAlert(null);
+      setShowTechDetails(false);
+      showModal(
+        'success',
+        'Đã được xác nhận cứu an toàn',
+        'Đội cứu hộ đã xác nhận cứu bạn an toàn. Phao cứu sinh Bluetooth đã tự động tắt.'
+      );
     });
 
     return () => {
       unsubPulse();
       unsubPing();
       unsubChat();
+      unsubResolved();
     };
   }, []);
 
@@ -240,6 +262,9 @@ const OfflineModeScreen = ({ navigation }) => {
       try {
         if (Platform.OS !== 'web' && !cameraPermission?.granted) {
           await requestCameraPermission().catch(() => {});
+        }
+        if (!userInfo?.id) {
+          await setCitizenContactPhone(guestPhone);
         }
         const beacon = await startCitizenBeacon({
           peopleCount,
@@ -464,6 +489,22 @@ const OfflineModeScreen = ({ navigation }) => {
                 );
               })}
             </View>
+
+            {/* SĐT liên hệ cho khách chưa đăng nhập */}
+            {!userInfo?.id && (
+              <View style={styles.guestPhoneBox}>
+                <Text style={styles.configLabel}>SĐT liên hệ (tùy chọn)</Text>
+                <TextInput
+                  style={styles.guestPhoneInput}
+                  value={guestPhone}
+                  onChangeText={(t) => setGuestPhone(t.replace(/[^0-9]/g, '').slice(0, 11))}
+                  placeholder="Nhập SĐT để đội cứu hộ / Admin liên hệ"
+                  placeholderTextColor="#64748B"
+                  keyboardType="phone-pad"
+                  maxLength={11}
+                />
+              </View>
+            )}
           </View>
         ) : (
           <View style={{ gap: 10 }}>
@@ -545,15 +586,44 @@ const OfflineModeScreen = ({ navigation }) => {
         </TouchableOpacity>
 
         {/* 5. Khung nhắn tin nhanh 2 chiều */}
-        <BleQuickChatPanel
-          role="CITIZEN"
-          presets={CITIZEN_MESSAGES}
-          messages={beaconId ? chatMessages.filter((m) => m.sosId === beaconId || m.sosId == null) : chatMessages}
-          onSend={handleSendQuickChat}
-          onSendText={handleSendFreeText}
-          disabled={!isBroadcasting}
-          disabledHint="Kích hoạt phao trước để mở kênh nhắn tin với ca-nô cứu hộ:"
-        />
+        {(() => {
+          const privateMsgs = beaconId ? chatMessages.filter((m) => m.sosId === beaconId) : [];
+          const broadcastMsgs = chatMessages.filter((m) => m.sosId == null);
+          const displayedMsgs = chatFilter === 'broadcast' ? broadcastMsgs : privateMsgs;
+          return (
+            <View style={{ gap: 8 }}>
+              <View style={styles.chatFilterRow}>
+                <TouchableOpacity
+                  style={[styles.chatFilterBtn, chatFilter === 'private' && styles.chatFilterBtnActive]}
+                  onPress={() => setChatFilter('private')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.chatFilterText, chatFilter === 'private' && styles.chatFilterTextActive]}>
+                    Riêng phao này ({privateMsgs.length})
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.chatFilterBtn, chatFilter === 'broadcast' && styles.chatFilterBtnActive]}
+                  onPress={() => setChatFilter('broadcast')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.chatFilterText, chatFilter === 'broadcast' && styles.chatFilterTextActive]}>
+                    Thông báo chung ({broadcastMsgs.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <BleQuickChatPanel
+                role="CITIZEN"
+                presets={CITIZEN_MESSAGES}
+                messages={displayedMsgs}
+                onSend={handleSendQuickChat}
+                onSendText={handleSendFreeText}
+                disabled={!isBroadcasting}
+                disabledHint="Kích hoạt phao trước để mở kênh nhắn tin với ca-nô cứu hộ:"
+              />
+            </View>
+          );
+        })()}
       </ScrollView>
 
       <CustomModal
@@ -830,6 +900,48 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: 'rgba(255,255,255,0.8)',
     marginTop: 2,
+  },
+  chatFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  chatFilterBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.2)',
+  },
+  chatFilterBtnActive: {
+    backgroundColor: '#0284C7',
+    borderColor: '#38BDF8',
+  },
+  chatFilterText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#94A3B8',
+  },
+  chatFilterTextActive: {
+    color: '#FFFFFF',
+  },
+  guestPhoneBox: {
+    marginTop: 8,
+    gap: 6,
+  },
+  guestPhoneInput: {
+    backgroundColor: '#070C18',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.25)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
 

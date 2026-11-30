@@ -31,7 +31,8 @@ export const BROADCAST_ID = 0xffffffff;
 // UUID 16-bit dùng làm khoá Service Data (dạng đầy đủ để truyền cho Android).
 export const GP_SERVICE_UUID = '00004750-0000-1000-8000-00805f9b34fb';
 
-export const PACKET_TYPE = { SOS: 1, PING: 2, MSG: 3, TEXT: 4 };
+export const PACKET_TYPE = { SOS: 1, PING: 2, MSG: 3, TEXT: 4, RESOLVED: 5, META: 6 };
+export const META_KIND = { PHONE: 1, USER_UUID: 2 };
 export const SENDER_ROLE = { CITIZEN: 1, RESCUER: 2 };
 export const TEXT_CHUNK_PAYLOAD_BYTES = 10;
 export const TEXT_CHUNK_PAYLOAD_BYTES_V2 = 12;
@@ -255,6 +256,69 @@ export function encodePingPacket({ targetId = BROADCAST_ID, senderRole = SENDER_
 export function encodeMessagePacket({ targetId = BROADCAST_ID, code, senderRole, lat = 0, lng = 0, nonce, signingKey = null }) {
   const bytes = buildPacket(PACKET_TYPE.MSG, targetId, code, senderRole, lat, lng, nonce ?? generateNonce(), signingKey);
   return { uint8Array: bytes, hexString: bytesToHex(bytes), byteLength: bytes.length };
+}
+
+export function encodeResolvedPacket({ targetId, senderRole = SENDER_ROLE.RESCUER, lat = 0, lng = 0, nonce, signingKey = null }) {
+  const bytes = buildPacket(PACKET_TYPE.RESOLVED, targetId, 1, senderRole, lat, lng, nonce ?? generateNonce(), signingKey);
+  return { uint8Array: bytes, hexString: bytesToHex(bytes), byteLength: bytes.length };
+}
+
+export function uuidToBytes(uuid) {
+  const clean = String(uuid || '').replace(/[^0-9a-fA-F]/g, '');
+  if (clean.length !== 32) return null;
+  return hexToBytes(clean);
+}
+
+export function bytesToUuid(bytes16) {
+  if (!bytes16 || bytes16.length !== 16) return null;
+  const h = bytesToHex(bytes16).toLowerCase();
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * Mã hoá metadata liên kết (SĐT khách hoặc UUID tài khoản) gắn với `sosId`
+ * thành 1..2 gói 20 bytes (PACKET_TYPE.META) để phát kèm phao SOS.
+ */
+export function encodeMetaPackets({ sosId, phone = '', userId = '' }) {
+  const id = toUint32(sosId);
+  if (!id) return [];
+  const packets = [];
+
+  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '').slice(0, 11);
+  if (cleanPhone.length >= 7) {
+    const buf = new ArrayBuffer(PACKET_LENGTH);
+    const view = new DataView(buf);
+    view.setUint8(0, BLE_MAGIC_HEADER[0]);
+    view.setUint8(1, BLE_MAGIC_HEADER[1]);
+    view.setUint8(2, ((PROTOCOL_VERSION & 0x0f) << 4) | (PACKET_TYPE.META & 0x0f));
+    view.setUint32(3, id, false);
+    view.setUint8(7, META_KIND.PHONE);
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < cleanPhone.length; i++) {
+      bytes[8 + i] = cleanPhone.charCodeAt(i);
+    }
+    bytes[19] = crc8(bytes, 19);
+    packets.push({ metaKind: META_KIND.PHONE, uint8Array: bytes, hexString: bytesToHex(bytes), byteLength: PACKET_LENGTH });
+  }
+
+  const uuidBytes = uuidToBytes(userId);
+  if (uuidBytes) {
+    for (let part = 0; part < 2; part++) {
+      const buf = new ArrayBuffer(PACKET_LENGTH);
+      const view = new DataView(buf);
+      view.setUint8(0, BLE_MAGIC_HEADER[0]);
+      view.setUint8(1, BLE_MAGIC_HEADER[1]);
+      view.setUint8(2, ((PROTOCOL_VERSION & 0x0f) << 4) | (PACKET_TYPE.META & 0x0f));
+      view.setUint32(3, id, false);
+      view.setUint8(7, ((META_KIND.USER_UUID & 0x0f) << 4) | (part & 0x0f));
+      const bytes = new Uint8Array(buf);
+      bytes.set(uuidBytes.subarray(part * 8, part * 8 + 8), 8);
+      bytes[19] = crc8(bytes, 19);
+      packets.push({ metaKind: META_KIND.USER_UUID, partIndex: part, uint8Array: bytes, hexString: bytesToHex(bytes), byteLength: PACKET_LENGTH });
+    }
+  }
+
+  return packets;
 }
 
 /** Mã hoá chuỗi UTF-8 thuần JS (chạy được cả trong Hermes/Node VM). */
@@ -517,6 +581,43 @@ export function decodePacket(input, options = {}) {
     if (crc8(bytes, 19) !== bytes[19]) {
       return { isValid: false, error: 'Sai CRC (gói tin bị nhiễu)' };
     }
+    if (type === PACKET_TYPE.META) {
+      const sosId = view.getUint32(3, false);
+      const tag = bytes[7];
+      if (tag === META_KIND.PHONE) {
+        let phone = '';
+        for (let i = 8; i <= 18; i++) {
+          if (bytes[i] === 0) break;
+          phone += String.fromCharCode(bytes[i]);
+        }
+        return {
+          isValid: true,
+          version,
+          type: PACKET_TYPE.META,
+          sosId,
+          metaKind: META_KIND.PHONE,
+          phone,
+          hasLocation: false,
+          hexString: bytesToHex(bytes.subarray(0, PACKET_LENGTH)),
+        };
+      }
+      if ((tag >> 4) === META_KIND.USER_UUID) {
+        const partIndex = tag & 0x0f;
+        if (partIndex > 1) return { isValid: false, error: 'Chỉ số mảnh UUID không hợp lệ' };
+        return {
+          isValid: true,
+          version,
+          type: PACKET_TYPE.META,
+          sosId,
+          metaKind: META_KIND.USER_UUID,
+          partIndex,
+          uuidPart: bytes.subarray(8, 16),
+          hasLocation: false,
+          hexString: bytesToHex(bytes.subarray(0, PACKET_LENGTH)),
+        };
+      }
+      return { isValid: false, error: 'Loại metadata BLE không hỗ trợ' };
+    }
   } else {
     return { isValid: false, error: `Phiên bản giao thức ${version} không hỗ trợ` };
   }
@@ -557,6 +658,9 @@ export function decodePacket(input, options = {}) {
       senderRole: bytes[8],
       nonce: counter,
     };
+  }
+  if (type === PACKET_TYPE.RESOLVED) {
+    return { ...base, targetId: id, action: bytes[7], senderRole: bytes[8], nonce: counter };
   }
   return { isValid: false, error: `Loại gói ${type} không hỗ trợ` };
 }
