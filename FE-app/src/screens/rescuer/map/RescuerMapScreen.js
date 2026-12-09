@@ -810,6 +810,13 @@ const RescuerMapScreen = ({ navigation }) => {
                         {!!parsedSos?.cleanNote && (
                           <Text style={styles.detailItemText}>💬 Tình huống: {parsedSos.cleanNote}</Text>
                         )}
+                        {!!item.fake_sos_warning && (
+                          <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5' }}>
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
+                              ⚠️ {item.fake_sos_warning}
+                            </Text>
+                          </View>
+                        )}
                       </View>
                     )}
 

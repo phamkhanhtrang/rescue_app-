@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import { useSosRealtime } from "../../hooks/useSosRealtime";
 import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import SOSDetailModal from "../../components/SOSDetailModal";
@@ -23,6 +24,19 @@ import { api } from "../../services/api";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
 import { getSosOriginMeta } from "../../utils/sosSource";
+
+const EMERGENCY_TYPE_LABELS: Record<string, string> = {
+  RESCUE: "Cứu người",
+  MEDICAL: "Y tế",
+  FOOD: "Thực phẩm",
+  FIRE: "Hỏa hoạn",
+  OTHER: "Khác",
+};
+
+const getEmergencyTypeLabel = (type?: string | null) => {
+  if (!type) return "Yêu cầu Cứu nạn SOS";
+  return EMERGENCY_TYPE_LABELS[type.toUpperCase()] || type;
+};
 import {
   Phone,
   MapPin,
@@ -450,6 +464,10 @@ export default function AdminMapPage() {
     }, 25000);
     return () => clearInterval(interval);
   }, [autoRefresh, fetchData]);
+
+  useSosRealtime(() => {
+    void fetchData();
+  });
 
   // Active mission counts & zone IDs
   const missionCountByZone = useMemo(() => {
@@ -1121,7 +1139,7 @@ export default function AdminMapPage() {
                     : hasTeam
                       ? "#D97706"
                       : cfg.color;
-                const radius = Number(zone.radius_meters || zone.radius) || 600;
+                const radius = Number(zone.radius_meters || zone.radius) || 300;
 
                 return (
                   <Circle
@@ -1447,7 +1465,7 @@ export default function AdminMapPage() {
                           </div>
 
                           <h4 className="font-bold text-slate-900 text-sm flex items-center justify-between gap-1 flex-wrap">
-                            <span>{sos.emergency_type || "Yêu cầu Cứu nạn SOS"}</span>
+                            <span>{getEmergencyTypeLabel(sos.emergency_type)}</span>
                             <div className="flex items-center gap-1">
                               {(() => {
                                 const origin = getSosOriginMeta(sos);
@@ -1488,6 +1506,11 @@ export default function AdminMapPage() {
                             <p className="text-slate-500 line-clamp-2">
                               📝 {sos.description || sos.note || "Không có mô tả chi tiết"}
                             </p>
+                            {sos.fake_sos_warning && (
+                              <p className="p-1.5 rounded bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-800">
+                                ⚠️ {sos.fake_sos_warning}
+                              </p>
+                            )}
                           </div>
 
                           <div className="mt-3 pt-2 border-t border-slate-100">
@@ -1732,7 +1755,7 @@ export default function AdminMapPage() {
                         </div>
 
                         <h4 className="font-semibold text-slate-900 text-xs flex items-center justify-between gap-1 flex-wrap">
-                          <span>{s.emergency_type || "Yêu cầu Cứu nạn SOS"}</span>
+                          <span>Phân loại: {getEmergencyTypeLabel(s.emergency_type)}</span>
                           <div className="flex items-center gap-1">
                             {(() => {
                               const origin = getSosOriginMeta(s);
@@ -1763,6 +1786,11 @@ export default function AdminMapPage() {
                         <p className="text-xs text-slate-500 line-clamp-2 mt-1.5 bg-slate-50 p-1.5 rounded">
                           {s.description || s.note || "Không có mô tả"}
                         </p>
+                        {s.fake_sos_warning && (
+                          <div className="mt-1.5 p-1.5 rounded bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-800">
+                            ⚠️ {s.fake_sos_warning}
+                          </div>
+                        )}
 
                         <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
                           <button

@@ -8,6 +8,12 @@ const write = async (key, value) => Platform.OS === 'web' ? sessionStorage.setIt
 const remove = async key => Platform.OS === 'web' ? sessionStorage.removeItem(key) : SecureStore.deleteItemAsync(key);
 const INDEX = 'guardian_sos_records_v1';
 export async function records() { return JSON.parse(await AsyncStorage.getItem(INDEX) || '[]'); }
+export async function forget(ids) {
+  const removeSet = new Set(Array.isArray(ids) ? ids : [ids]);
+  const old = await records();
+  await AsyncStorage.setItem(INDEX, JSON.stringify(old.filter(x => !removeSet.has(x.id))));
+  await Promise.all([...removeSet].map(id => remove(`sos_${id}`).catch(() => {})));
+}
 export async function remember(sos, token) {
   await write(`sos_${sos.id}`, token);
   const old = await records();

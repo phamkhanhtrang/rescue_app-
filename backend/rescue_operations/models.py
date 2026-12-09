@@ -36,6 +36,7 @@ class Zone(models.Model):
     # Vị trí trung tâm (TODO: nâng cấp PostGIS)
     location_lat = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Vĩ độ trung tâm')
     location_lng = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Kinh độ trung tâm')
+    radius_meters = models.IntegerField(default=300, verbose_name='Bán kính vùng (mét)')
 
     people_affected = models.IntegerField(default=0, verbose_name='Số nạn nhân ước tính')
     rescuers_needed = models.IntegerField(default=0, verbose_name='Số cứu hộ viên cần')
@@ -81,6 +82,7 @@ class SOSSignal(models.Model):
         ('MEDICAL', 'Y tế'),
         ('FOOD',    'Thực phẩm'),
         ('FIRE',    'Hỏa hoạn'),
+        ('BLE', 'Cứu nạn Ngoại tuyến BLE'),
         ('OTHER',   'Khác'),
     )
 
@@ -100,7 +102,7 @@ class SOSSignal(models.Model):
     location_lng = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Kinh độ')
 
     emergency_type = models.CharField(
-        max_length=20, blank=True, null=True,
+        max_length=100, blank=True, null=True,
         choices=EMERGENCY_TYPE_CHOICES,
         verbose_name='Loại khẩn cấp'
     )

@@ -37,6 +37,41 @@ const SPECIALTY_LABELS: Record<string, string> = {
   COMMAND: "Chỉ huy tác chiến",
 };
 
+// Hàm tính khoảng cách Haversine giữa 2 tọa độ GPS (trả về km)
+const calculateDistanceKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    0.5 -
+    Math.cos(dLat) / 2 +
+    (Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      (1 - Math.cos(dLon))) /
+    2;
+  return R * 2 * Math.asin(Math.sqrt(a));
+};
+
+type SupplyKey = "water" | "medicine" | "rice" | "food" | "life_jacket";
+
+interface SupplyMeta {
+  id: SupplyKey;
+  label: string;
+  unit: string;
+  initial: number;
+}
+
+const SUPPLIES: Record<SupplyKey, SupplyMeta> = {
+  water: { id: "water", label: "Nước uống", unit: "thùng", initial: 0 },
+  medicine: { id: "medicine", label: "Thuốc men", unit: "hộp", initial: 0 },
+  rice: { id: "rice", label: "Lúa gạo/muối", unit: "bao", initial: 0 },
+  food: { id: "food", label: "Thực phẩm/mì", unit: "thùng", initial: 0 },
+  life_jacket: { id: "life_jacket", label: "Áo phao", unit: "cái", initial: 0 },
+};
+
+// Dùng khi cần render danh sách form chọn/nhập số lượng (map / select)
+const SUPPLIES_LIST: SupplyMeta[] = Object.values(SUPPLIES);
+
 // ── Helper phòng vệ dữ liệu an toàn ───────────────────────────────────────
 const toSafeString = (val: any, fallback = ""): string => {
   if (val === null || val === undefined) return fallback;
@@ -55,17 +90,17 @@ const toSafeDateString = (val: any, includeTime = false): string => {
     if (isNaN(d.getTime())) return "N/A";
     return includeTime
       ? d.toLocaleString("vi-VN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-        })
+        hour: "2-digit",
+        minute: "2-digit",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      })
       : d.toLocaleDateString("vi-VN", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-        });
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      });
   } catch {
     return "N/A";
   }
@@ -137,12 +172,18 @@ function TeamDetailModalContent({
   const [teamData, setTeamData] = useState<any>(initialTeam || null);
   const [resourceData, setResourceData] = useState<any>(null);
   const [activeMission, setActiveMission] = useState<any>(null);
-  const [, setZonesList] = useState<any[]>([]);
+  const [zonesList, setZonesList] = useState<any[]>([]);
 
   // Lịch sử nhiệm vụ
   const [history, setHistory] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+
+  // Lịch sử dấu hiệu bất thường & khóa tài khoản
+  const [anomalyLogs, setAnomalyLogs] = useState<any[]>([]);
+  const [banReason, setBanReason] = useState("");
+  const [showBanBox, setShowBanBox] = useState(false);
+  const [banSubmitting, setBanSubmitting] = useState(false);
 
   // Copy feedback
   const [copiedPhone, setCopiedPhone] = useState(false);
@@ -158,33 +199,37 @@ function TeamDetailModalContent({
     if (!targetId) return;
     setLoading(true);
     try {
-      const [rescuersRes, resourcesRes, missionsRes, zonesRes] = await Promise.all([
+      const [rescuersRes, resourcesRes, missionsRes, zonesRes, anomaliesRes] = await Promise.all([
         api.rescuers.getAll().catch(() => ({ data: [] })),
         api.resources.getAll().catch(() => ({ data: [] })),
         api.missions.getAll().catch(() => ({ data: [] })),
         api.zones.getAll().catch(() => ({ data: [] })),
+        api.anomalies.getAll({ rescuer_id: targetId }).catch(() => ({ data: { results: [] } })),
       ]);
+
+      const fetchedAnomalies = Array.isArray(anomaliesRes?.data?.results) ? anomaliesRes.data.results : [];
+      setAnomalyLogs(fetchedAnomalies);
 
       const rescuers = Array.isArray(rescuersRes?.data?.results)
         ? rescuersRes.data.results
         : Array.isArray(rescuersRes?.data)
-        ? rescuersRes.data
-        : [];
+          ? rescuersRes.data
+          : [];
       const resources = Array.isArray(resourcesRes?.data?.results)
         ? resourcesRes.data.results
         : Array.isArray(resourcesRes?.data)
-        ? resourcesRes.data
-        : [];
+          ? resourcesRes.data
+          : [];
       const missions = Array.isArray(missionsRes?.data?.results)
         ? missionsRes.data.results
         : Array.isArray(missionsRes?.data)
-        ? missionsRes.data
-        : [];
+          ? missionsRes.data
+          : [];
       const zones = Array.isArray(zonesRes?.data?.results)
         ? zonesRes.data.results
         : Array.isArray(zonesRes?.data)
-        ? zonesRes.data
-        : [];
+          ? zonesRes.data
+          : [];
 
       setZonesList(zones);
 
@@ -196,8 +241,10 @@ function TeamDetailModalContent({
           (r.user && String(r.user) === targetId)
       );
 
-      // Nếu đã có initialTeam và có profile thì gộp lại
-      const mergedTeam = foundRescuer || initialTeam || { id: targetId };
+      // Nếu đã có initialTeam và có profile thì gộp lại (giữ lại computed nếu có)
+      const mergedTeam = foundRescuer
+        ? { ...(initialTeam || {}), ...foundRescuer, computed: initialTeam?.computed }
+        : initialTeam || { id: targetId };
       setTeamData(mergedTeam);
 
       // Tìm Resource tương ứng
@@ -255,8 +302,8 @@ function TeamDetailModalContent({
           const list = Array.isArray(data)
             ? data
             : Array.isArray(data?.results)
-            ? data.results
-            : [];
+              ? data.results
+              : [];
           setHistory(list);
           setHistoryLoaded(true);
         })
@@ -323,13 +370,63 @@ function TeamDetailModalContent({
   const assignedZoneId =
     typeof rawAssignedZoneId === "object" ? rawAssignedZoneId?.id : rawAssignedZoneId;
 
-  // Vùng hiện tại
-  const rawCurrentZone = computed?.currentZone?.name || computed?.currentZone;
+  // Vùng hiện tại (tự tính từ zonesList + GPS, fallback về computed.currentZone)
+  let computedCurrentZone: any = computed?.currentZone || null;
+  let computedMinDistance = Number(computed?.minDistance);
+
+  if (hasGps && zonesList.length > 0) {
+    let closest: any = null;
+    let bestDist = Infinity;
+    zonesList.forEach((z: any) => {
+      const zLat = parseFloat(z.location_lat);
+      const zLng = parseFloat(z.location_lng);
+      if (!isNaN(zLat) && !isNaN(zLng)) {
+        const dist = calculateDistanceKm(rawLat, rawLng, zLat, zLng);
+        if (dist < bestDist) {
+          bestDist = dist;
+          closest = z;
+        }
+      }
+    });
+    if (closest) {
+      const zoneRadiusKm = Math.max(3, (Number(closest.radius_meters) || 0) / 1000);
+      computedCurrentZone = bestDist <= zoneRadiusKm ? closest : null;
+      computedMinDistance = bestDist;
+    }
+  }
+
+  const rawCurrentZone = computedCurrentZone?.name || computedCurrentZone;
   const currentZoneName = toSafeString(rawCurrentZone, "");
-  const minDistance = Number(computed?.minDistance);
+  const minDistance = computedMinDistance;
 
   // Cảnh báo an toàn
   const anomalies: any[] = Array.isArray(computed?.anomalies) ? computed.anomalies : [];
+
+  const handleResolveAnomaly = async (anomalyId: string) => {
+    try {
+      await api.anomalies.resolve(anomalyId, "Admin đã xác minh trên chi tiết đội");
+      setAnomalyLogs((prev) =>
+        prev.map((a) => (a.id === anomalyId ? { ...a, is_resolved: true } : a))
+      );
+    } catch (err) {
+      console.error("Lỗi xác minh bất thường:", err);
+    }
+  };
+
+  const handleBanAccount = async () => {
+    if (!targetId || !banReason.trim()) return;
+    setBanSubmitting(true);
+    try {
+      await api.accounts.ban(targetId, banReason.trim());
+      setTeamData((prev: any) => (prev ? { ...prev, is_active: false } : prev));
+      setShowBanBox(false);
+      setBanReason("");
+    } catch (err) {
+      console.error("Lỗi khóa tài khoản:", err);
+    } finally {
+      setBanSubmitting(false);
+    }
+  };
 
   const handleCopyPhone = () => {
     if (!phone) return;
@@ -428,22 +525,20 @@ function TeamDetailModalContent({
           <div className="flex gap-2 mt-5 border-t border-white/10 pt-3">
             <button
               onClick={() => setActiveTab("profile")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                activeTab === "profile"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "bg-white/5 hover:bg-white/10 text-slate-300"
-              }`}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${activeTab === "profile"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "bg-white/5 hover:bg-white/10 text-slate-300"
+                }`}
             >
               <Shield size={14} />
               <span>Hồ sơ & Năng lực Tác chiến</span>
             </button>
             <button
               onClick={() => setActiveTab("history")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                activeTab === "history"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "bg-white/5 hover:bg-white/10 text-slate-300"
-              }`}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${activeTab === "history"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "bg-white/5 hover:bg-white/10 text-slate-300"
+                }`}
             >
               <Clock size={14} />
               <span>Lịch sử Nhiệm vụ</span>
@@ -558,9 +653,8 @@ function TeamDetailModalContent({
 
                     <div className="flex justify-between items-center">
                       <span className="text-slate-400 font-semibold">Trực ban tác chiến:</span>
-                      <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${
-                        isOnDuty ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"
-                      }`}>
+                      <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${isOnDuty ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"
+                        }`}>
                         {isOnDuty ? "🟢 Đang trong ca trực" : "⚪ Nghỉ ca"}
                       </span>
                     </div>
@@ -617,20 +711,27 @@ function TeamDetailModalContent({
                           if (typeof supplies === "string") return supplies;
                           if (Array.isArray(supplies)) {
                             return supplies
-                              .map((s: any) =>
-                                typeof s === "object"
-                                  ? s.name || s.item || s.title || JSON.stringify(s)
-                                  : String(s)
-                              )
+                              .map((s: any) => {
+                                if (typeof s === "object" && s !== null) {
+                                  if (s.label && s.quantity !== undefined) {
+                                    return `${s.label}: ${s.quantity}${s.unit ? ` ${s.unit}` : ""}`;
+                                  }
+                                  return s.name || s.item || s.title || JSON.stringify(s);
+                                }
+                                const meta = SUPPLIES[s as SupplyKey];
+                                return meta ? meta.label : String(s);
+                              })
                               .join(", ");
                           }
                           if (typeof supplies === "object") {
-                            return Object.entries(supplies)
-                              .map(
-                                ([k, v]) =>
-                                  `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`
-                              )
-                              .join(", ");
+                            const items = Object.entries(supplies)
+                              .filter(([, qty]) => typeof qty === "number" && qty > 0)
+                              .map(([key, qty]) => {
+                                const meta = SUPPLIES[key as SupplyKey];
+                                return meta ? `${meta.label}: ${qty} ${meta.unit}` : `${key}: ${qty}`;
+                              });
+
+                            return items.length > 0 ? items.join(", ") : "Chưa cập nhật danh mục vật tư chi tiết.";
                           }
                           return String(supplies);
                         })()}
@@ -639,26 +740,24 @@ function TeamDetailModalContent({
 
                     <div className="flex justify-between items-center pt-1">
                       <span className="text-slate-400 font-semibold">Thẩm định nguồn lực:</span>
-                      <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${
-                        resource?.verification_status === "VERIFIED"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : resource?.verification_status === "REJECTED"
+                      <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${resource?.verification_status === "VERIFIED"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : resource?.verification_status === "REJECTED"
                           ? "bg-red-100 text-red-700"
                           : "bg-amber-100 text-amber-700"
-                      }`}>
+                        }`}>
                         {resource?.verification_status === "VERIFIED"
                           ? "✓ Đã thẩm định đạt chuẩn"
                           : resource?.verification_status === "REJECTED"
-                          ? "✕ Chưa đạt thẩm định"
-                          : "Chờ thẩm định"}
+                            ? "✕ Chưa đạt thẩm định"
+                            : "Chờ thẩm định"}
                       </span>
                     </div>
 
                     <div className="flex justify-between items-center">
                       <span className="text-slate-400 font-semibold">Tình trạng sẵn sàng:</span>
-                      <span className={`font-bold ${
-                        resource?.is_available !== false ? "text-green-600" : "text-slate-500"
-                      }`}>
+                      <span className={`font-bold ${resource?.is_available !== false ? "text-green-600" : "text-slate-500"
+                        }`}>
                         {resource?.is_available !== false ? "Sẵn sàng xuất kích" : "Tạm ngưng / Bảo dưỡng"}
                       </span>
                     </div>
@@ -731,9 +830,8 @@ function TeamDetailModalContent({
 
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
                       <span className="text-slate-400 font-semibold">Tình trạng thực địa:</span>
-                      <span className={`font-bold ${
-                        computedStatus === "CẦN HỖ TRỢ" ? "text-red-600" : "text-emerald-600"
-                      }`}>
+                      <span className={`font-bold ${computedStatus === "CẦN HỖ TRỢ" ? "text-red-600" : "text-emerald-600"
+                        }`}>
                         {computedStatus === "CẦN HỖ TRỢ" ? "CẦN HỖ TRỢ KHẨN CẤP" : "Đang hoạt động ổn định"}
                       </span>
                     </div>
@@ -758,11 +856,10 @@ function TeamDetailModalContent({
 
                       <div className="flex justify-between items-center">
                         <span className="text-slate-400 font-semibold">Trạng thái:</span>
-                        <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${
-                          activeMission.status === "NEEDS_HELP"
-                            ? "bg-red-100 text-red-700 animate-pulse font-black"
-                            : "bg-blue-100 text-blue-800"
-                        }`}>
+                        <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${activeMission.status === "NEEDS_HELP"
+                          ? "bg-red-100 text-red-700 animate-pulse font-black"
+                          : "bg-blue-100 text-blue-800"
+                          }`}>
                           {activeMission.status === "NEEDS_HELP" ? "🚨 CẦN CHI VIỆN" : toSafeString(activeMission.status, "ĐANG TIẾN HÀNH")}
                         </span>
                       </div>
@@ -809,6 +906,111 @@ function TeamDetailModalContent({
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Lịch sử dấu hiệu bất thường & Bằng chứng (Hỗ trợ Admin xác minh) */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2 text-slate-800 font-black text-xs uppercase tracking-wider">
+                    <AlertTriangle size={16} className="text-red-500" />
+                    <span>Lịch sử Dấu hiệu Bất thường &amp; Bằng chứng ({anomalyLogs.length})</span>
+                  </div>
+                  {isActive && anomalyLogs.some((a) => !a.is_resolved) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowBanBox((v) => !v)}
+                      className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      Khóa tài khoản đội
+                    </button>
+                  )}
+                </div>
+
+                {showBanBox && (
+                  <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 space-y-2">
+                    <p className="text-xs font-bold text-red-800">Nhập lý do khóa tài khoản đội cứu hộ:</p>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={banReason}
+                        onChange={(e) => setBanReason(e.target.value)}
+                        placeholder="VD: Giả mạo GPS / Quá hạn xác nhận nhiệm vụ nhiều lần..."
+                        className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-red-300 bg-white focus:outline-none focus:ring-2 focus:ring-red-400"
+                      />
+                      <button
+                        type="button"
+                        disabled={banSubmitting || !banReason.trim()}
+                        onClick={handleBanAccount}
+                        className="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                      >
+                        {banSubmitting ? "Đang khóa..." : "Xác nhận khóa"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {anomalyLogs.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">
+                    Chưa ghi nhận dấu hiệu bất thường nào trong lịch sử backend.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                    {anomalyLogs.map((a) => (
+                      <div
+                        key={a.id}
+                        className={`p-3 rounded-xl border text-xs ${a.is_resolved
+                          ? "bg-slate-50 border-slate-200 opacity-75"
+                          : a.severity === "HIGH"
+                            ? "bg-red-50 border-red-200"
+                            : "bg-amber-50 border-amber-200"
+                          }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-black text-slate-800">
+                              {toSafeString(a.anomaly_type_display || a.anomaly_type)}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${a.severity === "HIGH"
+                                ? "bg-red-600 text-white"
+                                : a.severity === "MEDIUM"
+                                  ? "bg-amber-500 text-white"
+                                  : "bg-slate-600 text-white"
+                                }`}
+                            >
+                              {a.severity}
+                            </span>
+                            {a.is_resolved && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                                Đã xác minh
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-500">
+                            {toSafeDateString(a.created_at, true)}
+                          </span>
+                        </div>
+                        <p className="text-slate-700 mt-1 leading-relaxed">{toSafeString(a.description)}</p>
+                        {a.evidence && Object.keys(a.evidence).length > 0 && (
+                          <div className="mt-1.5 text-[11px] text-slate-600 font-mono bg-white/70 px-2.5 py-1.5 rounded-lg border border-slate-200/70 break-all">
+                            Bằng chứng: {JSON.stringify(a.evidence)}
+                          </div>
+                        )}
+                        {!a.is_resolved && (
+                          <div className="mt-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleResolveAnomaly(a.id)}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+                            >
+                              Đánh dấu đã xác minh
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           ) : (
@@ -869,13 +1071,12 @@ function TeamDetailModalContent({
                             <td className="p-3.5 text-slate-600">{toSafeString(item.role, "Cứu hộ")}</td>
                             <td className="p-3.5">
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  isComplete
-                                    ? "bg-green-100 text-green-700"
-                                    : isCancelled
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${isComplete
+                                  ? "bg-green-100 text-green-700"
+                                  : isCancelled
                                     ? "bg-slate-100 text-slate-600"
                                     : "bg-blue-100 text-blue-700"
-                                }`}
+                                  }`}
                               >
                                 {toSafeString(item.status, "ĐANG XỬ LÝ")}
                               </span>
@@ -884,8 +1085,8 @@ function TeamDetailModalContent({
                               {item.completed_at
                                 ? `Hoàn thành: ${toSafeDateString(item.completed_at, true)}`
                                 : item.joined_at
-                                ? `Bắt đầu: ${toSafeDateString(item.joined_at, true)}`
-                                : "N/A"}
+                                  ? `Bắt đầu: ${toSafeDateString(item.joined_at, true)}`
+                                  : "N/A"}
                             </td>
                           </tr>
                         );

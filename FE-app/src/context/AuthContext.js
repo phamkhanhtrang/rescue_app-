@@ -21,7 +21,7 @@ const SECURE_KEYS = {
   BLE_KEYS: 'gp_ble_keys_v1',
 };
 
-const ALL_ASYNC_KEYS = ['userToken', 'refreshToken', 'userData', 'userRole', SECURE_KEYS.OFFLINE_META, SECURE_KEYS.BLE_KEYS];
+const ALL_ASYNC_KEYS = ['userToken', 'refreshToken', 'userData', 'userRole', 'guardian_sos_records_v1', SECURE_KEYS.OFFLINE_META, SECURE_KEYS.BLE_KEYS];
 
 async function setSecureItem(key, value) {
   if (Platform.OS !== 'web') {

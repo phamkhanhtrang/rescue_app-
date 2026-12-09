@@ -292,9 +292,24 @@ export default function Account() {
                         {u.email && <span className="block text-slate-400">{u.email}</span>}
                       </td>
                       <td className="p-3.5">
-                        <span className={`badge border text-[11px] ${sConfig.badge}`}>
-                          {sConfig.label}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`badge border text-[11px] ${sConfig.badge}`}>
+                            {sConfig.label}
+                          </span>
+                          {Number(u.fake_sos_count || 0) > 0 && (
+                            <span
+                              className={`badge border text-[11px] ${
+                                u.fake_sos_count >= 4
+                                  ? "bg-rose-100 text-rose-800 border-rose-300"
+                                  : u.fake_sos_count >= 3
+                                    ? "bg-orange-100 text-orange-800 border-orange-300"
+                                    : "bg-amber-50 text-amber-700 border-amber-200"
+                              }`}
+                            >
+                              ⚠️ {u.fake_sos_count} SOS giả
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-3.5 pr-5 text-right">
                         <button
@@ -510,6 +525,48 @@ export default function Account() {
                             </button>
                           </div>
                         </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Fake SOS Details for Admin */}
+                  {selected?.role === "CITIZEN" && (
+                    <div className="border-t border-slate-100 pt-3">
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="text-xs font-bold text-slate-700">
+                          Lịch sử SOS bị đánh dấu tin giả ({selected.fake_sos_count || 0} lần)
+                        </h3>
+                        {Number(selected.fake_sos_count || 0) >= 3 && (
+                          <span className="badge border text-[10px] bg-rose-50 text-rose-700 border-rose-200">
+                            {selected.fake_sos_count >= 4 ? "Đã đạt ngưỡng khóa (≥4 lần)" : "Đang gắn cảnh báo (≥3 lần)"}
+                          </span>
+                        )}
+                      </div>
+                      {selected.fake_sos_list?.length ? (
+                        <div className="space-y-2 max-h-48 overflow-y-auto">
+                          {selected.fake_sos_list.map((s: any) => (
+                            <div
+                              key={s.id}
+                              className="p-2.5 rounded-lg bg-rose-50/60 border border-rose-200 text-xs space-y-1"
+                            >
+                              <div className="flex items-center justify-between text-[11px] text-rose-800 font-semibold">
+                                <span>
+                                  SOS #{String(s.id).slice(0, 8)} · {s.emergency_type || "RESCUE"} ({s.people_count || 1} người)
+                                </span>
+                                <span className="text-slate-500 font-normal">
+                                  {new Date(s.sent_at).toLocaleString("vi-VN")}
+                                </span>
+                              </div>
+                              {s.address && <p className="text-slate-600">📍 {s.address}</p>}
+                              {s.note && <p className="text-slate-700 bg-white/80 p-1.5 rounded border border-rose-100">{s.note}</p>}
+                              {s.verify_reason && (
+                                <p className="text-rose-700 font-medium">Lý do đánh dấu giả: {s.verify_reason}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-400">Chưa có SOS nào bị đánh dấu là tin giả.</p>
                       )}
                     </div>
                   )}

@@ -23,7 +23,7 @@ def team_check(request, mission):
 
 def mission_data(m):
     data = dict(MissionSerializer(m).data)
-    data['sos'] = [sos_data(s) for s in m.assigned_sos.all()]
+    data['sos'] = [sos_data(s, show_fake_warning=True) for s in m.assigned_sos.all()]
     data['events'] = list(m.events.values('id', 'message', 'created_at'))
     data['support_requests'] = list(m.support_requests.values('id', 'resource_type', 'quantity', 'note', 'status'))
     data['supporting_requests'] = list(m.supporting_requests.values('id', 'resource_type', 'quantity', 'note', 'status'))
@@ -31,7 +31,7 @@ def mission_data(m):
     if m.supporting_requests.exists():
         primary_ids = m.supporting_requests.values_list('mission_id', flat=True)
         support_targets = SOSSignal.objects.filter(assigned_mission_id__in=primary_ids, status__in=OPEN)
-    data['support_target_sos'] = [sos_data(s) for s in support_targets]
+    data['support_target_sos'] = [sos_data(s, show_fake_warning=True) for s in support_targets]
     data['allocated_staff'] = m.allocated_staff
     data['allocated_vehicles'] = m.allocated_vehicles
     data['outcome_note'] = m.outcome_note
@@ -43,6 +43,8 @@ def log(m, user, message):
 
 
 def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=None):
+    from .anomalies import reclaim_timed_out_missions
+    reclaim_timed_out_missions()
     # Consistent ordering: team -> zone -> requests. Team row protects cross-zone races.
     team = get_object_or_404(User.objects.select_for_update(), pk=target_id, role='RESCUER', is_active=True)
     if not admin(request.user) and team.pk != request.user.pk:
@@ -116,6 +118,7 @@ def _detail(request, pk, forced_action=None):
         if action in ['leave', 'decline']:
             if m.status not in BUSY or not note:
                 raise ValidationError('Cần nhiệm vụ đang mở và lý do bàn giao/từ chối.')
+            previous_status = m.status
             for sos in m.assigned_sos.select_for_update().filter(status__in=OPEN):
                 sos.assigned_mission = None
                 sos.status = 'PENDING'
@@ -124,6 +127,8 @@ def _detail(request, pk, forced_action=None):
             m.status = 'CANCELLED'
             m.completed_at = timezone.now()
             m.outcome_note = note
+            from .anomalies import log_abandoned_mission
+            log_abandoned_mission(m, previous_status, note)
             # A withdrawing support team releases the request for another team.
             for support in m.supporting_requests.select_for_update().filter(status='ACCEPTED'):
                 support.status = 'OPEN' if support.mission.status in BUSY else 'CLOSED'

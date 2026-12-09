@@ -231,7 +231,7 @@ export default function Page() {
                       />
                       <Circle
                         center={zoneCenter}
-                        radius={1000}
+                        radius={Number(zone.radius_meters || zone.radius) || 300}
                         pathOptions={{
                           color: zone.severity === 'CRITICAL' ? '#dc2626' : '#2563eb',
                           fillColor: zone.severity === 'CRITICAL' ? '#fee2e2' : '#dbeafe',

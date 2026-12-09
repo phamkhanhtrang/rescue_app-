@@ -16,6 +16,28 @@ class SOSSignalSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     assigned_rescuer_name = serializers.CharField(source='assigned_mission.rescuer.full_name', read_only=True, default=None)
     assigned_mission_status = serializers.CharField(source='assigned_mission.status', read_only=True, default=None)
+    citizen_fake_sos_count = serializers.SerializerMethodField()
+    fake_sos_warning = serializers.SerializerMethodField()
+
+    def _fake_count(self, obj):
+        if not self.context.get('show_fake_warning', False) or not obj.citizen_id:
+            return 0
+        cached = getattr(obj, '_citizen_fake_sos_count', None)
+        if cached is not None:
+            return cached
+        val = SOSSignal.objects.filter(citizen_id=obj.citizen_id, verification_status='INCORRECT').count()
+        obj._citizen_fake_sos_count = val
+        return val
+
+    def get_citizen_fake_sos_count(self, obj):
+        return self._fake_count(obj)
+
+    def get_fake_sos_warning(self, obj):
+        count = self._fake_count(obj)
+        if count < 3:
+            return None
+        name = obj.contact_name or (obj.citizen.full_name if obj.citizen_id else '') or 'người dân này'
+        return f'Hãy cẩn thận SOS của {name} vì có dấu hiệu tin giả ({count} lần bị xác nhận giả).'
 
     def validate_emergency_type(self, value):
         if value is None or value == '':
@@ -38,6 +60,7 @@ class SOSSignalSerializer(serializers.ModelSerializer):
             'contact_name', 'contact_phone', 'address', 'location_source',
             'verification_status', 'assigned_mission', 'assigned_rescuer_name', 'assigned_mission_status',
             'supplies_needed', 'supplies_delivered', 'ai_analysis',
+            'citizen_fake_sos_count', 'fake_sos_warning',
             'sent_at', 'images',
         ]
         read_only_fields = ['id', 'sent_at', 'ai_analysis']
@@ -72,6 +95,28 @@ class SOSSignalListSerializer(serializers.ModelSerializer):
     zone_name = serializers.ReadOnlyField(source='zone.name')
     assigned_rescuer_name = serializers.CharField(source='assigned_mission.rescuer.full_name', read_only=True, default=None)
     assigned_mission_status = serializers.CharField(source='assigned_mission.status', read_only=True, default=None)
+    citizen_fake_sos_count = serializers.SerializerMethodField()
+    fake_sos_warning = serializers.SerializerMethodField()
+
+    def _fake_count(self, obj):
+        if not self.context.get('show_fake_warning', False) or not obj.citizen_id:
+            return 0
+        cached = getattr(obj, '_citizen_fake_sos_count', None)
+        if cached is not None:
+            return cached
+        val = SOSSignal.objects.filter(citizen_id=obj.citizen_id, verification_status='INCORRECT').count()
+        obj._citizen_fake_sos_count = val
+        return val
+
+    def get_citizen_fake_sos_count(self, obj):
+        return self._fake_count(obj)
+
+    def get_fake_sos_warning(self, obj):
+        count = self._fake_count(obj)
+        if count < 3:
+            return None
+        name = obj.contact_name or (obj.citizen.full_name if obj.citizen_id else '') or 'người dân này'
+        return f'Hãy cẩn thận SOS của {name} vì có dấu hiệu tin giả ({count} lần bị xác nhận giả).'
 
     class Meta:
         model = SOSSignal
@@ -83,6 +128,7 @@ class SOSSignalListSerializer(serializers.ModelSerializer):
             'contact_name', 'contact_phone', 'address', 'location_source',
             'verification_status', 'assigned_mission', 'assigned_rescuer_name', 'assigned_mission_status',
             'supplies_needed', 'supplies_delivered', 'ai_analysis',
+            'citizen_fake_sos_count', 'fake_sos_warning',
         ]
 
     def get_fields(self):
@@ -100,7 +146,7 @@ class ZoneSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'sector_code',
             'status', 'severity', 'incident_type', 'description',
-            'location_lat', 'location_lng',
+            'location_lat', 'location_lng', 'radius_meters',
             'people_affected', 'rescuers_needed',
             'ai_priority_score', 'created_at', 'updated_at',
             'sos_count',
@@ -120,7 +166,7 @@ class ZoneListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'sector_code',
             'status', 'severity', 'incident_type',
-            'location_lat', 'location_lng',
+            'location_lat', 'location_lng', 'radius_meters',
             'people_affected', 'rescuers_needed',
             'ai_priority_score', 'created_at', 'updated_at', 'sos_count',
         ]

@@ -218,38 +218,38 @@ const RescuerAlertsScreen = ({ navigation }) => {
                 <Text style={styles.emptyText}>Hiện không có cảnh báo khẩn cấp nào từ Ban Chỉ Huy.</Text>
               </View>
             ) : urgentAlerts
-                .filter(a => !a.title?.includes('1112122323') && !a.title?.includes('OANTOAN'))
-                .map(alertItem => (
-              <View key={alertItem.id} style={styles.urgentCard}>
-                <View style={styles.urgentHeader}>
-                  <View style={styles.badgeRow}>
-                    <View style={styles.alertTag}>
-                      <Text style={styles.alertTagText}>KHẨN CẤP</Text>
+              .filter(a => !a.title?.includes('1112122323') && !a.title?.includes('OANTOAN'))
+              .map(alertItem => (
+                <View key={alertItem.id} style={styles.urgentCard}>
+                  <View style={styles.urgentHeader}>
+                    <View style={styles.badgeRow}>
+                      <View style={styles.alertTag}>
+                        <Text style={styles.alertTagText}>KHẨN CẤP</Text>
+                      </View>
+                      <View style={styles.zoneTag}>
+                        <Text style={styles.zoneTagText}>{alertItem.zone_name || 'Toàn địa bàn'}</Text>
+                      </View>
                     </View>
-                    <View style={styles.zoneTag}>
-                      <Text style={styles.zoneTagText}>{alertItem.zone_name || 'Toàn địa bàn'}</Text>
-                    </View>
+                    <Text style={styles.urgentTime}>{timeAgo(alertItem.created_at)}</Text>
                   </View>
-                  <Text style={styles.urgentTime}>{timeAgo(alertItem.created_at)}</Text>
-                </View>
 
-                <Text style={styles.urgentTitle}>{alertItem.title}</Text>
-                <Text style={styles.urgentDesc}>{alertItem.description}</Text>
+                  <Text style={styles.urgentTitle}>{alertItem.title}</Text>
+                  <Text style={styles.urgentDesc}>{alertItem.description}</Text>
 
-                <View style={styles.urgentFooter}>
-                  <Text style={styles.readStatusText}>
-                    {alertItem.is_read ? '✓ Đã ghi nhận' : '● Tin mới chưa xem'}
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.urgentAction}
-                    onPress={() => navigation.navigate('AlertDetail', { alertId: alertItem.id })}
-                  >
-                    <Text style={styles.urgentActionText}>XEM CHI TIẾT</Text>
-                    <MaterialCommunityIcons name="arrow-right" size={14} color="#FFF" />
-                  </TouchableOpacity>
+                  <View style={styles.urgentFooter}>
+                    <Text style={styles.readStatusText}>
+                      {alertItem.is_read ? '✓ Đã ghi nhận' : '● Tin mới chưa xem'}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.urgentAction}
+                      onPress={() => navigation.navigate('AlertDetail', { alertId: alertItem.id })}
+                    >
+                      <Text style={styles.urgentActionText}>XEM CHI TIẾT</Text>
+                      <MaterialCommunityIcons name="arrow-right" size={14} color="#FFF" />
+                    </TouchableOpacity>
+                  </View>
                 </View>
-              </View>
-            ))}
+              ))}
           </>
         )}
 

@@ -223,12 +223,13 @@ export default function FollowTheRescueTeamPage() {
     loadPending.current = true;
     if (isManual) setIsRefreshing(true);
     try {
-      const [rescuersRes, zonesRes, missionsRes, sosRes, resourcesRes] = await Promise.all([
+      const [rescuersRes, zonesRes, missionsRes, sosRes, resourcesRes, anomaliesRes] = await Promise.all([
         api.rescuers.getAll(),
         api.zones.getAll(),
         api.missions.getAll(),
         api.sos.getAll(),
         api.resources.getAll().catch(() => ({ data: { results: [] } })),
+        api.anomalies.getAll({ is_resolved: "false" }).catch(() => ({ data: { results: [] } })),
       ]);
       if (!mounted.current) return;
 
@@ -237,6 +238,7 @@ export default function FollowTheRescueTeamPage() {
       const fetchedMissions = missionsRes.data?.results || missionsRes.data || [];
       const fetchedSos = sosRes.data?.results || sosRes.data || [];
       const fetchedResources = resourcesRes.data?.results || resourcesRes.data || [];
+      const fetchedAnomalies = anomaliesRes.data?.results || anomaliesRes.data || [];
 
       setZones(fetchedZones);
       setMissions(fetchedMissions);
@@ -289,8 +291,9 @@ export default function FollowTheRescueTeamPage() {
           });
         }
 
-        // Đang trong phạm vi vùng (bán kính <= 3km)
-        const isInZone = hasGps && minDistance <= 3 && closestZone !== null;
+        // Đang trong phạm vi vùng (bán kính tối thiểu 3km hoặc theo radius_meters của vùng)
+        const zoneRadiusKm = Math.max(3, (Number(closestZone?.radius_meters) || 0) / 1000);
+        const isInZone = hasGps && minDistance <= zoneRadiusKm && closestZone !== null;
         const currentZone = isInZone ? closestZone : null;
         const assignedZoneName = activeMission ? activeMission.zone_name : null;
         const assignedZoneId = activeMission ? (typeof activeMission.zone === "object" ? activeMission.zone?.id : activeMission.zone) : null;
@@ -375,6 +378,31 @@ export default function FollowTheRescueTeamPage() {
           });
         }
 
+        // 4. Dấu hiệu bất thường từ Backend (lưu lịch sử & bằng chứng)
+        const backendAnomalies = fetchedAnomalies.filter((a: any) => String(a.rescuer_id) === String(team.id));
+        const ANOMALY_BADGES: Record<string, string> = {
+          GPS_SPOOF: "NGHI VẤN GPS",
+          WRONG_ZONE: "SAI VÙNG",
+          ABANDONED_MISSION: "BỎ NHIỆM VỤ",
+          ACCEPTANCE_TIMEOUT: "QUÁ HẠN NHẬN NV",
+          LOW_ACCEPTANCE: "ÍT XÁC NHẬN NV",
+        };
+        backendAnomalies.forEach((a: any) => {
+          const badge = ANOMALY_BADGES[a.anomaly_type] || a.anomaly_type;
+          if (!teamAnomalies.includes(badge)) {
+            teamAnomalies.push(badge);
+          }
+          if (a.severity === "HIGH" || a.severity === "MEDIUM") {
+            detectedAnomalies.push({
+              id: `backend-${a.id}`,
+              type: a.severity === "HIGH" ? "danger" : "warning",
+              title: `${badge}: ${profile.unit_name || team.full_name}`,
+              desc: a.description,
+              teamId: team.id,
+            });
+          }
+        });
+
         // Gắn tài nguyên (nếu có)
         const teamResource = fetchedResources.find(
           (r: any) => r.rescuer === team.id || r.rescuer?.id === team.id
@@ -449,7 +477,7 @@ export default function FollowTheRescueTeamPage() {
   useEffect(() => {
     mounted.current = true;
     fetchRescuers();
-    const interval = setInterval(() => { if (!document.hidden) fetchRescuers(); }, 20000);
+    const interval = setInterval(() => { if (!document.hidden) fetchRescuers(); }, 20000); // tần sất cập nhật
     return () => { mounted.current = false; clearInterval(interval); };
   }, [fetchRescuers]);
 
@@ -873,7 +901,7 @@ export default function FollowTheRescueTeamPage() {
                     <Circle
                       key={`zone-${z.id}`}
                       center={[lat, lng]}
-                      radius={2500} // Bán kính 2.5km
+                      radius={Number(z.radius_meters || z.radius) || 300}
                       pathOptions={{
                         color: strokeColor,
                         fillColor: strokeColor,
@@ -1302,6 +1330,92 @@ export default function FollowTheRescueTeamPage() {
   );
 }
 
+// Cache địa chỉ reverse-geocode từ tọa độ GPS để tránh gọi trùng khi danh sách tự refresh
+const gpsAddressCache = new Map<string, string>();
+const gpsInFlight = new Map<string, Promise<string>>();
+
+function formatBigDataCloudAddress(data: any): string {
+  const parts = [
+    data?.locality,
+    data?.city,
+    data?.principalSubdivision,
+  ]
+    .filter(Boolean)
+    .map((value) => String(value).trim());
+
+  const unique = [...new Set(parts)];
+
+  return unique.join(", ");
+}
+
+// Hàng đợi tuần tự cho Nominatim (tối đa ~1 req/s theo policy, tránh lỗi 429 khi nhiều đội cùng lúc)
+let nominatimQueue: Promise<any> = Promise.resolve();
+function fetchNominatimSequential(lat: number, lng: number): Promise<string> {
+  const task = nominatimQueue.then(async () => {
+    await new Promise((r) => setTimeout(r, 1100));
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=jsonv2&accept-language=vi`
+    );
+    if (!res.ok) return "";
+    const data = await res.json();
+    const addr = data?.address || {};
+    const parts = [
+      [addr.house_number, addr.road].filter(Boolean).join(" "),
+      addr.suburb || addr.quarter || addr.village || addr.town,
+      addr.city_district || addr.district || addr.county,
+      addr.city || addr.state,
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(", ") : data?.display_name || "";
+  });
+  nominatimQueue = task.catch(() => "");
+  return task;
+}
+
+function resolveGpsAddress(lat: number, lng: number): Promise<string> {
+  const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const cached = gpsAddressCache.get(key);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = gpsInFlight.get(key);
+  if (pending) return pending;
+
+  const req = (async () => {
+    try {
+      // Ưu tiên BigDataCloud client reverse-geocode (CORS đầy đủ, không chặn nhiều req song song)
+      const res = await fetch(
+        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=vi`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const formatted = formatBigDataCloudAddress(data);
+        if (formatted) {
+          gpsAddressCache.set(key, formatted);
+          return formatted;
+        }
+      }
+    } catch {
+      // Fallback sang Nominatim tuần tự bên dưới
+    }
+
+    try {
+      const nomAddr = await fetchNominatimSequential(lat, lng);
+      if (nomAddr) {
+        gpsAddressCache.set(key, nomAddr);
+        return nomAddr;
+      }
+    } catch {
+      // Bỏ qua nếu offline
+    }
+
+    return `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+  })().finally(() => {
+    gpsInFlight.delete(key);
+  });
+
+  gpsInFlight.set(key, req);
+  return req;
+}
+
 // ── COMPONENT THẺ TỪNG ĐỘI CỨU TRỢ (TeamCard) ─────────────────────────
 interface TeamCardProps {
   team: any;
@@ -1319,6 +1433,21 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
   const [history, setHistory] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [gpsAddress, setGpsAddress] = useState<string>("");
+
+  useEffect(() => {
+    if (!computed.hasGps || computed.lat === null || computed.lng === null) {
+      setGpsAddress("");
+      return;
+    }
+    let cancelled = false;
+    resolveGpsAddress(computed.lat, computed.lng).then((addr) => {
+      if (!cancelled) setGpsAddress(addr);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [computed.hasGps, computed.lat, computed.lng]);
 
   const fetchHistory = async () => {
     setHistoryLoading(true);
@@ -1446,7 +1575,11 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
             )}
             <p className="text-[11px] text-slate-500 mt-1 flex items-start gap-1 leading-snug">
               <MapPin size={11} className="text-slate-400 shrink-0 mt-0.5" />
-              <span>{team.address || "Chưa cập nhật địa chỉ"}</span>
+              <span>
+                {computed.hasGps
+                  ? gpsAddress || "Đang xác định địa chỉ từ GPS..."
+                  : "Chưa có vị trí GPS"}
+              </span>
             </p>
           </div>
 

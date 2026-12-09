@@ -34,6 +34,13 @@ class Alert(models.Model):
     source = models.CharField(max_length=15, choices=SOURCE_CHOICES, default='SYSTEM', verbose_name='Nguồn phát tin')
     message_type = models.CharField(max_length=12, choices=(('EMERGENCY', 'Khẩn cấp'), ('BROADCAST', 'Chỉ đạo')), blank=True, default='')
     audience = models.CharField(max_length=10, choices=(('ALL', 'Tất cả'), ('CITIZEN', 'Người dân'), ('RESCUER', 'Cứu hộ')), default='ALL')
+    recipient_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True, blank=True,
+        related_name='personal_alerts',
+        verbose_name='Người nhận riêng',
+    )
     expires_at = models.DateTimeField(null=True, blank=True)
     publication = models.PositiveIntegerField(default=1)
     published_at = models.DateTimeField(default=timezone.now)

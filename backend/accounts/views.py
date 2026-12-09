@@ -84,6 +84,8 @@ def me(request):
 
 @api_view(['GET'])
 def profile_list(request):
+    from reporting.anomalies import reclaim_timed_out_missions
+    reclaim_timed_out_missions()
     if not admin(request.user):
         # Operational directory excludes private citizen/identity/medical information.
         if not request.user.is_authenticated or not request.user.is_active or request.query_params.get('role', '').upper() != 'RESCUER':
@@ -98,7 +100,9 @@ def profile_list(request):
                                  'current_lng': u.rescuer_profile.current_lng if u.rescuer_profile.is_on_duty else None,
                                  'is_on_duty': u.rescuer_profile.is_on_duty}}
             for u in users if hasattr(u, 'rescuer_profile')]})
-    users = User.objects.select_related('citizen_profile', 'rescuer_profile').order_by('-created_at')
+    users = User.objects.select_related('citizen_profile', 'rescuer_profile').annotate(
+        _fake_sos_count=Count('sos_signals', filter=Q(sos_signals__verification_status='INCORRECT'), distinct=True)
+    ).order_by('-created_at')
     role = request.query_params.get('role', '').upper()
     if role:
         users = users.filter(role=role)
@@ -215,6 +219,26 @@ def profile_detail(request, pk):
         data = ProfileSerializer(profile).data
         if admin(request.user):
             data['history'] = list(profile.account_events.order_by('-created_at').values('action', 'reason', 'created_at', 'actor__full_name')[:50])
+            from rescue_operations.models import SOSSignal
+            fake_signals = SOSSignal.objects.filter(
+                citizen=profile, verification_status='INCORRECT'
+            ).prefetch_related('events').order_by('-sent_at')[:50]
+            data['fake_sos_list'] = [
+                {
+                    'id': str(s.pk),
+                    'sent_at': s.sent_at,
+                    'emergency_type': s.emergency_type,
+                    'people_count': s.people_count,
+                    'address': s.address,
+                    'note': s.note,
+                    'status': s.status,
+                    'verify_reason': next(
+                        (e.message for e in reversed(list(s.events.all())) if e.kind == 'VERIFY'),
+                        '',
+                    ),
+                }
+                for s in fake_signals
+            ]
         return Response(data)
     if any(key in request.data for key in ['role', 'is_active', 'is_staff', 'is_superuser', 'account_reason', 'session_version']):
         return Response({'error': 'Dùng thao tác duyệt/khóa riêng; không đổi quyền trong hồ sơ.'}, status=403)
@@ -285,8 +309,12 @@ def rescuer_update_location(request, user_id):
             raise ValueError()
     except (InvalidOperation, ValueError, TypeError):
         return Response({'error': 'Tọa độ không hợp lệ.'}, status=400)
-    profile.current_lat, profile.current_lng = lat, lng
-    profile.save(update_fields=['current_lat', 'current_lng'])
+    from django.utils import timezone
+    from reporting.anomalies import check_gps_anomalies
+    now = timezone.now()
+    check_gps_anomalies(profile, lat, lng, now=now)
+    profile.current_lat, profile.current_lng, profile.location_updated_at = lat, lng, now
+    profile.save(update_fields=['current_lat', 'current_lng', 'location_updated_at'])
     return Response({'message': 'Cập nhật vị trí thành công.', 'current_lat': lat, 'current_lng': lng})
 
 

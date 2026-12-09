@@ -1,5 +1,7 @@
 from rest_framework import serializers
 from .models import Mission, Resource
+from .models import SUPPLIES_META
+
 
 
 class MissionSerializer(serializers.ModelSerializer):
@@ -63,42 +65,86 @@ class MissionSerializer(serializers.ModelSerializer):
         rp = self._get_profile(obj)
         return float(rp.current_lng) if rp and rp.current_lng is not None else None
 
-
+ALLOWED_SPECIALTIES = ['RESCUE', 'MEDICAL', 'FOOD', 'LOGISTICS', 'COMMAND']
+MAX_SUPPLY_QUANTITY = 100000
 class ResourceSerializer(serializers.ModelSerializer):
     rescuer_name = serializers.ReadOnlyField(source='rescuer.full_name')
+    supplies_detail = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = Resource
         fields = [
-            'id', 'rescuer', 'rescuer_name',
-            'vehicle_type', 'vehicle_count', 'number_staff', 'specialties', 'supplies',
-            'is_available', 'created_at', 'updated_at', 'confirmed_at', 'verification_status',
-        ]
-        read_only_fields = ['id', 'rescuer', 'created_at', 'updated_at', 'confirmed_at', 'verification_status']
+        'id', 'rescuer', 'rescuer_name',
+        'vehicle_type', 'vehicle_count', 'number_staff',
+        'specialties', 'supplies', 'supplies_detail',
+        'is_available', 'created_at', 'updated_at', 'confirmed_at', 'verification_status',
+    ]
+    read_only_fields = [
+        'id', 'rescuer', 'created_at', 'updated_at', 'confirmed_at', 'verification_status'
+    ]
+    def get_supplies_detail(self, obj):
+        if not isinstance(obj.supplies, dict):
+            return []
+        details = []
+        for key, qty in obj.supplies.items():
+            meta = SUPPLIES_META.get(key)
+            if meta and qty > 0:
+                details.append({
+                    'id': key,
+                    'label': meta['label'],
+                    'unit': meta['unit'],
+                    'quantity': qty,
+                })
+        return details
 
     def validate_number_staff(self, value):
-        if value < 1 or value > 1000:
+        if isinstance(value, bool) or value < 1 or value > 1000:
             raise serializers.ValidationError('Số nhân sự phải từ 1 đến 1000.')
         return value
 
     def validate_vehicle_count(self, value):
-        if value > 1000:
+        if isinstance(value, bool) or value > 1000:
             raise serializers.ValidationError('Số phương tiện tối đa là 1000.')
         return value
 
-    def validate(self, attrs):
-        if attrs.get('vehicle_count', getattr(self.instance, 'vehicle_count', 0)) > 0 and not attrs.get('vehicle_type', getattr(self.instance, 'vehicle_type', '')):
-            raise serializers.ValidationError('Cần khai báo loại phương tiện.')
-        return attrs
-
     def validate_specialties(self, value):
-        allowed = ['RESCUE', 'MEDICAL', 'FOOD', 'LOGISTICS', 'COMMAND']
-        if not isinstance(value, list) or any(v not in allowed for v in value):
+        if not isinstance(value, list) or any(v not in ALLOWED_SPECIALTIES for v in value):
             raise serializers.ValidationError('Chuyên môn không hợp lệ.')
         return list(dict.fromkeys(value))
 
     def validate_supplies(self, value):
-        if not isinstance(value, dict) or any(k not in ['water', 'medicine', 'rice', 'food', 'life_jacket'] or
-                not isinstance(v, int) or isinstance(v, bool) or v < 0 or v > 100000 for k, v in value.items()):
-            raise serializers.ValidationError('Vật tư phải có số lượng nguyên không âm.')
-        return value
+        if not isinstance(value, dict):
+            raise serializers.ValidationError('Danh sách vật tư phải là dạng đối tượng {mã: số_lượng}.')
+
+        cleaned_supplies = {}
+        for key, qty in value.items():
+            if key not in SUPPLIES_META:
+                raise serializers.ValidationError(f"Mã vật tư '{key}' không hợp lệ.")
+            if isinstance(qty, bool) or not isinstance(qty, int) or qty < 0 or qty > MAX_SUPPLY_QUANTITY:
+                raise serializers.ValidationError(
+                    f"Số lượng của '{key}' phải là số nguyên từ 0 đến {MAX_SUPPLY_QUANTITY}."
+                )
+            # Chỉ giữ các vật tư được chọn (số lượng > 0)
+            if qty > 0:
+                cleaned_supplies[key] = qty
+
+        return cleaned_supplies
+
+    def validate(self, attrs):
+        vehicle_count = (
+            attrs['vehicle_count']
+            if 'vehicle_count' in attrs
+            else getattr(self.instance, 'vehicle_count', 0)
+        )
+        vehicle_type = (
+            attrs['vehicle_type']
+            if 'vehicle_type' in attrs
+            else getattr(self.instance, 'vehicle_type', None)
+        )
+
+        if vehicle_count > 0 and not (vehicle_type and str(vehicle_type).strip()):
+            raise serializers.ValidationError({
+                'vehicle_type': 'Cần khai báo loại phương tiện khi số lượng phương tiện lớn hơn 0.'
+            })
+
+        return attrs

@@ -377,6 +377,14 @@ const DashboardScreen = ({ navigation }) => {
                         </Text>
                       ) : null}
 
+                      {!!sos.fake_sos_warning && (
+                        <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5' }}>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
+                            ⚠️ {sos.fake_sos_warning}
+                          </Text>
+                        </View>
+                      )}
+
                       <View style={styles.sosActionRow}>
                         <TouchableOpacity
                           style={styles.sosAcceptBtn}

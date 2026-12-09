@@ -19,18 +19,18 @@ import { useAuth } from '../../../context/AuthContext';
 const VOTER_STORAGE_KEY = '@citizen_voter_device_id';
 
 const HAZARD_TYPES = [
-  { id: 'FLOOD',        label: 'Ngập lụt',          icon: '🌊', color: '#0284C7', bg: '#E0F2FE' },
-  { id: 'FALLEN_TREE',  label: 'Cây đổ chắn đường', icon: '🌲', color: '#15803D', bg: '#DCFCE7' },
-  { id: 'LANDSLIDE',    label: 'Sạt lở đất đá',     icon: '⛰️', color: '#B45309', bg: '#FEF3C7' },
-  { id: 'POWER_LINE',   label: 'Dây điện đứt',      icon: '⚡', color: '#DC2626', bg: '#FEE2E2' },
-  { id: 'ROAD_BLOCKED', label: 'Đường chia cắt',    icon: '🚧', color: '#7C3AED', bg: '#EDE9FE' },
+  { id: 'FLOOD', label: 'Ngập lụt', icon: '🌊', color: '#0284C7', bg: '#E0F2FE' },
+  { id: 'FALLEN_TREE', label: 'Cây đổ chắn đường', icon: '🌲', color: '#15803D', bg: '#DCFCE7' },
+  { id: 'LANDSLIDE', label: 'Sạt lở đất đá', icon: '⛰️', color: '#B45309', bg: '#FEF3C7' },
+  { id: 'POWER_LINE', label: 'Dây điện đứt', icon: '⚡', color: '#DC2626', bg: '#FEE2E2' },
+  { id: 'ROAD_BLOCKED', label: 'Đường chia cắt', icon: '🚧', color: '#7C3AED', bg: '#EDE9FE' },
 ];
 
 const WATER_LEVELS = [
-  { cm: 15,  label: 'Mắt cá (~15cm)',      desc: 'Xe máy đi chậm được',        color: '#16A34A', bg: '#F0FDF4' },
-  { cm: 45,  label: 'Ngang gối (~45cm)',   desc: 'Xe máy dễ chết máy',         color: '#D97706', bg: '#FFFBEB' },
-  { cm: 80,  label: 'Ngang yên (~80cm)',   desc: 'Chỉ xe gầm cao / xuồng qua', color: '#DC2626', bg: '#FEF2E2' },
-  { cm: 120, label: 'Ngập sâu (>120cm)',   desc: 'Nguy hiểm cao, cấm đi qua',  color: '#7F1D1D', bg: '#FEE2E2' },
+  { cm: 15, label: 'Mắt cá (~15cm)', desc: 'Xe máy đi chậm được', color: '#16A34A', bg: '#F0FDF4' },
+  { cm: 45, label: 'Ngang gối (~45cm)', desc: 'Xe máy dễ chết máy', color: '#D97706', bg: '#FFFBEB' },
+  { cm: 80, label: 'Ngang yên (~80cm)', desc: 'Chỉ xe gầm cao / xuồng qua', color: '#DC2626', bg: '#FEF2E2' },
+  { cm: 120, label: 'Ngập sâu (>120cm)', desc: 'Nguy hiểm cao, cấm đi qua', color: '#7F1D1D', bg: '#FEE2E2' },
 ];
 
 const getOrCreateDeviceVoterId = async () => {
@@ -345,7 +345,7 @@ export default function FieldReportScreen({ navigation }) {
             const resp = await fetch(photo.uri);
             const blob = await resp.blob();
             formData.append('image', blob, photo.name || 'road_report.jpg');
-          } catch {}
+          } catch { }
         } else {
           formData.append('image', {
             uri: photo.uri,
@@ -404,13 +404,13 @@ export default function FieldReportScreen({ navigation }) {
       const distM =
         refPos && rep.location_lat && rep.location_lng
           ? Math.round(
-              haversineMeters(
-                refPos.latitude,
-                refPos.longitude,
-                Number(rep.location_lat),
-                Number(rep.location_lng)
-              )
+            haversineMeters(
+              refPos.latitude,
+              refPos.longitude,
+              Number(rep.location_lat),
+              Number(rep.location_lng)
             )
+          )
           : null;
       return { ...rep, _distM: distM };
     })

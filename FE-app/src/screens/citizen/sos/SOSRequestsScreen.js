@@ -14,7 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
-import { records, getDraft, remember, clearDraft } from '../../../services/sosStorage';
+import { records, getDraft, remember, clearDraft, forget, trackingKey } from '../../../services/sosStorage';
 import { apiClient, BASE_URL } from '../../../services/apiClient';
 import API from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
@@ -52,29 +52,71 @@ export default function SOSRequestsScreen({ navigation }) {
 
   const load = useCallback(async () => {
     setError('');
+    const local = await records();
     try {
-      let local = await records();
-      setItems(local);
       const draft = await getDraft();
       if (draft) {
         const recovered = await apiClient('/rescue_operations/sos/draft/', { headers: { 'X-SOS-Key': draft } });
         if (recovered.sos) {
           await remember(recovered.sos, draft);
           await clearDraft();
-          local = await records();
         }
       }
-      let rows = local;
+
       if (userInfo?.id) {
+        // Đã đăng nhập: lấy chuẩn từ Database để đồng bộ khi xóa/sửa bản ghi
         const response = await API.sos.getAll({ citizen: userInfo.id });
-        rows = [...local, ...(response.results || [])];
+        const serverRows = response.results || [];
+        const serverIds = new Set(serverRows.map(item => item.id));
+        const staleLocalIds = local.filter(item => !serverIds.has(item.id)).map(item => item.id);
+        if (staleLocalIds.length > 0) {
+          await forget(staleLocalIds);
+        }
+        setItems(
+          [...serverRows].sort(
+            (a, b) => new Date(b.sent_at || b.created_at || 0) - new Date(a.sent_at || a.created_at || 0)
+          )
+        );
+      } else {
+        // Khách chưa đăng nhập: đối chiếu với server theo trackingKey, dọn bản ghi 404 đã bị xóa
+        const currentLocal = await records();
+        const verified = [];
+        const deletedIds = [];
+        for (const item of currentLocal) {
+          try {
+            const key = await trackingKey(item.id);
+            if (!key) {
+              verified.push(item);
+              continue;
+            }
+            const detail = await apiClient(`/rescue_operations/sos/${item.id}/`, {
+              headers: { 'X-SOS-Key': key },
+            });
+            verified.push(detail);
+          } catch (err) {
+            if (err?.status === 404 || err?.status === 403) {
+              deletedIds.push(item.id);
+            } else {
+              verified.push(item);
+            }
+          }
+        }
+        if (deletedIds.length > 0) {
+          await forget(deletedIds);
+        }
+        setItems(
+          verified.sort(
+            (a, b) => new Date(b.sent_at || b.created_at || 0) - new Date(a.sent_at || a.created_at || 0)
+          )
+        );
       }
+    } catch (e) {
+      // Mất mạng / lỗi kết nối: tạm hiển thị dữ liệu lưu cục bộ trên máy
       setItems(
-        [...new Map(rows.map(item => [item.id, item])).values()].sort(
+        [...local].sort(
           (a, b) => new Date(b.sent_at || b.created_at || 0) - new Date(a.sent_at || a.created_at || 0)
         )
       );
-    } catch (e) {
       setError(e.message || 'Không thể tải danh sách yêu cầu.');
     } finally {
       setLoading(false);

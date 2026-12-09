@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from django.utils import timezone
 import logging
 
-from .models import Mission, Resource
+from .models import Mission, Resource, RescuerAnomalyLog
 from .serializers import MissionSerializer, ResourceSerializer
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 @permission_classes([IsAuthenticated])
 def mission_list(request):
     """Danh sách nhiệm vụ, có thể lọc theo zone hoặc rescuer."""
+    from .anomalies import reclaim_timed_out_missions
+    reclaim_timed_out_missions()
     queryset = Mission.objects.select_related(
         'rescuer', 'rescuer__rescuer_profile', 'zone'
     ).order_by('-joined_at')
@@ -218,3 +220,73 @@ def mission_history(request, rescuer_id):
             'status': 'error',
             'message': str(e)
         }, status=500)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def anomaly_list(request):
+    """Danh sách lịch sử và bằng chứng dấu hiệu bất thường của đội cứu hộ (Admin/Operator)."""
+    from rescue_operations.flow import admin as is_admin
+    from .anomalies import reclaim_timed_out_missions
+
+    if not is_admin(request.user):
+        return Response({'error': 'Chỉ quản trị viên mới có quyền xem lịch sử bất thường.'}, status=403)
+
+    reclaim_timed_out_missions()
+    qs = RescuerAnomalyLog.objects.select_related('rescuer', 'rescuer__rescuer_profile', 'mission', 'resolved_by').order_by('-created_at')
+    rescuer_id = request.query_params.get('rescuer_id')
+    anomaly_type = request.query_params.get('anomaly_type')
+    is_resolved = request.query_params.get('is_resolved')
+    if rescuer_id:
+        qs = qs.filter(rescuer_id=rescuer_id)
+    if anomaly_type:
+        qs = qs.filter(anomaly_type=anomaly_type.upper())
+    if is_resolved is not None and is_resolved != '':
+        qs = qs.filter(is_resolved=is_resolved.lower() in ['1', 'true', 'yes'])
+
+    rows = []
+    for item in qs[:200]:
+        rp = getattr(item.rescuer, 'rescuer_profile', None)
+        rows.append({
+            'id': str(item.id),
+            'rescuer_id': str(item.rescuer_id),
+            'rescuer_name': item.rescuer.full_name if item.rescuer else '',
+            'unit_name': rp.unit_name if rp else '',
+            'mission_id': str(item.mission_id) if item.mission_id else None,
+            'anomaly_type': item.anomaly_type,
+            'anomaly_type_display': item.get_anomaly_type_display(),
+            'severity': item.severity,
+            'description': item.description,
+            'evidence': item.evidence,
+            'is_resolved': item.is_resolved,
+            'resolved_by_name': item.resolved_by.full_name if item.resolved_by else None,
+            'resolved_note': item.resolved_note,
+            'resolved_at': item.resolved_at,
+            'created_at': item.created_at,
+        })
+    return Response({'count': len(rows), 'results': rows})
+
+
+@api_view(['PATCH', 'POST'])
+@permission_classes([IsAuthenticated])
+def anomaly_resolve(request, pk):
+    """Admin xác minh và đánh dấu đã xử lý một dấu hiệu bất thường."""
+    from django.shortcuts import get_object_or_404
+    from rescue_operations.flow import admin as is_admin
+
+    if not is_admin(request.user):
+        return Response({'error': 'Chỉ quản trị viên mới có quyền xác minh bất thường.'}, status=403)
+
+    item = get_object_or_404(RescuerAnomalyLog, pk=pk)
+    note = str(request.data.get('resolved_note', request.data.get('note', ''))).strip()[:1000]
+    item.is_resolved = True
+    item.resolved_by = request.user
+    item.resolved_note = note
+    item.resolved_at = timezone.now()
+    item.save(update_fields=['is_resolved', 'resolved_by', 'resolved_note', 'resolved_at'])
+    return Response({
+        'id': str(item.id),
+        'is_resolved': item.is_resolved,
+        'resolved_note': item.resolved_note,
+        'resolved_at': item.resolved_at,
+    })

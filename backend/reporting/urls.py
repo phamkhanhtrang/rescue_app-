@@ -17,4 +17,8 @@ urlpatterns = [
     path('resources/create/', flow.resource_current, name='resource-create'),
     path('resources/<uuid:pk>/', flow.resource_legacy, name='resource-detail'),
     path('missions/<uuid:rescuer_id>/history/', views.mission_history, name='mission-history'),
+
+    # Anomalies
+    path('anomalies/', views.anomaly_list, name='rescuer-anomaly-list'),
+    path('anomalies/<uuid:pk>/resolve/', views.anomaly_resolve, name='rescuer-anomaly-resolve'),
 ]

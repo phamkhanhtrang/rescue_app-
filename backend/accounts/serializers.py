@@ -80,15 +80,23 @@ class ProfileSerializer(ContactValidation, serializers.ModelSerializer):
     citizen_profile = CitizenProfileSerializer(read_only=True)
     rescuer_profile = RescuerProfileSerializer(read_only=True)
     account_status = serializers.SerializerMethodField()
+    fake_sos_count = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = ['id', 'username', 'role', 'full_name', 'phone', 'email', 'address', 'avatar_url',
-                  'created_at', 'is_active', 'account_status', 'account_reason', 'citizen_profile', 'rescuer_profile']
+                  'created_at', 'is_active', 'account_status', 'account_reason', 'fake_sos_count',
+                  'citizen_profile', 'rescuer_profile']
         read_only_fields = ['id', 'username', 'created_at', 'role', 'is_active', 'account_reason']
 
     def get_account_status(self, obj):
         return account_status(obj)
+
+    def get_fake_sos_count(self, obj):
+        val = getattr(obj, '_fake_sos_count', None)
+        if val is not None:
+            return val
+        return obj.sos_signals.filter(verification_status='INCORRECT').count()
 
     @transaction.atomic
     def update(self, instance, validated_data):

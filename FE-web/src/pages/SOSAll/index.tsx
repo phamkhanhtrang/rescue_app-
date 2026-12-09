@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useSosRealtime } from "../../hooks/useSosRealtime";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
 import SOSDetailModal from "../../components/SOSDetailModal";
@@ -45,6 +46,8 @@ const EMERGENCY_MAP: Record<string, { label: string; icon: string }> = {
   FLOOD: { label: "Lũ lụt", icon: "🌊" },
   ACCIDENT: { label: "Tai nạn", icon: "⚠️" },
   OTHER: { label: "Khác", icon: "ℹ️" },
+  BLE: { label: 'Cứu nạn Ngoại tuyến BLE', icon: '⚠️' },
+
 };
 
 const SEVERITY_CONFIG: Record<string, { label: string; bg: string }> = {
@@ -105,6 +108,10 @@ export default function SOSAll() {
       mounted.current = false;
     };
   }, []);
+
+  useSosRealtime(() => {
+    void fetchData();
+  });
 
   // Filtered results
   const filteredSos = useMemo(() => {
@@ -355,7 +362,7 @@ export default function SOSAll() {
             <span>
               Tìm thấy <strong className="text-slate-900">{filteredSos.length}</strong> yêu cầu phù hợp
             </span>
-            {(searchTerm || statusFilter !== "ALL" || verifyFilter !== "ALL" || severityFilter !== "ALL" || originFilter !== "ALL") && (
+            {(searchTerm || statusFilter !== "ALL" || verifyFilter !== "ALL" || emergencyFilter !== "ALL" || severityFilter !== "ALL" || originFilter !== "ALL") && (
               <button
                 onClick={() => {
                   setSearchTerm("");
@@ -475,6 +482,14 @@ export default function SOSAll() {
                     {(item.note || item.description) && (
                       <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs text-slate-700 line-clamp-2 leading-relaxed">
                         {item.note || item.description}
+                      </div>
+                    )}
+
+                    {/* Fake SOS Warning (chỉ hiển thị cho Admin & Cứu hộ khi Citizen >= 3 lần tin giả) */}
+                    {item.fake_sos_warning && (
+                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-800 font-semibold flex items-start gap-2">
+                        <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{item.fake_sos_warning}</span>
                       </div>
                     )}
                   </div>

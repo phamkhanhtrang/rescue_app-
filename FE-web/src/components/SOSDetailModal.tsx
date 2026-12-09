@@ -27,6 +27,7 @@ const EMERGENCY_MAP: Record<string, { label: string; icon: string }> = {
   FOOD: { label: 'Cứu trợ Lương thực', icon: '🍽️' },
   FIRE: { label: 'Hỏa hoạn', icon: '🔥' },
   OTHER: { label: 'Khác', icon: '⚠️' },
+  BLE: { label: 'Cứu nạn Ngoại tuyến BLE', icon: '⚠️' },
 };
 
 const PRESET_FAKE_REASONS = [
@@ -38,6 +39,17 @@ const PRESET_FAKE_REASONS = [
 const SUPPLY_LABELS: Record<string, string> = {
   water: 'Nước uống', food: 'Thực phẩm/mì', medicine: 'Thuốc men',
   life_jacket: 'Áo phao', rice: 'Gạo/muối',
+};
+
+const EVENT_KIND_META: Record<string, { label: string; cls: string }> = {
+  UPDATE: { label: '📝 Bổ sung thông tin', cls: 'bg-violet-100 text-violet-800 border-violet-200' },
+  AI_DUPLICATE_LINKED: { label: '🔗 Gộp bài Facebook trùng', cls: 'bg-sky-100 text-sky-800 border-sky-200' },
+  WORSENED: { label: '⚠️ Tình hình xấu đi', cls: 'bg-rose-100 text-rose-800 border-rose-200' },
+  CREATED: { label: '🆕 Tiếp nhận SOS', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  ASSIGNED: { label: '🚒 Đã phân công đội', cls: 'bg-blue-100 text-blue-800 border-blue-200' },
+  RESOLVED: { label: '✅ Đã cứu trợ xong', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+  VERIFY: { label: '🛡️ Admin xác minh', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+  REQUEST_INFO: { label: '📞 Yêu cầu bổ sung', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
 };
 
 export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SOSDetailModalProps) {
@@ -52,6 +64,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState(PRESET_FAKE_REASONS[0]);
   const [customReason, setCustomReason] = useState('');
+  const [enforcementNotice, setEnforcementNotice] = useState('');
 
   const fetchDetail = async () => {
     if (!sosId) return;
@@ -78,8 +91,10 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
       fetchDetail();
       setShowRejectModal(false);
       setSelectedImage(null);
+      setEnforcementNotice('');
     } else {
       setSos(null);
+      setEnforcementNotice('');
     }
   }, [isOpen, sosId]);
 
@@ -95,6 +110,9 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
         message,
       });
       setSos(res.data);
+      if (res.data?.fake_sos_enforcement?.message) {
+        setEnforcementNotice(res.data.fake_sos_enforcement.message);
+      }
       if (onUpdated) onUpdated();
       if (status === 'INCORRECT') {
         setShowRejectModal(false);
@@ -270,6 +288,24 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                 </div>
               )}
 
+              {/* Fake SOS History Warning (>= 3 lần gửi tin giả) */}
+              {sos.fake_sos_warning && (
+                <div className="flex items-start gap-3 p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900">
+                  <AlertTriangle className="text-rose-600 shrink-0 mt-0.5" size={20} />
+                  <div>
+                    <p className="text-sm font-black">Cảnh báo lịch sử gửi SOS giả</p>
+                    <p className="text-xs font-medium mt-0.5">{sos.fake_sos_warning}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Kết quả xử lý vi phạm tin giả sau khi Admin bấm đánh dấu INCORRECT */}
+              {enforcementNotice && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
+                  🛡️ Xử lý tài khoản vi phạm: {enforcementNotice}
+                </div>
+              )}
+
               {/* Main Grid: Left = Contact & Location, Right = Verify Actions */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
@@ -356,7 +392,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                             {ai.source === 'admin_review' ? 'Thông tin admin đã duyệt từ bài Facebook' : 'AI đọc ghi chú (gợi ý, cần người xác nhận)'}
                           </p>
                           {ai.needs?.length > 0 && <p>Nhu cầu phát hiện: <b>{names(ai.needs)}</b></p>}
-                          {ai.suggested_needs?.length > 0 && <p className="text-amber-800">Có thể cần thêm: <b>{names(ai.suggested_needs)} </b>vì người dân chọn </p>}
+                          {ai.suggested_needs?.length > 0 && <p className="text-amber-800">Có thể cần thêm: <b>{names(ai.suggested_needs)}</b> vì người dân chọn <b>{eInfo.label}</b></p>}
                           {ai.vulnerable_groups?.length > 0 && <p>Người yếu thế: <b>{ai.vulnerable_groups.join('; ')}</b></p>}
                           {ai.resources?.length > 0 && <p>Vật tư cần: {ai.resources.join('; ')}</p>}
                           {(ai.messages || []).map((m: string, i: number) => <p key={i} className="text-amber-800">⚠ {m}</p>)}
@@ -467,16 +503,26 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                       <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider flex items-center gap-1.5">
                         <Clock size={14} /> Nhật Ký Xử Lý
                       </h3>
-                      <div className="space-y-2 max-h-40 overflow-y-auto divide-y divide-slate-50">
-                        {sos.events.map((ev: any) => (
-                          <div key={ev.id} className="pt-2 first:pt-0 text-xs">
-                            <div className="flex items-center justify-between text-[10px] text-slate-400">
-                              <span className="font-black text-slate-600">{ev.kind}</span>
-                              <span>{new Date(ev.created_at).toLocaleString('vi-VN')}</span>
+                      <div className="space-y-2.5 max-h-52 overflow-y-auto divide-y divide-slate-100">
+                        {sos.events.map((ev: any) => {
+                          const meta = EVENT_KIND_META[ev.kind];
+                          return (
+                            <div key={ev.id} className="pt-2.5 first:pt-0 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold ${meta?.cls || 'bg-slate-100 text-slate-600 border-slate-200'
+                                    }`}
+                                >
+                                  {meta?.label || ev.kind}
+                                </span>
+                                <span className="text-[10px] text-slate-400">
+                                  {new Date(ev.created_at).toLocaleString('vi-VN')}
+                                </span>
+                              </div>
+                              <p className="text-slate-700 mt-1 leading-relaxed">{ev.message}</p>
                             </div>
-                            <p className="text-slate-700 mt-0.5">{ev.message}</p>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}

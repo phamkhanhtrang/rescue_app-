@@ -114,6 +114,11 @@ export const api = {
     getHistory: (id: string) => apiClient.get(`/reporting/missions/${id}/history/`),
     create: (data: any) => apiClient.post('/reporting/missions/create/', data),
   },
+  anomalies: {
+    getAll: (params?: any) => apiClient.get('/reporting/anomalies/', { params }),
+    resolve: (id: string, resolved_note?: string) =>
+      apiClient.patch(`/reporting/anomalies/${id}/resolve/`, { resolved_note: resolved_note || '' }),
+  },
   resources: {
     getAll: () => apiClient.get('/reporting/resources/'),
   },
@@ -131,7 +136,8 @@ export const api = {
     getCitizens: () => apiClient.get('/accounts/profiles/', { params: { role: 'CITIZEN' } }),
     getSummary: () => apiClient.get('/accounts/summary/'),
     activate: (userId: string) => apiClient.post(`/accounts/profiles/${userId}/activate/`),
-    ban: (userId: string) => apiClient.post(`/accounts/profiles/${userId}/ban/`),
+    ban: (userId: string, reason?: string) =>
+      apiClient.post(`/accounts/profiles/${userId}/ban/`, reason ? { reason } : {}),
   },
   ai: {
     runPipeline: () => apiClient.post('/ai/run/'),

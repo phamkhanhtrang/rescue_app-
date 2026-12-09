@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from "react";
+import { useSosRealtime } from "../../hooks/useSosRealtime";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
 import DataNotice from "../../components/DataNotice";
@@ -337,6 +338,10 @@ export default function RescueZoneManagementPage() {
     }, 45000);
     return () => { mounted.current = false; window.clearInterval(timer); };
   }, []);
+
+  useSosRealtime(() => {
+    void fetchZones(false);
+  });
 
   // Logic tính toán số liệu thống kê
   const getTodayStr = () => new Date().toISOString().split("T")[0];
@@ -1037,7 +1042,7 @@ export default function RescueZoneManagementPage() {
                     {/* Vòng tròn bán kính vùng */}
                     <Circle
                       center={[lat, lng]}
-                      radius={1000}
+                      radius={Number(z.radius_meters || z.radius) || 300}
                       pathOptions={{
                         color: color,
                         fillColor: color,

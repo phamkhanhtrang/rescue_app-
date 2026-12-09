@@ -7,6 +7,7 @@ import TeamDetailModal from "../../components/TeamDetailModal";
 import { ShieldAlert, Phone, AlertTriangle, ArrowRight, Radio } from "lucide-react";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { useSosRealtime } from "../../hooks/useSosRealtime";
 
 const SEVERITY_CONFIG = {
   CRITICAL: {
@@ -168,8 +169,8 @@ export default function AdminDashboard() {
               ? ["PENDING_ACCEPTANCE", "ACCEPTED"].includes(activeM.status)
                 ? "ASSIGNED"
                 : activeM.status === "ON_MY_WAY"
-                ? "MOVING"
-                : "ON_SITE"
+                  ? "MOVING"
+                  : "ON_SITE"
               : "AVAILABLE",
             type: t.rescuer_profile?.specialty || "Cứu hộ",
             rawTeam: t,
@@ -272,6 +273,10 @@ export default function AdminDashboard() {
       mounted.current = false;
     };
   }, []);
+
+  useSosRealtime(() => {
+    void fetchData();
+  });
 
   return (
     <AdminLayout>
@@ -381,11 +386,10 @@ export default function AdminDashboard() {
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span
-                          className={`badge border text-[11px] ${
-                            s.verification_status === "CHECKING"
-                              ? "bg-blue-50 text-blue-700 border-blue-200"
-                              : "bg-amber-50 text-amber-700 border-amber-200"
-                          }`}
+                          className={`badge border text-[11px] ${s.verification_status === "CHECKING"
+                            ? "bg-blue-50 text-blue-700 border-blue-200"
+                            : "bg-amber-50 text-amber-700 border-amber-200"
+                            }`}
                         >
                           {s.verification_status === "CHECKING" ? "📞 Đang kiểm tra" : "⚠️ Chưa xác minh"}
                         </span>

@@ -9,11 +9,12 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView,
+  View, Text, StyleSheet, ScrollView, RefreshControl,
   TouchableOpacity, SafeAreaView, ActivityIndicator,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import MapView, { Marker, Circle, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
@@ -27,6 +28,15 @@ import {
   getEmergencyTypeLabel,
 } from '../../../utils/rescuerFormatters';
 
+const SUPPLY_LABELS = {
+  water: 'Nước uống',
+  food: 'Thực phẩm/mì',
+  medicine: 'Thuốc men',
+  life_jacket: 'Áo phao',
+  blanket: 'Chăn ấm',
+  clothes: 'Quần áo',
+};
+
 const ZoneDetailScreen = ({ navigation, route }) => {
   const { zoneId, zoneName: initialZoneName } = route?.params ?? {};
   const [zone, setZone] = useState(null);
@@ -34,6 +44,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
   const [missionsCount, setMissionsCount] = useState(0);
   const [missions, setMissions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [modalConfig, setModalConfig] = useState({
     visible: false,
@@ -42,35 +53,45 @@ const ZoneDetailScreen = ({ navigation, route }) => {
     message: '',
   });
 
-  useEffect(() => {
-    const fetchData = async () => {
-      if (!zoneId) {
-        setLoading(false);
-        return;
-      }
-      try {
-        const [zoneData, sosData, missionData] = await Promise.all([
-          API.zones.getDetails(zoneId),
-          API.sos.getAll({ zone: zoneId }),
-          API.missions.getAll({ zone_id: zoneId }),
-        ]);
-        setZone(zoneData);
-        setSosSignals(sosData.results || []);
-        const allMissions = missionData.results || [];
-        const activeMissions = allMissions.filter(m =>
-          ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status)
-        );
-        setMissions(allMissions);
-        setMissionsCount(activeMissions.length);
-      } catch (err) {
-        console.error('Fetch detail error:', err);
-        setError('Không thể tải thông tin vùng cứu hộ.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
+  const fetchData = useCallback(async (isRefresh = false) => {
+    if (!zoneId) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    if (isRefresh) setRefreshing(true);
+    try {
+      const [zoneData, sosData, missionData] = await Promise.all([
+        API.zones.getDetails(zoneId),
+        API.sos.getAll({ zone: zoneId }),
+        API.missions.getAll({ zone_id: zoneId }),
+      ]);
+      setZone(zoneData);
+      setSosSignals(sosData.results || []);
+      const allMissions = missionData.results || [];
+      const activeMissions = allMissions.filter(m =>
+        ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status)
+      );
+      setMissions(allMissions);
+      setMissionsCount(activeMissions.length);
+    } catch (err) {
+      console.error('Fetch detail error:', err);
+      setError('Không thể tải thông tin vùng cứu hộ.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, [zoneId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+      const interval = setInterval(() => {
+        fetchData();
+      }, 10000);
+      return () => clearInterval(interval);
+    }, [fetchData])
+  );
 
   const NEEDD = [
     { id: 'RESCUE', roleName: 'Đội Cứu hộ', label: 'Cứu hộ' },
@@ -111,11 +132,46 @@ const ZoneDetailScreen = ({ navigation, route }) => {
 
   const emergencyTypes = [...new Set(sosSignals.map(s => s.emergency_type).filter(Boolean))];
 
+  const totalSuppliesNeeded = {};
+  const totalSuppliesDelivered = {};
+  sosSignals.forEach(s => {
+    if (s.status === 'CANCELLED') return;
+    Object.entries(s.supplies_needed || {}).forEach(([item, needed]) => {
+      const qty = Number(needed || 0);
+      if (qty > 0) {
+        totalSuppliesNeeded[item] = (totalSuppliesNeeded[item] || 0) + qty;
+      }
+    });
+    Object.entries(s.supplies_delivered || {}).forEach(([item, delivered]) => {
+      const qty = Number(delivered || 0);
+      if (qty > 0) {
+        totalSuppliesDelivered[item] = (totalSuppliesDelivered[item] || 0) + qty;
+      }
+    });
+  });
+  const supplyEntries = Object.entries(totalSuppliesNeeded);
+  const suppliesText = supplyEntries.length > 0
+    ? supplyEntries
+      .map(([item, total]) => {
+        const label = SUPPLY_LABELS[item] || item;
+        const delivered = totalSuppliesDelivered[item] || 0;
+        const remaining = Math.max(0, total - delivered);
+        return delivered > 0 ? `${label}: ${total} (còn ${remaining})` : `${label}: ${total}`;
+      })
+      .join(', ')
+    : 'Chưa có yêu cầu';
+
   return (
     <SafeAreaView style={styles.safe}>
       <RescuerHeader showBack onBack={() => navigation.goBack()} showAvatar={false} />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(true)} colors={[RCOLORS.primary]} />
+        }
+      >
         {/* ── MINI-MAP TƯƠNG TÁC HIỂN THỊ VÙNG SỰ CỐ ──────────────────────── */}
         <View style={styles.mapHeader}>
           {hasValidCoords ? (
@@ -228,6 +284,13 @@ const ZoneDetailScreen = ({ navigation, route }) => {
                 : (displayZone.description || 'Chưa có mô tả chi tiết.')}
               {cleanNotes.length > 1 ? ` (+${cleanNotes.length - 1} báo cáo khác)` : ''}
             </Text>
+            {sosSignals.some(s => s.fake_sos_warning) && (
+              <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5' }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
+                  ⚠️ {sosSignals.find(s => s.fake_sos_warning)?.fake_sos_warning}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
 
@@ -248,6 +311,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
                 { backgroundColor: missionsCount >= teamsNeeded && teamsNeeded > 0 ? '#DCFCE7' : '#FEF2F2' },
               ]}
             >
+
               <Text
                 style={[
                   styles.personnelStatusText,
@@ -270,7 +334,12 @@ const ZoneDetailScreen = ({ navigation, route }) => {
               ]}
             />
           </View>
-
+          <Text style={styles.personnelSubTitle}>
+            Cần tiếp tế:{' '}
+            <Text style={{ fontWeight: '700', color: supplyEntries.length > 0 ? RCOLORS.primary : RCOLORS.textSecondary }}>
+              {suppliesText}
+            </Text>
+          </Text>
           <View style={styles.needBreakdown}>
             {NEEDD.map(n => {
               const isRequested = sosSignals.some(s => s.emergency_type?.toUpperCase() === n.id.toUpperCase());

@@ -1,5 +1,7 @@
 """SOS intake and tracking. A signed, unlisted capability protects guest requests."""
+import math
 import uuid
+from decimal import Decimal
 from django.core import signing
 from django.db import transaction, IntegrityError
 from django.db.models import Sum
@@ -103,6 +105,41 @@ def recount(zone_id):
             )
 
 
+MERGE_ZONE_MAX_EDGE_DISTANCE_M = 300
+
+
+def _zone_effective_radius_m(zone):
+    """Bán kính hiệu dụng của Zone (lấy max giữa radius_meters, CLUSTER_RADIUS_M=300m, và SOS xa nhất)."""
+    from ai.clustering import CLUSTER_RADIUS_M, haversine_m
+
+    radius = max(float(CLUSTER_RADIUS_M), float(getattr(zone, 'radius_meters', 0) or 0))
+    z_lat, z_lng = float(zone.location_lat), float(zone.location_lng)
+    for lat, lng in zone.sos_signals.values_list('location_lat', 'location_lng'):
+        dist = haversine_m(z_lat, z_lng, float(lat), float(lng))
+        if dist > radius:
+            radius = dist
+    return radius
+
+
+def _enclosing_circle(lat1, lng1, r1, lat2, lng2, r2):
+    """Tính tâm và bán kính vòng tròn nhỏ nhất bao trọn cả (lat1, lng1, r1) và (lat2, lng2, r2)."""
+    from ai.clustering import haversine_m
+
+    d = haversine_m(lat1, lng1, lat2, lng2)
+    if d <= 1e-6:
+        return lat1, lng1, max(r1, r2)
+    if d + r2 <= r1:
+        return lat1, lng1, r1
+    if d + r1 <= r2:
+        return lat2, lng2, r2
+
+    new_r = (d + r1 + r2) / 2.0
+    ratio = (new_r - r1) / d
+    new_lat = lat1 + ratio * (lat2 - lat1)
+    new_lng = lng1 + ratio * (lng2 - lng1)
+    return new_lat, new_lng, new_r
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def manage_zone(request):
@@ -129,9 +166,27 @@ def manage_zone(request):
             sources = [locked.get(value) for value in source_zone_ids]
             if not target or any(zone is None for zone in sources):
                 raise ValidationError('Không tìm thấy vùng cần gộp.')
+            if target.status == 'RESOLVED':
+                raise ValidationError('Không thể gộp vào vùng đã đóng.')
+            t_lat = float(target.location_lat)
+            t_lng = float(target.location_lng)
+            t_radius = _zone_effective_radius_m(target)
+            from ai.clustering import haversine_m
             for source in sources:
                 if source.missions.filter(status__in=['PENDING_ACCEPTANCE', 'ACCEPTED', 'ON_MY_WAY', 'ACTIVE', 'NEEDS_HELP']).exists():
                     raise ValidationError(f'Vùng {source.name} còn đội đang hoạt động nên chưa thể gộp.')
+                s_lat = float(source.location_lat)
+                s_lng = float(source.location_lng)
+                s_radius = _zone_effective_radius_m(source)
+                center_dist = haversine_m(s_lat, s_lng, t_lat, t_lng)
+                edge_dist = max(0.0, center_dist - (s_radius + t_radius))
+                if edge_dist > MERGE_ZONE_MAX_EDGE_DISTANCE_M:
+                    raise ValidationError(
+                        f'Vùng {source.name} cách {target.name} {int(round(edge_dist))}m '
+                        f'(tính từ viền ngoài), vượt quá giới hạn {MERGE_ZONE_MAX_EDGE_DISTANCE_M}m.'
+                    )
+                t_lat, t_lng, t_radius = _enclosing_circle(t_lat, t_lng, t_radius, s_lat, s_lng, s_radius)
+
             SOSSignal.objects.filter(zone__in=sources).update(zone=target)
             for source in sources:
                 recount(source.pk)
@@ -140,9 +195,18 @@ def manage_zone(request):
                 else:
                     source.status = 'RESOLVED'
                     source.save(update_fields=['status', 'updated_at'])
+
+            target.location_lat = Decimal(str(round(t_lat, 7)))
+            target.location_lng = Decimal(str(round(t_lng, 7)))
+            target.radius_meters = int(math.ceil(t_radius))
+            target.save(update_fields=['location_lat', 'location_lng', 'radius_meters', 'updated_at'])
             recount(target.pk)
             event_message = f'Đã gộp {len(sources)} vùng vào {target.name}.'
-            return Response({'message': event_message, 'target_zone': str(target.pk)})
+            return Response({
+                'message': event_message,
+                'target_zone': str(target.pk),
+                'radius_meters': target.radius_meters,
+            })
 
         if not sos_ids:
             raise ValidationError('Hãy chọn ít nhất một SOS.')
@@ -172,8 +236,9 @@ def manage_zone(request):
         return Response({'message': f'Đã cập nhật vùng cho {len(signals)} SOS.'})
 
 
-def serialize(sos):
-    result = dict(SOSSignalSerializer(sos).data)
+def serialize(sos, viewer=None, show_fake_warning=None):
+    can_see_warning = bool(show_fake_warning) if show_fake_warning is not None else bool(viewer and operator(viewer))
+    result = dict(SOSSignalSerializer(sos, context={'show_fake_warning': can_see_warning}).data)
     result.update({k: getattr(sos, k) for k in [
         'contact_name', 'contact_phone', 'address', 'location_source', 'verification_status', 'updated_at',
         'supplies_needed', 'supplies_delivered', 'ai_analysis']})
@@ -183,6 +248,126 @@ def serialize(sos):
     result['assigned_rescuer'] = ({'id': m.rescuer_id, 'name': m.rescuer.full_name,
         'phone': m.rescuer.phone} if m and m.rescuer else None)
     return result
+
+
+def _handle_fake_sos_escalation(sos, actor, reason):
+    """
+    Xử lý theo số lần SOS của Citizen bị xác nhận là tin giả (INCORRECT):
+      1 lần: Gửi thông báo nhắc nhở Citizen
+      2 lần: Gửi cảnh báo vi phạm nghiêm trọng
+      3 lần: Cảnh báo mức cuối & đánh dấu để SOS tiếp theo cảnh báo Admin + Đội cứu hộ
+      4 lần: Tạm khóa tài khoản + gửi email thông báo & hướng dẫn khiếu nại
+    """
+    if not sos.citizen_id:
+        return None
+    from django.conf import settings
+    from django.core.mail import send_mail
+    from accounts.models import AccountEvent, User
+    from communications.models import Alert
+
+    citizen = User.objects.select_for_update().filter(pk=sos.citizen_id).first()
+    if not citizen or citizen.role != 'CITIZEN':
+        return None
+
+    fake_count = SOSSignal.objects.filter(citizen_id=citizen.pk, verification_status='INCORRECT').count()
+    info = {'fake_count': fake_count, 'level': fake_count, 'account_banned': False, 'email_sent': False, 'message': ''}
+
+    if fake_count == 1:
+        Alert.objects.create(
+            recipient_user=citizen,
+            audience='CITIZEN',
+            source='SYSTEM',
+            category='system',
+            severity='WARNING',
+            message_type='BROADCAST',
+            title='Nhắc nhở: Tín hiệu SOS chưa chính xác (Lần 1)',
+            description=(
+                f'Yêu cầu SOS ngày {sos.sent_at.strftime("%d/%m %H:%M")} của bạn đã bị xác nhận thông tin không chính xác'
+                f'{f" ({reason})" if reason else ""}. Vui lòng chỉ gửi SOS khi thực sự cần cứu trợ khẩn cấp.'
+            ),
+        )
+        info['message'] = 'Đã gửi thông báo nhắc nhở lần 1 tới công dân.'
+    elif fake_count == 2:
+        Alert.objects.create(
+            recipient_user=citizen,
+            audience='CITIZEN',
+            source='SYSTEM',
+            category='emergency',
+            severity='HIGH',
+            message_type='EMERGENCY',
+            title='Cảnh báo vi phạm nghiêm trọng: Gửi SOS sai sự thật (Lần 2)',
+            description=(
+                f'Bạn đã 2 lần gửi tín hiệu SOS sai sự thật{f" (Lần này: {reason})" if reason else ""}. '
+                'Hành vi này gây ảnh hưởng nghiêm trọng đến công tác điều phối cứu hộ. Nếu tiếp tục vi phạm, tài khoản sẽ bị đánh dấu cảnh báo và khóa.'
+            ),
+        )
+        info['message'] = 'Đã gửi cảnh báo vi phạm nghiêm trọng lần 2 tới công dân.'
+    elif fake_count == 3:
+        Alert.objects.create(
+            recipient_user=citizen,
+            audience='CITIZEN',
+            source='SYSTEM',
+            category='emergency',
+            severity='CRITICAL',
+            message_type='EMERGENCY',
+            title='Cảnh báo mức cuối: Tài khoản có dấu hiệu gửi SOS giả (Lần 3)',
+            description=(
+                'Hệ thống đã ghi nhận 3 lần bạn gửi tín hiệu SOS không chính xác. '
+                'Tài khoản của bạn đã bị đánh dấu theo dõi; nếu tái phạm thêm 1 lần nữa (lần thứ 4), tài khoản sẽ bị tạm khóa tự động.'
+            ),
+        )
+        info['message'] = 'Đã đánh dấu Citizen có lịch sử gửi SOS giả (3 lần) và gửi cảnh báo mức cuối. Các SOS tiếp theo sẽ hiện cảnh báo cho Admin & Đội cứu hộ.'
+    elif fake_count >= 4:
+        ban_reason = f'Tự động tạm khóa do có {fake_count} lần gửi tín hiệu SOS giả.{f" Lý do gần nhất: {reason}" if reason else ""}'
+        if citizen.is_active:
+            citizen.is_active = False
+            citizen.account_reason = ban_reason
+            citizen.session_version += 1
+            citizen.save(update_fields=['is_active', 'account_reason', 'session_version'])
+            from accounts.passwords import disable_push
+            disable_push(citizen)
+            AccountEvent.objects.create(user=citizen, actor=actor, action='ban', reason=ban_reason)
+            info['account_banned'] = True
+
+        Alert.objects.create(
+            recipient_user=citizen,
+            audience='CITIZEN',
+            source='SYSTEM',
+            category='emergency',
+            severity='CRITICAL',
+            message_type='EMERGENCY',
+            title='Tài khoản đã bị tạm khóa do gửi SOS giả 4 lần',
+            description=ban_reason,
+        )
+
+        if citizen.email:
+            appeal_body = (
+                f'Kính gửi {citizen.full_name or "Quý công dân"},\n\n'
+                f'Tài khoản SENTINEL gắn với số điện thoại {citizen.phone} đã bị TẠM KHÓA do hệ thống ghi nhận '
+                f'{fake_count} lần tín hiệu SOS bị quản trị viên xác nhận là thông tin giả / sai sự thật.\n'
+                f'Lý do gần nhất: {reason or "Thông tin không chính xác"}.\n\n'
+                'HƯỚNG DẪN KHIẾU NẠI / XÁC MINH MỞ KHÓA:\n'
+                '1. Phản hồi trực tiếp email này hoặc liên hệ Ban Chỉ Huy cứu hộ địa phương.\n'
+                f'2. Cung cấp đầy đủ: Họ tên, Số điện thoại ({citizen.phone}), mã SOS gần nhất ({sos.pk}) và lý do giải trình.\n'
+                '3. Quản trị viên sẽ kiểm tra lại nhật ký xử lý và mở khóa tài khoản nếu có sai sót.\n\n'
+                'Trân trọng,\nBan Điều Phối Cứu Hộ SENTINEL'
+            )
+            try:
+                info['email_sent'] = bool(send_mail(
+                    'Thông báo tạm khóa tài khoản SENTINEL & Hướng dẫn khiếu nại',
+                    appeal_body,
+                    settings.DEFAULT_FROM_EMAIL,
+                    [citizen.email],
+                    fail_silently=False,
+                ))
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning('Không gửi được email khóa tài khoản tới %s', citizen.email)
+        info['message'] = (
+            f'Đã tạm khóa tài khoản {citizen.full_name} (4 lần gửi SOS giả)'
+            + (' và đã gửi email hướng dẫn khiếu nại.' if info['email_sent'] else '.')
+        )
+    return info
 
 
 class IntakeThrottle(AnonRateThrottle):
@@ -228,15 +413,17 @@ def create(request):
     values = data.validated_data
     values['contact_phone'] = values.pop('phone')
     citizen = request.user if request.user.is_authenticated else None
+
+    uploaded_images = request.FILES.getlist('images')
+    if not uploaded_images and request.FILES.get('image'):
+        uploaded_images = [request.FILES.get('image')]
+
     try:
         with transaction.atomic():
             sos = SOSSignal.objects.create(request_key=key, citizen=citizen, **values)
             event(sos, 'CREATED', 'Đã tiếp nhận yêu cầu cứu trợ.', citizen)
 
             # Đính kèm ảnh hiện trường trực tiếp trong cùng 1 request
-            uploaded_images = request.FILES.getlist('images')
-            if not uploaded_images and request.FILES.get('image'):
-                uploaded_images = [request.FILES.get('image')]
             for img in uploaded_images[:10]:
                 SOSImage.objects.create(sos=sos, image=img)
             if uploaded_images:
@@ -244,7 +431,7 @@ def create(request):
     except IntegrityError:
         sos = SOSSignal.objects.get(request_key=key)
         can_read(request, sos)
-        return Response(serialize(sos))
+        return Response(serialize(sos, viewer=citizen))
     # Gom cụm, chấm điểm và đọc ghi chú chạy nền: người gửi nhận phản hồi ngay,
     # Zone và phân tích AI xuất hiện sau đó (signal post_save tự recount Zone).
     try:
@@ -254,7 +441,7 @@ def create(request):
     except Exception:
         import logging
         logging.getLogger(__name__).exception('AI pipeline unavailable; SOS saved')
-    return Response(serialize(sos), status=201)
+    return Response(serialize(sos, viewer=citizen), status=201)
 
 
 @api_view(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
@@ -264,7 +451,7 @@ def detail(request, pk):
         sos = get_object_or_404(SOSSignal.objects.select_for_update(), pk=pk)
         can_read(request, sos)
         if request.method == 'GET':
-            return Response(serialize(sos))
+            return Response(serialize(sos, viewer=request.user))
         if request.method == 'DELETE':
             raise ValidationError('Yêu cầu được hủy có lý do, không xóa lịch sử.')
         action = request.data.get('action', '')
@@ -298,6 +485,7 @@ def detail(request, pk):
                 raise PermissionDenied('Chỉ admin được xác minh yêu cầu.')
             if action != 'update_supplies_needed' and not note:
                 raise ValidationError('Cần ghi nội dung xác minh/yêu cầu bổ sung.')
+            marked_fake_now = False
             if action == 'verify':
                 target = request.data.get('verification_status')
                 if target not in dict(SOSSignal._meta.get_field('verification_status').choices):
@@ -305,6 +493,7 @@ def detail(request, pk):
                 previous = sos.verification_status
                 sos.verification_status = target
                 if target == 'INCORRECT':
+                    marked_fake_now = previous != 'INCORRECT'
                     mission = sos.assigned_mission
                     if sos.status in OPEN:
                         sos.status = 'CANCELLED'
@@ -339,12 +528,16 @@ def detail(request, pk):
         else:
             raise ValidationError('Hành động không hợp lệ.')
         sos.save()
+        enforcement = _handle_fake_sos_escalation(sos, request.user, note) if action == 'verify' and locals().get('marked_fake_now') else None
         recount(recount_zone_id or sos.zone_id)
         if action == 'update':
             # Ghi chú đổi thì đọc lại bằng Model A/B (chạy nền sau khi commit).
             from ai.sos_pipeline import schedule_note_analysis
             schedule_note_analysis(sos.pk)
-        return Response(serialize(sos))
+        payload = serialize(sos, viewer=request.user)
+        if enforcement:
+            payload['fake_sos_enforcement'] = enforcement
+        return Response(payload)
 
 
 @api_view(['POST'])

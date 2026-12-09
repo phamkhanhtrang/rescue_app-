@@ -17,6 +17,7 @@ Logic:
 import logging
 import math
 from decimal import Decimal
+from typing import Optional
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -194,9 +195,6 @@ def run_clustering(only_unassigned: bool = True) -> dict:
         severity = map_severity(cluster)
         total_people = sum(int(s.people_count or 1) for s in cluster)
 
-        # Tên zone tự động
-        zone_name = _auto_zone_name(center_lat, center_lng, len(cluster))
-
         # Tìm zone cũ gần trung tâm trong bán kính CLUSTER_RADIUS_M
         existing_zone = _find_nearby_zone(Zone, center_lat, center_lng)
 
@@ -210,6 +208,9 @@ def run_clustering(only_unassigned: bool = True) -> dict:
             stats['zones_updated'] += 1
         elif len(cluster) >= MIN_SAMPLES or total_people >= 10:
             # Tạo zone mới khi cụm có >= MIN_SAMPLES hoặc quy mô người bị nạn lớn (>= 10)
+            zone_name = _auto_zone_name(center_lat, center_lng, len(cluster), cluster)
+            max_dist = max((haversine_m(center_lat, center_lng, lat, lng) for lat, lng in lats_lngs), default=0.0)
+            radius_m = int(math.ceil(max(float(CLUSTER_RADIUS_M), max_dist)))
             zone = Zone.objects.create(
                 name=zone_name,
                 status='ACTIVE',
@@ -217,6 +218,7 @@ def run_clustering(only_unassigned: bool = True) -> dict:
                 incident_type=_dominant_incident_type(cluster),
                 location_lat=Decimal(str(center_lat)),
                 location_lng=Decimal(str(center_lng)),
+                radius_meters=radius_m,
                 people_affected=total_people,
                 rescuers_needed=max(1, total_people // 5),
             )
@@ -260,7 +262,99 @@ def _dominant_incident_type(sos_list: list) -> str:
     return Counter(types).most_common(1)[0][0]
 
 
-def _auto_zone_name(lat: float, lng: float, count: int) -> str:
-    """Tạo tên zone tự động từ tọa độ + số lượng SOS."""
-    now = timezone.now()
-    return f"Zone AI {now.strftime('%d/%m %H:%M')} ({count} SOS)"
+def _extract_area_from_address(address: str) -> str:
+    """Rút trích tên khu vực (quận/huyện/phường/thành phố) ngắn gọn từ địa chỉ đầy đủ."""
+    if not address:
+        return ''
+    parts = [p.strip() for p in address.split(',') if p.strip()]
+    # Loại bỏ quốc gia và mã bưu chính ở cuối (vd: 'Việt Nam', '550000')
+    filtered = [
+        p for p in parts
+        if p.lower() not in ('việt nam', 'viet nam', 'vietnam') and not p.isdigit()
+    ]
+    if not filtered:
+        return ''
+
+    # Ưu tiên phần mang cấp hành chính khu vực (Quận, Huyện, Thị xã, Thành phố, Phường, Xã)
+    district_prefixes = ('quận ', 'huyện ', 'thị xã ', 'tp.', 'tp ', 'thành phố ')
+    ward_prefixes = ('phường ', 'xã ', 'thị trấn ')
+    for part in filtered:
+        low = part.lower()
+        if low.startswith(district_prefixes):
+            for prefix in district_prefixes:
+                if low.startswith(prefix):
+                    cleaned = part[len(prefix):].strip()
+                    return cleaned or part
+    for part in filtered:
+        low = part.lower()
+        if low.startswith(ward_prefixes):
+            for prefix in ward_prefixes:
+                if low.startswith(prefix):
+                    cleaned = part[len(prefix):].strip()
+                    return cleaned or part
+
+    # Nếu địa chỉ dạng Nominatim/Google ("Số nhà, Phường, Quận, Tỉnh"), lấy phần áp chót (thường là Quận/Huyện)
+    if len(filtered) >= 2:
+        return filtered[-2]
+    return filtered[0]
+
+
+def _reverse_area_name(lat: float, lng: float) -> str:
+    """Tra ngược tọa độ GPS ra tên khu vực (ưu tiên Nominatim, fallback từ điển nội bộ)."""
+    try:
+        import json as _json
+        import urllib.request
+
+        url = (
+            "https://nominatim.openstreetmap.org/reverse"
+            f"?lat={float(lat)}&lon={float(lng)}&format=jsonv2&accept-language=vi"
+        )
+        req = urllib.request.Request(url, headers={'User-Agent': 'GuardianPulseRescueApp/1.0'})
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            data = _json.loads(resp.read().decode('utf-8'))
+            addr = data.get('address') or {}
+            for key in ('city_district', 'district', 'suburb', 'county', 'town', 'city', 'village', 'state'):
+                val = str(addr.get(key) or '').strip()
+                if val:
+                    return _extract_area_from_address(val) or val
+            display = str(data.get('display_name') or '').strip()
+            if display:
+                return _extract_area_from_address(display)
+    except Exception:
+        pass
+
+    # Fallback offline: tìm địa danh gần nhất trong từ điển VN_PROVINCES (trong 50km)
+    try:
+        from .nlp.geocoder import VN_PROVINCES
+        best_name, best_dist = '', 50_000.0
+        for name, (plat, plng) in VN_PROVINCES.items():
+            if not any(ord(c) > 127 for c in name):  # ưu tiên tên có dấu tiếng Việt
+                continue
+            d = haversine_m(lat, lng, plat, plng)
+            if d < best_dist:
+                best_dist = d
+                best_name = name.title()
+        if best_name:
+            return best_name
+    except Exception:
+        pass
+
+    return 'Khu vực'
+
+
+def _auto_zone_name(lat: float, lng: float, count: int, cluster: Optional[list] = None) -> str:
+    """Tạo tên zone tự động theo công thức: <Tên khu vực> <dd/mm - HH:MM>."""
+    from collections import Counter
+
+    area_name = ''
+    if cluster:
+        candidates = [_extract_area_from_address(getattr(s, 'address', '') or '') for s in cluster]
+        candidates = [c for c in candidates if c]
+        if candidates:
+            area_name = Counter(candidates).most_common(1)[0][0]
+
+    if not area_name:
+        area_name = _reverse_area_name(lat, lng)
+
+    now = timezone.localtime(timezone.now())
+    return f"{area_name} {now.strftime('%d/%m - %H:%M')}"[:200]

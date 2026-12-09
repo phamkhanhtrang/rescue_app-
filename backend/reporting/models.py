@@ -59,10 +59,20 @@ class Mission(models.Model):
         return f"Nhiệm vụ: {rescuer_name} → {zone_name} [{self.status}]"
 
 
+SUPPLIES_META = {
+    'water': {'label': 'Nước uống', 'unit': 'thùng'},
+    'medicine': {'label': 'Thuốc men', 'unit': 'hộp'},
+    'rice': {'label': 'Lúa gạo/muối', 'unit': 'bao'},
+    'food': {'label': 'Thực phẩm/mì', 'unit': 'thùng'},
+    'life_jacket': {'label': 'Áo phao', 'unit': 'cái'},
+}
+
+
 class Resource(models.Model):
     """
     Nguồn lực khai báo bởi cứu hộ viên.
-    supplies lưu dưới dạng JSON: {"food": 100, "water": 50, "medicine": 20}
+    supplies lưu dưới dạng JSON (chỉ giữ món có số lượng > 0):
+    {"food": 100, "water": 50, "medicine": 20}
     """
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     rescuer = models.ForeignKey(
@@ -71,28 +81,41 @@ class Resource(models.Model):
         related_name='resources',
         verbose_name='Chủ sở hữu nguồn lực'
     )
-    vehicle_type = models.CharField(max_length=100, blank=True, null=True, verbose_name='Loại phương tiện')
-    # specialty_type = models.CharField(max_length=100, blank=True, null=True, verbose_name='Chuyên môn nguồn lực')
-    # supplies = models.JSONField(default=dict, blank=True, verbose_name='Chi tiết vật tư (JSON)')
+    vehicle_type = models.CharField(
+        max_length=100, blank=True, null=True, verbose_name='Loại phương tiện'
+    )
     is_available = models.BooleanField(default=True, verbose_name='Sẵn sàng điều phối')
     number_staff = models.IntegerField(default=1, verbose_name='Số lượng thành viên trong nhóm')
     vehicle_count = models.PositiveIntegerField(default=1)
     specialties = models.JSONField(default=list, blank=True)
-    supplies = models.JSONField(default=dict, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    confirmed_at = models.DateTimeField(null=True, blank=True)
+    supplies = models.JSONField(default=dict, blank=True, verbose_name='Chi tiết vật tư (JSON)')
     verification_status = models.CharField(max_length=20, default='SELF_DECLARED')
+    confirmed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = 'Nguồn lực'
         verbose_name_plural = 'Nguồn lực'
         db_table = 'resources'
 
+    def save(self, *args, **kwargs):
+        if isinstance(self.supplies, dict):
+            self.supplies = {
+                k: int(v)
+                for k, v in self.supplies.items()
+                if k in SUPPLIES_META
+                and not isinstance(v, bool)
+                and isinstance(v, (int, float))
+                and int(v) > 0
+            }
+        else:
+            self.supplies = {}
+        super().save(*args, **kwargs)
+
     def __str__(self):
         rescuer_name = self.rescuer.full_name if self.rescuer else 'N/A'
         return f"Nguồn lực của {rescuer_name} - {self.vehicle_type or 'Chưa khai báo'}"
-
 
 class SupportRequest(models.Model):
     mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name='support_requests')
@@ -116,3 +139,62 @@ class MissionEvent(models.Model):
 
     class Meta:
         ordering = ['created_at', 'id']
+
+
+class RescuerAnomalyLog(models.Model):
+    """Lưu trữ lịch sử và bằng chứng các dấu hiệu bất thường của đội cứu hộ."""
+    ANOMALY_TYPE_CHOICES = (
+        ('GPS_SPOOF', 'Nghi vấn nhảy tọa độ / Fake GPS'),
+        ('WRONG_ZONE', 'Sai vùng phân công khi tác chiến'),
+        ('ABANDONED_MISSION', 'Bỏ nhiệm vụ sau khi đã chấp nhận'),
+        ('ACCEPTANCE_TIMEOUT', 'Quá hạn xác nhận nhiệm vụ được giao'),
+        ('LOW_ACCEPTANCE', 'Ít xác nhận nhiệm vụ được giao'),
+    )
+    SEVERITY_CHOICES = (
+        ('LOW', 'Nhẹ'),
+        ('MEDIUM', 'Trung bình'),
+        ('HIGH', 'Nghiêm trọng'),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    rescuer = models.ForeignKey(
+        'accounts.User',
+        on_delete=models.CASCADE,
+        related_name='anomaly_logs',
+        verbose_name='Đội cứu hộ',
+    )
+    mission = models.ForeignKey(
+        Mission,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='anomaly_logs',
+        verbose_name='Nhiệm vụ liên quan',
+    )
+    anomaly_type = models.CharField(max_length=32, choices=ANOMALY_TYPE_CHOICES, verbose_name='Loại bất thường')
+    severity = models.CharField(max_length=10, choices=SEVERITY_CHOICES, default='MEDIUM', verbose_name='Mức độ')
+    description = models.TextField(verbose_name='Mô tả chi tiết')
+    evidence = models.JSONField(default=dict, blank=True, verbose_name='Bằng chứng (JSON)')
+    is_resolved = models.BooleanField(default=False, verbose_name='Admin đã xác minh/xử lý')
+    resolved_by = models.ForeignKey(
+        'accounts.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='resolved_anomalies',
+        verbose_name='Người xác minh',
+    )
+    resolved_note = models.TextField(blank=True, default='', verbose_name='Ghi chú xử lý')
+    resolved_at = models.DateTimeField(null=True, blank=True, verbose_name='Thời điểm xác minh')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'rescuer_anomaly_logs'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['rescuer', 'is_resolved', '-created_at'], name='idx_anom_resc_res'),
+            models.Index(fields=['anomaly_type', '-created_at'], name='idx_anom_type'),
+        ]
+
+    def __str__(self):
+        return f"{self.rescuer_id} - {self.anomaly_type} ({self.severity})"

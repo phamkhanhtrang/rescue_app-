@@ -66,9 +66,16 @@ def recipient_zone_ids(user, location=None):
 def visible_alerts(user, location=None, *, management=False):
     queryset = Alert.objects.select_related('zone')
     if management and admin(user):
-        return queryset
+        return queryset.filter(recipient_user__isnull=True)
     queryset = queryset.filter(is_active=True).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
     roles = ['ALL']
-    if user and user.is_authenticated and user.is_active and user.role in ('CITIZEN', 'RESCUER'):
+    authenticated = bool(user and user.is_authenticated and user.is_active)
+    if authenticated and user.role in ('CITIZEN', 'RESCUER'):
         roles.append(user.role)
-    return queryset.filter(audience__in=roles).filter(Q(zone__isnull=True) | Q(zone_id__in=recipient_zone_ids(user, location)))
+    if authenticated:
+        queryset = queryset.filter(Q(recipient_user__isnull=True) | Q(recipient_user=user))
+    else:
+        queryset = queryset.filter(recipient_user__isnull=True)
+    return queryset.filter(audience__in=roles).filter(
+        Q(recipient_user__isnull=False) | Q(zone__isnull=True) | Q(zone_id__in=recipient_zone_ids(user, location))
+    )

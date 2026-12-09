@@ -604,6 +604,14 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                       💬 {parsed.cleanNote}
                     </Text>
                   )}
+                  {!!sos.fake_sos_warning && (
+                    <View style={{ marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <MaterialCommunityIcons name="alert-circle" size={16} color="#DC2626" />
+                      <Text style={{ flex: 1, fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
+                        {sos.fake_sos_warning}
+                      </Text>
+                    </View>
+                  )}
 
                   {/* Cụm liên lạc & dẫn đường */}
                   <View style={styles.sosContactRow}>

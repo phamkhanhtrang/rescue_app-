@@ -330,16 +330,29 @@ class RescueFlowTests(TestCase):
         self.assertIsNone(single.zone_id)
 
     def test_admin_can_merge_an_idle_zone(self):
-        source = Zone.objects.create(name='Source', location_lat=16.01, location_lng=108.01)
-        signal = SOSSignal.objects.create(zone=source, citizen=self.citizen, location_lat=16.01, location_lng=108.01)
+        source = Zone.objects.create(name='Source', location_lat=16.004, location_lng=108.004)
+        signal = SOSSignal.objects.create(zone=source, citizen=self.citizen, location_lat=16.004, location_lng=108.004)
         self.client.force_authenticate(self.admin)
         response = self.client.post('/rescue_operations/zones/manage/', {
             'action': 'merge_zones', 'source_zone_ids': [str(source.pk)], 'target_zone': str(self.zone.pk)
         }, format='json')
         self.assertEqual(response.status_code, 200, response.data)
         signal.refresh_from_db()
+        self.zone.refresh_from_db()
         self.assertEqual(signal.zone_id, self.zone.pk)
         self.assertFalse(Zone.objects.filter(pk=source.pk).exists())
+        self.assertGreater(self.zone.radius_meters, 300)
+        self.assertAlmostEqual(float(self.zone.location_lat), 16.002, places=3)
+        self.assertAlmostEqual(float(self.zone.location_lng), 108.002, places=3)
+
+    def test_admin_cannot_merge_distant_zone(self):
+        far_source = Zone.objects.create(name='FarSource', location_lat=16.02, location_lng=108.02)
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/rescue_operations/zones/manage/', {
+            'action': 'merge_zones', 'source_zone_ids': [str(far_source.pk)], 'target_zone': str(self.zone.pk)
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(Zone.objects.filter(pk=far_source.pk).exists())
 
     def test_admin_updates_supply_need_and_overdelivery_is_blocked(self):
         self.sos = SOSSignal.objects.create(zone=self.zone, citizen=self.citizen, location_lat=16, location_lng=108)
@@ -368,3 +381,73 @@ class RescueFlowTests(TestCase):
         self.assertEqual(sos_response.status_code, 200)
         self.assertLessEqual(len(zone_queries), 3)
         self.assertLessEqual(len(sos_queries), 3)
+
+    def test_fake_sos_4_strike_escalation_and_visibility(self):
+        from django.core import mail
+        from communications.models import Alert
+        from accounts.models import AccountEvent
+
+        self.citizen.email = 'citizen@example.com'
+        self.citizen.save(update_fields=['email'])
+        other_citizen = User.objects.create_user(username='other_c', phone='199', role='CITIZEN')
+
+        signals = [
+            SOSSignal.objects.create(citizen=self.citizen, location_lat=16, location_lng=108, note=f'Tin giả {i}')
+            for i in range(1, 5)
+        ]
+
+        # Lần 1: Nhắc nhở Citizen (chỉ citizen này thấy, other_citizen không thấy)
+        self.client.force_authenticate(self.admin)
+        r1 = self.client.post(f'/rescue_operations/sos/{signals[0].pk}/', {
+            'action': 'verify', 'verification_status': 'INCORRECT', 'message': 'Không có mặt tại vị trí'
+        }, format='json')
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.data['fake_sos_enforcement']['level'], 1)
+        self.assertEqual(Alert.objects.filter(recipient_user=self.citizen).count(), 1)
+        self.client.force_authenticate(other_citizen)
+        self.assertEqual(self.client.get('/communications/alerts/').data['count'], 0)
+
+        # Lần 2: Cảnh báo nghiêm trọng
+        self.client.force_authenticate(self.admin)
+        r2 = self.client.post(f'/rescue_operations/sos/{signals[1].pk}/', {
+            'action': 'verify', 'verification_status': 'INCORRECT', 'message': 'Thuê bao'
+        }, format='json')
+        self.assertEqual(r2.data['fake_sos_enforcement']['level'], 2)
+        self.assertEqual(Alert.objects.filter(recipient_user=self.citizen).count(), 2)
+
+        # Lần 3: Đánh dấu lịch sử SOS giả -> SOS tiếp theo hiện cảnh báo cho Admin & Rescuer, KHÔNG hiện cho Citizen
+        r3 = self.client.post(f'/rescue_operations/sos/{signals[2].pk}/', {
+            'action': 'verify', 'verification_status': 'INCORRECT', 'message': 'Báo đùa lần 3'
+        }, format='json')
+        self.assertEqual(r3.data['fake_sos_enforcement']['level'], 3)
+        self.citizen.refresh_from_db()
+        self.assertTrue(self.citizen.is_active)
+
+        next_sos = SOSSignal.objects.create(citizen=self.citizen, location_lat=16, location_lng=108, note='SOS thứ 4')
+        self.client.force_authenticate(self.admin)
+        admin_view = self.client.get(f'/rescue_operations/sos/{next_sos.pk}/')
+        self.assertIsNotNone(admin_view.data['fake_sos_warning'])
+        self.client.force_authenticate(self.team)
+        rescuer_view = self.client.get(f'/rescue_operations/sos/{next_sos.pk}/')
+        self.assertIsNotNone(rescuer_view.data['fake_sos_warning'])
+        self.client.force_authenticate(self.citizen)
+        citizen_view = self.client.get(f'/rescue_operations/sos/{next_sos.pk}/')
+        self.assertIsNone(citizen_view.data['fake_sos_warning'])
+
+        # Admin xem chi tiết Account thấy đủ danh sách SOS bị đánh dấu giả
+        self.client.force_authenticate(self.admin)
+        acc_detail = self.client.get(f'/accounts/profiles/{self.citizen.pk}/')
+        self.assertEqual(acc_detail.data['fake_sos_count'], 3)
+        self.assertEqual(len(acc_detail.data['fake_sos_list']), 3)
+
+        # Lần 4: Khóa tài khoản & gửi email hướng dẫn khiếu nại
+        r4 = self.client.post(f'/rescue_operations/sos/{signals[3].pk}/', {
+            'action': 'verify', 'verification_status': 'INCORRECT', 'message': 'Báo giả lần 4'
+        }, format='json')
+        self.assertEqual(r4.data['fake_sos_enforcement']['level'], 4)
+        self.assertTrue(r4.data['fake_sos_enforcement']['account_banned'])
+        self.assertTrue(r4.data['fake_sos_enforcement']['email_sent'])
+        self.citizen.refresh_from_db()
+        self.assertFalse(self.citizen.is_active)
+        self.assertTrue(AccountEvent.objects.filter(user=self.citizen, action='ban').exists())
+        self.assertTrue(any('khiếu nại' in m.body.lower() for m in mail.outbox))

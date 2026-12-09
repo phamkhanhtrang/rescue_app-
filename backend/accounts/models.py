@@ -109,6 +109,7 @@ class RescuerProfile(models.Model):
     # Vị trí GPS thời gian thực (TODO: nâng cấp PostGIS)
     current_lat = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='Vĩ độ hiện tại')
     current_lng = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='Kinh độ hiện tại')
+    location_updated_at = models.DateTimeField(null=True, blank=True, verbose_name='Thời điểm cập nhật GPS')
     status = models.CharField(choices=STATUS_CHOICES, default="PENDING", verbose_name='Trạng thái')
     
     class Meta:
