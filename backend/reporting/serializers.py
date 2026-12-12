@@ -94,6 +94,13 @@ class ResourceSerializer(serializers.ModelSerializer):
                         'label': meta['label'],
                         'unit': meta['unit'],
                     })
+                elif isinstance(key, str) and key.strip():
+                    details.append({
+                        'id': key,
+                        'label': key.strip(),
+                        'unit': 'mục',
+                        'custom': True,
+                    })
             return details
         if not isinstance(obj.supplies, dict):
             return []
@@ -128,10 +135,11 @@ class ResourceSerializer(serializers.ModelSerializer):
         if isinstance(value, list):
             cleaned = []
             for key in value:
-                if not isinstance(key, str) or key not in SUPPLIES_META:
-                    raise serializers.ValidationError(f"Mã vật tư '{key}' không hợp lệ.")
-                if key not in cleaned:
-                    cleaned.append(key)
+                if not isinstance(key, str) or not key.strip():
+                    raise serializers.ValidationError("Tên/mã vật tư không hợp lệ.")
+                item = key.strip()[:80]
+                if item not in cleaned:
+                    cleaned.append(item)
             return cleaned
 
         if not isinstance(value, dict):

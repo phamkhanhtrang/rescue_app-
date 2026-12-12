@@ -446,9 +446,17 @@ def resource_current(request):
         busy = Mission.objects.filter(rescuer=team, status__in=BUSY)
         if request.method in ['PUT', 'POST']:
             if busy.exists():
-                raise ValidationError('Nguồn lực đang được dành cho nhiệm vụ. Kết thúc/bàn giao trước khi thay đổi.')
-            payload = {k: v for k, v in request.data.items() if k in [
-                'vehicle_type', 'vehicle_count', 'number_staff', 'specialties', 'supplies', 'is_available']}
+                if current is None:
+                    raise ValidationError('Nguồn lực đang được dành cho nhiệm vụ. Kết thúc/bàn giao trước khi thay đổi.')
+                if 'specialties' in request.data:
+                    new_specs = request.data.get('specialties')
+                    existing_specs = set(current.specialties or [])
+                    if not isinstance(new_specs, list) or not existing_specs.issubset(set(new_specs)):
+                        raise ValidationError('Đang trong nhiệm vụ: không thể xóa bớt chuyên môn đã khai báo.')
+                payload = {k: v for k, v in request.data.items() if k in ['supplies', 'specialties']}
+            else:
+                payload = {k: v for k, v in request.data.items() if k in [
+                    'vehicle_type', 'vehicle_count', 'number_staff', 'specialties', 'supplies', 'is_available']}
             serializer = ResourceSerializer(current, data=payload, partial=bool(current))
             serializer.is_valid(raise_exception=True)
             current = serializer.save(rescuer=team, confirmed_at=timezone.now(), verification_status='SELF_DECLARED')

@@ -8,7 +8,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator,
+  ActivityIndicator, TextInput,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
@@ -27,12 +27,41 @@ const TYPES = [
   { code: 'FOOD', label: 'Thực phẩm' },
   { code: 'MEDICAL', label: 'Y tế' }
 ];
-const SUPPLIES = [
-  { id: 'water', label: 'Nước uống' },
-  { id: 'medicine', label: 'Thuốc men' },
-  { id: 'food', label: 'Thực phẩm/mì' },
-  { id: 'life_jacket', label: 'Áo phao' },
-];
+const SPECIALTY_SUPPLIES = {
+  RESCUE: [
+    { id: 'life_jacket', label: 'Áo phao' },
+    { id: 'rescue_rope', label: 'Phao / Dây cứu sinh' },
+    { id: 'flashlight', label: 'Đèn pin / Bộ đàm' },
+  ],
+  FOOD: [
+    { id: 'water', label: 'Nước uống' },
+    { id: 'food', label: 'Thực phẩm / Mì gói' },
+    { id: 'rice', label: 'Lương khô / Gạo' },
+  ],
+  MEDICAL: [
+    { id: 'medicine', label: 'Thuốc men cơ bản' },
+    { id: 'first_aid', label: 'Bộ sơ cứu / Băng gạc' },
+    { id: 'oxygen', label: 'Bình oxy / Thiết bị cấp cứu' },
+  ],
+};
+
+const ALL_PRESET_SUPPLY_IDS = new Set(
+  Object.values(SPECIALTY_SUPPLIES).flat().map(item => item.id)
+);
+
+const getSuppliesForSpecialties = (specialties) => {
+  const seen = new Set();
+  const list = [];
+  for (const code of specialties || []) {
+    for (const item of SPECIALTY_SUPPLIES[code] || []) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+  }
+  return list;
+};
 
 const normalizeSupplySelection = (rawSupplies) => {
   if (Array.isArray(rawSupplies)) {
@@ -49,7 +78,9 @@ const normalizeSupplySelection = (rawSupplies) => {
 const ResourceDeclareScreen = ({ navigation }) => {
   const [selectedVehicle, setSelectedVehicle] = useState('Xe tải');
   const [selectedTypes, setSelectedTypes] = useState([]);
+  const [initialSpecialties, setInitialSpecialties] = useState([]);
   const [selectedSupplies, setSelectedSupplies] = useState([]);
+  const [customSupplyInput, setCustomSupplyInput] = useState('');
   const [location, setLocation] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [numberStaff, setNumberStaff] = useState(1);
@@ -79,6 +110,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
           setVehicleCount(r.vehicle_count ?? 0);
           setNumberStaff(r.number_staff || 1);
           setSelectedTypes(r.specialties || []);
+          setInitialSpecialties(r.specialties || []);
           setSelectedSupplies(normalizeSupplySelection(r.supplies));
           setAvailable(r.is_available);
         }
@@ -107,12 +139,16 @@ const ResourceDeclareScreen = ({ navigation }) => {
     })();
   }, []);
 
-  const setTypeSelected = (t, enabled) =>
+  const setTypeSelected = (t, enabled) => {
+    if (!enabled && resourceState?.reserved && initialSpecialties.includes(t)) {
+      return;
+    }
     setSelectedTypes(prev =>
       enabled
         ? (prev.includes(t) ? prev : [...prev, t])
         : prev.filter(x => x !== t)
     );
+  };
 
   const setSupplySelected = (id, enabled) =>
     setSelectedSupplies(prev =>
@@ -120,6 +156,17 @@ const ResourceDeclareScreen = ({ navigation }) => {
         ? (prev.includes(id) ? prev : [...prev, id])
         : prev.filter(x => x !== id)
     );
+
+  const visiblePresetSupplies = getSuppliesForSpecialties(selectedTypes);
+  const visiblePresetIds = new Set(visiblePresetSupplies.map(item => item.id));
+  const customSupplies = selectedSupplies.filter(item => !ALL_PRESET_SUPPLY_IDS.has(item));
+
+  const handleAddCustomSupply = () => {
+    const trimmed = customSupplyInput.trim().slice(0, 80);
+    if (!trimmed) return;
+    setSelectedSupplies(prev => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    setCustomSupplyInput('');
+  };
 
   const handleConfirm = async () => {
     if (!userInfo?.id) {
@@ -132,16 +179,25 @@ const ResourceDeclareScreen = ({ navigation }) => {
       return;
     }
 
+    const filteredSupplies = selectedSupplies.filter(
+      item => visiblePresetIds.has(item) || !ALL_PRESET_SUPPLY_IDS.has(item)
+    );
+
     setLoading(true);
     try {
-      const payload = {
-        vehicle_type: selectedVehicle,
-        vehicle_count: vehicleCount,
-        number_staff: numberStaff,
-        specialties: selectedTypes,
-        supplies: selectedSupplies,
-        is_available: available,
-      };
+      const payload = resourceState?.reserved
+        ? {
+          specialties: selectedTypes,
+          supplies: filteredSupplies,
+        }
+        : {
+          vehicle_type: selectedVehicle,
+          vehicle_count: vehicleCount,
+          number_staff: numberStaff,
+          specialties: selectedTypes,
+          supplies: filteredSupplies,
+          is_available: available,
+        };
 
       await API.resources.save(payload);
       navigation.goBack();
@@ -168,8 +224,10 @@ const ResourceDeclareScreen = ({ navigation }) => {
         </Text>
         {resourceState?.reserved && (
           <View style={styles.integrityCard}>
-            <Text style={styles.integrityTitle}>NGUỒN LỰC ĐANG ĐƯỢC PHÂN BỔ</Text>
-            <Text style={styles.integrityDesc}>Kết thúc hoặc bàn giao nhiệm vụ trước khi thay đổi bản khai.</Text>
+            <Text style={styles.integrityTitle}>ĐỘI ĐANG TRONG NHIỆM VỤ</Text>
+            <Text style={styles.integrityDesc}>
+              Bạn vẫn có thể cập nhật hàng hóa / vật tư tiếp tế và thêm vật tư khác, nhưng không thể xóa bớt chuyên môn hoặc đổi phương tiện/nhân sự.
+            </Text>
           </View>
         )}
         {!!errorMsg && (
@@ -221,12 +279,18 @@ const ResourceDeclareScreen = ({ navigation }) => {
         <View style={styles.typeList}>
           {TYPES.map(t => {
             const sel = selectedTypes.includes(t.code);
+            const lockedOff = !!resourceState?.reserved && initialSpecialties.includes(t.code);
             return (
               <View key={t.code} style={styles.yesNoRow}>
-                <Text style={styles.yesNoLabel}>{t.label}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.yesNoLabel}>{t.label}</Text>
+                  {lockedOff && (
+                    <Text style={styles.staffSubLabel}>Không thể xóa khi đang làm nhiệm vụ</Text>
+                  )}
+                </View>
                 <YesNoToggle
                   value={sel}
-                  disabled={!!resourceState?.reserved}
+                  disableNo={lockedOff}
                   onChange={(val) => setTypeSelected(t.code, val)}
                 />
               </View>
@@ -266,19 +330,67 @@ const ResourceDeclareScreen = ({ navigation }) => {
         {/* ── 04. Hàng hóa ─────────────────────────────────────────────────── */}
         <SectionLabel index="04" label="HÀNG HÓA VÀ TIẾP TẾ" />
         <View style={styles.typeList}>
-          {SUPPLIES.map(item => {
-            const sel = selectedSupplies.includes(item.id);
-            return (
-              <View key={item.id} style={styles.yesNoRow}>
-                <Text style={styles.yesNoLabel}>{item.label}</Text>
-                <YesNoToggle
-                  value={sel}
-                  disabled={!!resourceState?.reserved}
-                  onChange={(val) => setSupplySelected(item.id, val)}
-                />
+          {visiblePresetSupplies.length === 0 ? (
+            <View style={styles.emptySupplyHint}>
+              <Text style={styles.emptySupplyHintText}>
+                Chọn chuyên môn ở mục 02 (Cứu hộ / Thực phẩm / Y tế) để hiện danh sách vật tư tương ứng, hoặc tự thêm hàng hóa khác bên dưới.
+              </Text>
+            </View>
+          ) : (
+            visiblePresetSupplies.map(item => {
+              const sel = selectedSupplies.includes(item.id);
+              return (
+                <View key={item.id} style={styles.yesNoRow}>
+                  <Text style={styles.yesNoLabel}>{item.label}</Text>
+                  <YesNoToggle
+                    value={sel}
+                    onChange={(val) => setSupplySelected(item.id, val)}
+                  />
+                </View>
+              );
+            })
+          )}
+
+          {/* Thêm hàng hóa / vật tư khác */}
+          <View style={styles.customSupplyBox}>
+            <Text style={styles.customSupplyTitle}>Thêm hàng hóa / vật tư khác</Text>
+            <View style={styles.customSupplyInputRow}>
+              <TextInput
+                style={styles.customSupplyInput}
+                value={customSupplyInput}
+                onChangeText={setCustomSupplyInput}
+                placeholder="VD: Sữa trẻ em, Chăn ấm, Bếp gas mini..."
+                placeholderTextColor={RCOLORS.textHint}
+                maxLength={80}
+                returnKeyType="done"
+                onSubmitEditing={handleAddCustomSupply}
+              />
+              <TouchableOpacity
+                activeOpacity={0.8}
+                style={[styles.customAddBtn, !customSupplyInput.trim() && styles.customAddBtnDisabled]}
+                disabled={!customSupplyInput.trim()}
+                onPress={handleAddCustomSupply}
+              >
+                <Text style={styles.customAddBtnText}>+ Thêm</Text>
+              </TouchableOpacity>
+            </View>
+
+            {customSupplies.length > 0 && (
+              <View style={styles.customChipList}>
+                {customSupplies.map(item => (
+                  <View key={item} style={styles.customChip}>
+                    <Text style={styles.customChipText}>{item}</Text>
+                    <TouchableOpacity
+                      onPress={() => setSupplySelected(item, false)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Text style={styles.customChipRemove}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
               </View>
-            );
-          })}
+            )}
+          </View>
         </View>
 
         <View style={styles.staffCard}>
@@ -341,7 +453,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
         <TouchableOpacity
           style={[styles.submitButton, loading && styles.submitButtonDisabled]}
           onPress={handleConfirm}
-          disabled={loading || resourceState?.reserved}
+          disabled={loading}
         >
           {loading ? (
             <ActivityIndicator color={RCOLORS.textWhite} />
@@ -363,20 +475,28 @@ const ResourceDeclareScreen = ({ navigation }) => {
   );
 };
 
-const YesNoToggle = ({ value, onChange, disabled }) => (
+const YesNoToggle = ({ value, onChange, disabled, disableYes, disableNo }) => (
   <View style={styles.yesNoGroup}>
     <TouchableOpacity
       activeOpacity={0.8}
-      disabled={disabled}
-      style={[styles.yesNoBtn, value && styles.yesNoBtnYesActive]}
+      disabled={disabled || disableYes}
+      style={[
+        styles.yesNoBtn,
+        value && styles.yesNoBtnYesActive,
+        (disabled || disableYes) && styles.yesNoBtnDisabled,
+      ]}
       onPress={() => onChange(true)}
     >
       <Text style={[styles.yesNoBtnText, value && styles.yesNoBtnTextActive]}>Có</Text>
     </TouchableOpacity>
     <TouchableOpacity
       activeOpacity={0.8}
-      disabled={disabled}
-      style={[styles.yesNoBtn, !value && styles.yesNoBtnNoActive]}
+      disabled={disabled || disableNo}
+      style={[
+        styles.yesNoBtn,
+        !value && styles.yesNoBtnNoActive,
+        (disabled || disableNo) && styles.yesNoBtnDisabled,
+      ]}
       onPress={() => onChange(false)}
     >
       <Text style={[styles.yesNoBtnText, !value && styles.yesNoBtnNoTextActive]}>Không</Text>
@@ -418,6 +538,20 @@ const styles = StyleSheet.create({
   yesNoBtnText: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.textSecondary },
   yesNoBtnTextActive: { color: RCOLORS.textWhite },
   yesNoBtnNoTextActive: { color: RCOLORS.textPrimary },
+  yesNoBtnDisabled: { opacity: 0.45 },
+  emptySupplyHint: { backgroundColor: '#F8FAFC', borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 1, borderColor: RCOLORS.border },
+  emptySupplyHintText: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 19 },
+  customSupplyBox: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 1.5, borderColor: RCOLORS.border, gap: RSPACING.sm },
+  customSupplyTitle: { fontSize: RFONTS.sm, fontWeight: RFONTS.bold, color: RCOLORS.textPrimary },
+  customSupplyInputRow: { flexDirection: 'row', gap: RSPACING.sm, alignItems: 'center' },
+  customSupplyInput: { flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: RCOLORS.border, borderRadius: RRADIUS.sm, paddingHorizontal: 12, paddingVertical: 9, fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
+  customAddBtn: { backgroundColor: RCOLORS.bgBlue, borderRadius: RRADIUS.sm, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
+  customAddBtnDisabled: { backgroundColor: RCOLORS.textHint },
+  customAddBtnText: { color: RCOLORS.textWhite, fontSize: RFONTS.xs, fontWeight: RFONTS.bold },
+  customChipList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 2 },
+  customChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  customChipText: { fontSize: RFONTS.xs, fontWeight: RFONTS.semiBold, color: RCOLORS.bgBlue },
+  customChipRemove: { fontSize: 12, fontWeight: RFONTS.bold, color: '#DC2626' },
 
   supplyList: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, overflow: 'hidden', ...RSHADOWS.card },
   supplyRow: { flexDirection: 'row', alignItems: 'center', padding: RSPACING.base, borderBottomWidth: 1, borderBottomColor: RCOLORS.border, gap: RSPACING.sm },

@@ -61,10 +61,14 @@ class Mission(models.Model):
 
 SUPPLIES_META = {
     'water': {'label': 'Nước uống', 'unit': 'thùng'},
-    'medicine': {'label': 'Thuốc men', 'unit': 'hộp'},
-    'rice': {'label': 'Lúa gạo/muối', 'unit': 'bao'},
-    'food': {'label': 'Thực phẩm/mì', 'unit': 'thùng'},
+    'medicine': {'label': 'Thuốc men cơ bản', 'unit': 'hộp'},
+    'first_aid': {'label': 'Bộ sơ cứu / Băng gạc', 'unit': 'bộ'},
+    'oxygen': {'label': 'Bình oxy / Thiết bị cấp cứu', 'unit': 'bình'},
+    'rice': {'label': 'Lương khô / Gạo', 'unit': 'bao'},
+    'food': {'label': 'Thực phẩm / Mì gói', 'unit': 'thùng'},
     'life_jacket': {'label': 'Áo phao', 'unit': 'cái'},
+    'rescue_rope': {'label': 'Phao / Dây cứu sinh', 'unit': 'bộ'},
+    'flashlight': {'label': 'Đèn pin / Bộ đàm', 'unit': 'cái'},
 }
 
 
@@ -104,8 +108,8 @@ class Resource(models.Model):
         if isinstance(self.supplies, list):
             self.supplies = list(
                 dict.fromkeys(
-                    k for k in self.supplies
-                    if isinstance(k, str) and k in SUPPLIES_META
+                    k.strip()[:80] for k in self.supplies
+                    if isinstance(k, str) and k.strip()
                 )
             )
         elif isinstance(self.supplies, dict):
