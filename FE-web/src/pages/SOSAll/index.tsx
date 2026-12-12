@@ -144,35 +144,54 @@ export default function SOSAll() {
 
   // Filtered results
   const filteredSos = useMemo(() => {
-    return sosList.filter((item) => {
-      // Search
-      if (searchTerm.trim()) {
-        const normalizeText = (v: unknown) =>
-          String(v || "")
-            .toLowerCase()
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .replace(/đ/g, "d");
-        const query = searchTerm.trim().toLowerCase();
-        const normQuery = normalizeText(query);
-        const cleanIdQuery = query.replace(/^#/, "");
-        const sosId = String(item.id || "").toLowerCase();
-        const names = [item.contact_name, item.user_full_name, item.citizen_name]
-          .filter(Boolean)
-          .join(" ");
-        const phone = String(item.contact_phone || item.phone || "").toLowerCase();
-        const address = String(item.address || "");
-        const note = String(item.note || item.description || "");
-        const matchesSearch =
-          (cleanIdQuery.length > 0 && sosId.includes(cleanIdQuery)) ||
-          names.toLowerCase().includes(query) ||
-          normalizeText(names).includes(normQuery) ||
-          phone.includes(query) ||
-          address.toLowerCase().includes(query) ||
-          normalizeText(address).includes(normQuery) ||
-          note.toLowerCase().includes(query) ||
-          normalizeText(note).includes(normQuery);
-        if (!matchesSearch) return false;
+    const normalizeText = (v: unknown) =>
+      String(v || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d");
+
+    const query = searchTerm.trim().toLowerCase();
+    const normQuery = normalizeText(query);
+    const cleanIdQuery = query.replace(/^#/, "");
+
+    const getSearchRank = (item: any): number => {
+      if (!query) return 0;
+      const nameList = [item.contact_name, item.user_full_name, item.citizen_name]
+        .filter(Boolean)
+        .map((n) => String(n).trim());
+      const normNames = nameList.map(normalizeText);
+      if (nameList.some((n) => n.toLowerCase() === query) || normNames.some((n) => n === normQuery)) {
+        return 1; // Khớp chính xác tên
+      }
+      if (nameList.some((n) => n.toLowerCase().startsWith(query)) || normNames.some((n) => n.startsWith(normQuery))) {
+        return 2; // Tên bắt đầu bằng từ khóa
+      }
+      if (nameList.some((n) => n.toLowerCase().includes(query)) || normNames.some((n) => n.includes(normQuery))) {
+        return 3; // Tên chứa từ khóa
+      }
+      const phone = String(item.contact_phone || item.phone || "").toLowerCase();
+      if (phone.includes(query)) return 4;
+      const sosId = String(item.id || "").toLowerCase();
+      if (cleanIdQuery && (sosId.startsWith(cleanIdQuery) || (cleanIdQuery.length >= 3 && sosId.includes(cleanIdQuery)))) {
+        return 5;
+      }
+      const address = String(item.address || "");
+      const note = String(item.note || item.description || "");
+      if (
+        address.toLowerCase().includes(query) ||
+        normalizeText(address).includes(normQuery) ||
+        note.toLowerCase().includes(query) ||
+        normalizeText(note).includes(normQuery)
+      ) {
+        return 6;
+      }
+      return 0;
+    };
+
+    const list = sosList.filter((item) => {
+      if (query && getSearchRank(item) === 0) {
+        return false;
       }
 
       // Status
@@ -216,6 +235,8 @@ export default function SOSAll() {
 
       return true;
     });
+    if (!query) return list;
+    return [...list].sort((a, b) => getSearchRank(a) - getSearchRank(b));
   }, [sosList, searchTerm, statusFilter, verifyFilter, emergencyFilter, severityFilter, originFilter]);
 
   // Pagination
