@@ -25,6 +25,7 @@ import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
+import { formatZoneDisplayName } from '../../../utils/rescuerFormatters';
 
 
 function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -68,12 +69,15 @@ const ZoneListScreen = ({ navigation }) => {
 
   const fetchZones = async () => {
     try {
-      const [zonesRes, sosRes] = await Promise.all([
+      const [zonesRes, sosRes, missionsRes] = await Promise.all([
         API.zones.getAll(),
-        API.sos.getAll(),
+        API.sos.getAll({ limit: 500 }),
+        API.missions.getAll({ limit: 500 }).catch(() => ({ results: [] })),
       ]);
       let fetchedZones = zonesRes.results || zonesRes || [];
       const fetchedSos = sosRes.results || sosRes || [];
+      const fetchedMissions = missionsRes.results || missionsRes || [];
+      const ACTIVE_MISSION_STATUSES = new Set(['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP']);
 
       // Lọc các SOS còn hoạt động
       const activeSos = fetchedSos.filter(s => ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'].includes(s.status));
@@ -121,14 +125,19 @@ const ZoneListScreen = ({ navigation }) => {
         });
 
         const activeCount = zoneSosList.length;
-        const rescuersAssigned = Number(z.rescuers_count || 0);
+        const rescuersAssigned = fetchedMissions.filter(m => {
+          const mZoneId = typeof m.zone === 'object' ? m.zone?.id : m.zone;
+          return mZoneId === z.id && ACTIVE_MISSION_STATUSES.has(m.status);
+        }).length;
         const rescuersNeeded = Number(z.rescuers_needed || 1);
         const isShortage = rescuersNeeded > rescuersAssigned;
 
         return {
           ...z,
+          displayName: formatZoneDisplayName(z.name, z.description, z.id),
           distance: dist,
           activeSosCount: activeCount,
+          rescuers_count: rescuersAssigned,
           isShortage,
           shortageCount: Math.max(0, rescuersNeeded - rescuersAssigned),
         };
@@ -174,7 +183,7 @@ const ZoneListScreen = ({ navigation }) => {
 
       // Bộ lọc danh mục
       if (activeFilter === 'CRITICAL') {
-        return zone.severity === 'CRITICAL';
+        return ['CRITICAL', 'HIGH'].includes(zone.severity);
       }
       if (activeFilter === 'SHORTAGE') {
         return zone.isShortage;
@@ -244,35 +253,35 @@ const ZoneListScreen = ({ navigation }) => {
           )}
         </View>
 
-        {/* Filter Chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChipRow}>
+        {/* Filter Segmented Bar */}
+        <View style={styles.filterSegmented}>
           <TouchableOpacity
-            style={[styles.filterChip, activeFilter === 'ALL' && styles.filterChipActive]}
+            style={[styles.filterSegmentBtn, activeFilter === 'ALL' && styles.filterSegmentBtnActive]}
             onPress={() => setActiveFilter('ALL')}
           >
-            <Text style={[styles.filterChipText, activeFilter === 'ALL' && styles.filterChipTextActive]}>
+            <Text style={[styles.filterSegmentText, activeFilter === 'ALL' && styles.filterSegmentTextActive]} numberOfLines={1}>
               Tất cả ({zones.length})
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.filterChip, activeFilter === 'CRITICAL' && styles.filterChipActive]}
+            style={[styles.filterSegmentBtn, activeFilter === 'CRITICAL' && styles.filterSegmentBtnActiveRed]}
             onPress={() => setActiveFilter('CRITICAL')}
           >
-            <Text style={[styles.filterChipText, activeFilter === 'CRITICAL' && styles.filterChipTextActive]}>
-              🔴 Nguy cấp ({zones.filter(z => z.severity === 'CRITICAL').length})
+            <Text style={[styles.filterSegmentText, activeFilter === 'CRITICAL' && styles.filterSegmentTextActive]} numberOfLines={1}>
+              Nguy cấp ({zones.filter(z => ['CRITICAL', 'HIGH'].includes(z.severity)).length})
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.filterChip, activeFilter === 'SHORTAGE' && styles.filterChipActive]}
+            style={[styles.filterSegmentBtn, activeFilter === 'SHORTAGE' && styles.filterSegmentBtnActiveAmber]}
             onPress={() => setActiveFilter('SHORTAGE')}
           >
-            <Text style={[styles.filterChipText, activeFilter === 'SHORTAGE' && styles.filterChipTextActive]}>
-              ⚠️ Cần chi viện ({zones.filter(z => z.isShortage).length})
+            <Text style={[styles.filterSegmentText, activeFilter === 'SHORTAGE' && styles.filterSegmentTextActive]} numberOfLines={1}>
+              Cần chi viện ({zones.filter(z => z.isShortage).length})
             </Text>
           </TouchableOpacity>
-        </ScrollView>
+        </View>
 
         {error && (
           <View style={styles.errorCard}>
@@ -318,7 +327,7 @@ const ZoneListScreen = ({ navigation }) => {
                   </View>
 
                   <Text style={styles.zoneName} numberOfLines={2}>
-                    {zone.name || 'Vùng sự cố'}
+                    {zone.displayName || zone.name || 'Vùng sự cố'}
                   </Text>
                 </View>
               </View>
@@ -379,19 +388,6 @@ const ZoneListScreen = ({ navigation }) => {
           );
         })}
 
-        {/* ─── 4. AI SENTINEL PHÂN TÍCH ƯU TIÊN ────────────────────────── */}
-        <View style={styles.aiCard}>
-          <View style={styles.aiHeader}>
-            <View style={styles.aiIconBox}>
-              <MaterialCommunityIcons name="robot-excited-outline" size={18} color="#FFF" />
-            </View>
-            <Text style={styles.aiLabel}>PHÂN TÍCH ƯU TIÊN CỨU HỘ</Text>
-          </View>
-          <Text style={styles.aiTitle}>Khuyến nghị điều phối lực lượng</Text>
-          <Text style={styles.aiDesc}>
-            Các vùng được đánh dấu "Nguy cấp" và đang thiếu hụt đội ngũ cần được ưu tiên tiếp ứng ngay lập tức. Đội cứu hộ đang rảnh việc vui lòng bấm "Xem chi tiết" để xác nhận tham gia.
-          </Text>
-        </View>
       </ScrollView>
     </ScreenSafeArea>
   );
@@ -413,11 +409,26 @@ const styles = StyleSheet.create({
   searchBar: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingHorizontal: 14, height: 46, borderWidth: 1, borderColor: '#E2E8F0', ...RSHADOWS.card },
   searchInput: { flex: 1, fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
 
-  filterChipRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
-  filterChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: RRADIUS.full, backgroundColor: RCOLORS.bgWhite, borderWidth: 1, borderColor: '#E2E8F0' },
-  filterChipActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
-  filterChipText: { fontSize: RFONTS.xs, fontWeight: '600', color: RCOLORS.textSecondary },
-  filterChipTextActive: { color: '#FFF', fontWeight: '700' },
+  filterSegmented: {
+    flexDirection: 'row',
+    backgroundColor: '#E2E8F0',
+    borderRadius: RRADIUS.md,
+    padding: 3,
+    gap: 4,
+  },
+  filterSegmentBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderRadius: RRADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterSegmentBtnActive: { backgroundColor: RCOLORS.bgNavy },
+  filterSegmentBtnActiveRed: { backgroundColor: RCOLORS.primary },
+  filterSegmentBtnActiveAmber: { backgroundColor: '#D97706' },
+  filterSegmentText: { fontSize: 12, fontWeight: '700', color: RCOLORS.textSecondary },
+  filterSegmentTextActive: { color: '#FFF', fontWeight: '800' },
 
   zoneCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 14, ...RSHADOWS.card, borderWidth: 1, borderColor: '#E2E8F0' },
   zoneTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
