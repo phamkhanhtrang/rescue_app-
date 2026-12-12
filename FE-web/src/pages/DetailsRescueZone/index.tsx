@@ -321,6 +321,19 @@ export default function Page() {
                     <p className="text-slate-600 text-xs mt-1.5 max-w-xl leading-relaxed">
                       {zone.description || "Chưa có mô tả chi tiết cho vùng cứu hộ này."}
                     </p>
+                    {teamCounts.length > 0 && (
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-600 mr-1">Chuyên môn cần:</span>
+                        {teamCounts.map(([team]) => (
+                          <span
+                            key={team}
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/80 text-slate-800 border border-slate-200"
+                          >
+                            Đội {team.toLocaleLowerCase("vi")}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="shrink-0 sm:text-right">
                     <span className="text-slate-500 text-xs font-medium flex items-center sm:justify-end gap-1">
@@ -366,12 +379,34 @@ export default function Page() {
                   <>
                     {teamCounts.length > 0 && (
                       <ul className="divide-y divide-slate-100">
-                        {teamCounts.map(([team, count]) => (
-                          <li key={team} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
-                            <span className="font-semibold text-slate-800">Đội {team.toLocaleLowerCase("vi")}</span>
-                            <span className="text-slate-500">{count} SOS đang mở</span>
-                          </li>
-                        ))}
+                        {teamCounts.map(([team, count]) => {
+                          const teamLower = team.toLocaleLowerCase("vi");
+                          const matchingTeams = activeMissions.filter((m) => {
+                            const roleLower = String(m.role || "").toLocaleLowerCase("vi");
+                            if (teamLower.includes("y tế")) return roleLower.includes("y tế");
+                            if (teamLower.includes("hậu cần")) return roleLower.includes("hậu cần") || roleLower.includes("lương thực") || roleLower.includes("thực phẩm");
+                            if (teamLower.includes("cứu nạn") || teamLower.includes("sơ tán")) return roleLower.includes("cứu hộ") || roleLower.includes("cứu nạn") || roleLower.includes("sơ tán");
+                            return roleLower.includes(teamLower);
+                          }).length;
+
+                          return (
+                            <li key={team} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold text-slate-800">Đội {teamLower}</span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                    matchingTeams > 0
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : "bg-red-50 text-red-700"
+                                  }`}
+                                >
+                                  {matchingTeams > 0 ? `Đã có ${matchingTeams} đội` : "Đang thiếu đội"}
+                                </span>
+                              </div>
+                              <span className="text-slate-500">{count} SOS đang mở</span>
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                     {uncategorizedOpenCount > 0 && (
