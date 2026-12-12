@@ -37,7 +37,7 @@ function useUnreadCount(
   getUnreadCount: (signal: AbortSignal) => Promise<{ data: { count: number } }>,
   revision?: number,
 ) {
-  const [count, setCount] = useState(0);
+  const [count, setCount] = useState<number | null>(null);
 
   useEffect(() => {
     let request: AbortController | undefined;
