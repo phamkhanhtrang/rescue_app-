@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import AdminLayout from "../../components/AdminLayout";
+import { useAutoMarkSeenOnScroll } from "../../hooks/useAutoMarkSeenOnScroll";
 import { api, apiClient } from "../../services/api";
 import { Search, RefreshCw, X, UserCheck, Shield, ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -91,6 +92,13 @@ export default function Account() {
       }
     }
   };
+
+  const markSeenOnScroll = (id: string) => {
+    const target = users.find((u) => u.id === id);
+    if (!target || target.is_seen_by_admin !== false || seenAccountIds.current.has(id)) return;
+    return markSeen(id, detailGeneration.current);
+  };
+  const registerAccountSeenRef = useAutoMarkSeenOnScroll(markSeenOnScroll);
 
   const openDetail = async (id: string) => {
     const generation = ++detailGeneration.current;
@@ -301,6 +309,7 @@ export default function Account() {
                   return (
                     <tr
                       key={u.id}
+                      ref={registerAccountSeenRef(u.id, u.is_seen_by_admin === false)}
                       className={`[&>td]:border-y [&>td]:transition-colors [&:hover>td]:bg-slate-50/50
                         [&>td:first-child]:rounded-l-[10px] [&>td:first-child]:border-l
                         [&>td:last-child]:rounded-r-[10px] [&>td:last-child]:border-r

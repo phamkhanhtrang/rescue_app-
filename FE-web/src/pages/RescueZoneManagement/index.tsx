@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from "react";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
+import { useAutoMarkSeenOnScroll } from "../../hooks/useAutoMarkSeenOnScroll";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
 import DataNotice from "../../components/DataNotice";
@@ -169,7 +170,9 @@ export default function RescueZoneManagementPage() {
   const [loadError, setLoadError] = useState("");
   const [seenError, setSeenError] = useState("");
   const [sosUnreadRevision, setSosUnreadRevision] = useState(0);
+  const [zoneUnreadRevision, setZoneUnreadRevision] = useState(0);
   const seenSosIds = useRef(new Set<string>());
+  const seenZoneIds = useRef(new Set<string>());
   const loadPending = useRef(false);
   const refreshQueued = useRef(false);
   const mounted = useRef(false);
@@ -393,6 +396,25 @@ export default function RescueZoneManagementPage() {
       if (mounted.current) setSeenError(`Không thể đánh dấu SOS đã đọc. ${apiErrorMessage(error)}`);
     }
   };
+
+  const markZoneSeen = async (id: string) => {
+    const zone = zones.find((item) => item.id === id);
+    if (!zone || !isUnread(zone) || seenZoneIds.current.has(id)) return;
+    try {
+      await api.zones.markSeen(id);
+      if (!mounted.current) return;
+      seenZoneIds.current.add(id);
+      setZones((items) => items.map((item) =>
+        item.id === id ? { ...item, is_seen_by_admin: true } : item
+      ));
+      setZoneUnreadRevision((revision) => revision + 1);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const registerSosSeenRef = useAutoMarkSeenOnScroll(markSosSeen);
+  const registerZoneSeenRef = useAutoMarkSeenOnScroll(markZoneSeen);
 
   // Logic tính toán số liệu thống kê
   const getTodayStr = () => new Date().toISOString().split("T")[0];
@@ -881,7 +903,7 @@ export default function RescueZoneManagementPage() {
   };
 
   return (
-    <AdminLayout sosUnreadRevision={sosUnreadRevision}>
+    <AdminLayout sosUnreadRevision={sosUnreadRevision} zoneUnreadRevision={zoneUnreadRevision}>
       <div className="space-y-6">
         <DataNotice loading={loading} error={loadError} onRetry={() => fetchZones(false)} hasData={Object.keys(lastResponses.current).length > 0} />
         {/* Header Title */}
@@ -1437,6 +1459,7 @@ export default function RescueZoneManagementPage() {
                         return (
                           <tr
                             key={s.id}
+                            ref={registerSosSeenRef(s.id, isUnread(s))}
                             className={rescueRowClass(s, isChecked)}
                           >
                             <td className="px-4 py-4 text-center">
@@ -1600,6 +1623,7 @@ export default function RescueZoneManagementPage() {
                     filteredZones.map((z) => (
                       <tr
                         key={z.id}
+                        ref={registerZoneSeenRef(z.id, isUnread(z))}
                         className={rescueRowClass(z)}
                       >
                         <td className="px-3 py-4 sm:px-4">

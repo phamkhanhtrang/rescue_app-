@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
+import { useAutoMarkSeenOnScroll } from "../../hooks/useAutoMarkSeenOnScroll";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
 import SOSDetailModal from "../../components/SOSDetailModal";
@@ -136,11 +137,12 @@ export default function SOSAll() {
         item.id === id ? { ...item, is_seen_by_admin: true } : item
       ));
       setSosUnreadRevision((revision) => revision + 1);
-      void fetchData();
     } catch (err) {
       if (mounted.current) setSeenError(apiErrorMessage(err));
     }
   };
+
+  const registerSosSeenRef = useAutoMarkSeenOnScroll(markSeen);
 
   // Filtered results
   const filteredSos = useMemo(() => {
@@ -478,6 +480,7 @@ export default function SOSAll() {
               return (
                 <div
                   key={item.id}
+                  ref={registerSosSeenRef(item.id, item.is_seen_by_admin === false)}
                   onClick={() => setSelectedSosId(item.id)}
                   className={`card p-5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group ${
                     item.is_seen_by_admin === false ? "border-red-500 hover:border-red-600" : "hover:border-slate-300"
