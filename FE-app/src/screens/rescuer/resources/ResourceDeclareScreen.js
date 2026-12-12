@@ -86,7 +86,6 @@ const ResourceDeclareScreen = ({ navigation }) => {
   const [numberStaff, setNumberStaff] = useState(1);
   const [loading, setLoading] = useState(false);
   const [vehicleCount, setVehicleCount] = useState(0);
-  const [available, setAvailable] = useState(true);
   const [resourceState, setResourceState] = useState(null);
 
   const [modalConfig, setModalConfig] = useState({
@@ -112,7 +111,6 @@ const ResourceDeclareScreen = ({ navigation }) => {
           setSelectedTypes(r.specialties || []);
           setInitialSpecialties(r.specialties || []);
           setSelectedSupplies(normalizeSupplySelection(r.supplies));
-          setAvailable(r.is_available);
         }
       })
       .catch((e) => {
@@ -196,7 +194,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
           number_staff: numberStaff,
           specialties: selectedTypes,
           supplies: filteredSupplies,
-          is_available: available,
+          is_available: true,
         };
 
       await API.resources.save(payload);
@@ -391,18 +389,6 @@ const ResourceDeclareScreen = ({ navigation }) => {
               </View>
             )}
           </View>
-        </View>
-
-        <View style={styles.staffCard}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.staffLabel}>Sẵn sàng nhận nhiệm vụ</Text>
-            <Text style={styles.staffSubLabel}>Chọn Không khi đội chưa thể triển khai</Text>
-          </View>
-          <YesNoToggle
-            value={available}
-            disabled={!!resourceState?.reserved}
-            onChange={setAvailable}
-          />
         </View>
 
         {/* ── Map preview ──────────────────────────────────────────────────── */}
