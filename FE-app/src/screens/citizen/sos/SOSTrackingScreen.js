@@ -23,8 +23,8 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../consta
 
 const STATUS = {
   PENDING: 'Chờ phân công đội cứu hộ',
-  ACKNOWLEDGED: 'Đội cứu hộ đã tiếp nhận',
-  IN_PROGRESS: 'Đội cứu hộ đang hỗ trợ',
+  ACKNOWLEDGED: 'Đội cứu hộ đang xử lý',
+  IN_PROGRESS: 'Đội cứu hộ đang xử lý',
   RESOLVED: 'Đã hoàn thành cứu hộ',
   CANCELLED: 'Đã hủy yêu cầu',
 };

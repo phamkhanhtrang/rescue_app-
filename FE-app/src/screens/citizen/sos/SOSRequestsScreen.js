@@ -29,8 +29,8 @@ const cleanAddress = (addr) => {
 
 const STATUS = {
   PENDING: 'CHỜ PHÂN CÔNG',
-  ACKNOWLEDGED: 'ĐÃ TIẾP NHẬN',
-  IN_PROGRESS: 'ĐANG HỖ TRỢ',
+  ACKNOWLEDGED: 'ĐANG XỬ LÝ',
+  IN_PROGRESS: 'ĐANG XỬ LÝ',
   RESOLVED: 'HOÀN THÀNH',
   CANCELLED: 'ĐÃ HỦY',
 };

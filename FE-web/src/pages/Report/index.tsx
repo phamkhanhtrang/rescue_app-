@@ -7,8 +7,8 @@ import { Download, Printer, TrendingUp, CheckCircle, AlertTriangle, FileSpreadsh
 
 const SOS_STATUS_MAP: Record<string, { label: string; badge: string }> = {
   PENDING: { label: "Chờ xử lý", badge: "bg-amber-50 text-amber-700 border-amber-200" },
-  ACKNOWLEDGED: { label: "Đã tiếp nhận", badge: "bg-blue-50 text-blue-700 border-blue-200" },
-  IN_PROGRESS: { label: "Đang cứu hộ", badge: "bg-purple-50 text-purple-700 border-purple-200" },
+  ACKNOWLEDGED: { label: "Đang xử lý", badge: "bg-purple-50 text-purple-700 border-purple-200" },
+  IN_PROGRESS: { label: "Đang xử lý", badge: "bg-purple-50 text-purple-700 border-purple-200" },
   RESOLVED: { label: "Đã giải quyết", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   CANCELLED: { label: "Đã hủy", badge: "bg-slate-100 text-slate-500 border-slate-200" },
 };

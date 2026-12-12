@@ -34,8 +34,8 @@ const VERIFICATION_CONFIG: Record<string, { label: string; bg: string }> = {
 
 const STATUS_CONFIG: Record<string, { label: string; dot: string; text: string }> = {
   PENDING: { label: "Chờ xử lý", dot: "bg-amber-500", text: "text-amber-700" },
-  ACKNOWLEDGED: { label: "Đã tiếp nhận", dot: "bg-blue-500", text: "text-blue-700" },
-  IN_PROGRESS: { label: "Đang cứu nạn", dot: "bg-purple-500", text: "text-purple-700" },
+  ACKNOWLEDGED: { label: "Đang xử lý", dot: "bg-purple-500", text: "text-purple-700" },
+  IN_PROGRESS: { label: "Đang xử lý", dot: "bg-purple-500", text: "text-purple-700" },
   RESOLVED: { label: "Đã giải quyết", dot: "bg-emerald-500", text: "text-emerald-700" },
   CANCELLED: { label: "Đã hủy", dot: "bg-slate-400", text: "text-slate-500" },
 };
@@ -432,9 +432,7 @@ export default function SOSAll() {
             >
               <option value="ALL">Mọi trạng thái cứu hộ</option>
               <option value="PENDING">Chờ xử lý</option>
-              <option value="ACKNOWLEDGED">Đã tiếp nhận</option>
-              <option value="IN_PROGRESS">Đang xử lý</option>
-              <option value="ACTIVE_RESCUE">Đang cứu nạn (Tiếp nhận & Xử lý)</option>
+              <option value="ACTIVE_RESCUE">Đang xử lý</option>
               <option value="RESOLVED">Đã giải quyết</option>
               <option value="CANCELLED">Đã hủy</option>
             </select>

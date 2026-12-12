@@ -81,8 +81,8 @@ const RescuerMapScreen = ({ navigation }) => {
 
   const statusLabel = value => ({
     PENDING: 'Chờ tiếp nhận',
-    ACKNOWLEDGED: 'Đã tiếp nhận',
-    IN_PROGRESS: 'Đang cứu nạn',
+    ACKNOWLEDGED: 'Đang xử lý',
+    IN_PROGRESS: 'Đang xử lý',
     ACTIVE: 'Đang hoạt động',
     CRITICAL: 'Nguy cấp',
     HIGH: 'Cao',

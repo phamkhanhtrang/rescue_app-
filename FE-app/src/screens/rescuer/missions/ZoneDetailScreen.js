@@ -47,7 +47,7 @@ const SUPPLY_LABELS = {
 
 const SOS_STATUS_META = {
   PENDING: { label: 'Chờ xử lý', bg: '#FEF3C7', color: '#B45309' },
-  ACKNOWLEDGED: { label: 'Đã tiếp nhận', bg: '#DBEAFE', color: '#1D4ED8' },
+  ACKNOWLEDGED: { label: 'Đang xử lý', bg: '#E0E7FF', color: '#4338CA' },
   IN_PROGRESS: { label: 'Đang xử lý', bg: '#E0E7FF', color: '#4338CA' },
   RESOLVED: { label: 'Đã giải quyết', bg: '#DCFCE7', color: '#15803D' },
   CANCELLED: { label: 'Đã hủy', bg: '#F1F5F9', color: '#475569' },

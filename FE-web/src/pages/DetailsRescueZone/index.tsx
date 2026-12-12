@@ -45,7 +45,7 @@ const MISSION_STATUS_MAP: Record<string, { label: string; bg: string; text: stri
 
 const SOS_STATUS_MAP: Record<string, { label: string; dot: string }> = {
   PENDING: { label: "Chờ xử lý", dot: "bg-yellow-400" },
-  ACKNOWLEDGED: { label: "Đã tiếp nhận", dot: "bg-blue-400" },
+  ACKNOWLEDGED: { label: "Đang xử lý", dot: "bg-orange-400" },
   IN_PROGRESS: { label: "Đang xử lý", dot: "bg-orange-400" },
   RESOLVED: { label: "Đã giải quyết", dot: "bg-green-400" },
   CANCELLED: { label: "Đã hủy", dot: "bg-slate-300" },
