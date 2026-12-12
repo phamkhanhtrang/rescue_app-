@@ -147,19 +147,31 @@ export default function SOSAll() {
     return sosList.filter((item) => {
       // Search
       if (searchTerm.trim()) {
+        const normalizeText = (v: unknown) =>
+          String(v || "")
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/đ/g, "d");
         const query = searchTerm.trim().toLowerCase();
+        const normQuery = normalizeText(query);
         const cleanIdQuery = query.replace(/^#/, "");
         const sosId = String(item.id || "").toLowerCase();
-        const contactName = (item.contact_name || item.user_full_name || item.citizen_name || "").toLowerCase();
-        const phone = (item.contact_phone || item.phone || "").toLowerCase();
-        const address = (item.address || "").toLowerCase();
-        const note = (item.note || item.description || "").toLowerCase();
+        const names = [item.contact_name, item.user_full_name, item.citizen_name]
+          .filter(Boolean)
+          .join(" ");
+        const phone = String(item.contact_phone || item.phone || "").toLowerCase();
+        const address = String(item.address || "");
+        const note = String(item.note || item.description || "");
         const matchesSearch =
           (cleanIdQuery.length > 0 && sosId.includes(cleanIdQuery)) ||
-          contactName.includes(query) ||
+          names.toLowerCase().includes(query) ||
+          normalizeText(names).includes(normQuery) ||
           phone.includes(query) ||
-          address.includes(query) ||
-          note.includes(query);
+          address.toLowerCase().includes(query) ||
+          normalizeText(address).includes(normQuery) ||
+          note.toLowerCase().includes(query) ||
+          normalizeText(note).includes(normQuery);
         if (!matchesSearch) return false;
       }
 
