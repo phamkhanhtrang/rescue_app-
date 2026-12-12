@@ -8,7 +8,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, Switch,
+  ActivityIndicator,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
@@ -107,14 +107,18 @@ const ResourceDeclareScreen = ({ navigation }) => {
     })();
   }, []);
 
-  const toggleType = (t) =>
+  const setTypeSelected = (t, enabled) =>
     setSelectedTypes(prev =>
-      prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]
+      enabled
+        ? (prev.includes(t) ? prev : [...prev, t])
+        : prev.filter(x => x !== t)
     );
 
-  const toggleSupply = (id) =>
+  const setSupplySelected = (id, enabled) =>
     setSelectedSupplies(prev =>
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+      enabled
+        ? (prev.includes(id) ? prev : [...prev, id])
+        : prev.filter(x => x !== id)
     );
 
   const handleConfirm = async () => {
@@ -218,15 +222,14 @@ const ResourceDeclareScreen = ({ navigation }) => {
           {TYPES.map(t => {
             const sel = selectedTypes.includes(t.code);
             return (
-              <TouchableOpacity
-                disabled={resourceState?.reserved}
-                key={t.code}
-                style={[styles.typeRow, sel && styles.typeRowActive]}
-                onPress={() => toggleType(t.code)}
-              >
-                <Text style={[styles.typeText, sel && styles.typeTextActive]}>{t.label}</Text>
-                {sel && <Text style={styles.typeCheck}>✓</Text>}
-              </TouchableOpacity>
+              <View key={t.code} style={styles.yesNoRow}>
+                <Text style={styles.yesNoLabel}>{t.label}</Text>
+                <YesNoToggle
+                  value={sel}
+                  disabled={!!resourceState?.reserved}
+                  onChange={(val) => setTypeSelected(t.code, val)}
+                />
+              </View>
             );
           })}
         </View>
@@ -266,25 +269,28 @@ const ResourceDeclareScreen = ({ navigation }) => {
           {SUPPLIES.map(item => {
             const sel = selectedSupplies.includes(item.id);
             return (
-              <TouchableOpacity
-                disabled={resourceState?.reserved}
-                key={item.id}
-                style={[styles.typeRow, sel && styles.typeRowActive]}
-                onPress={() => toggleSupply(item.id)}
-              >
-                <Text style={[styles.typeText, sel && styles.typeTextActive]}>{item.label}</Text>
-                {sel && <Text style={styles.typeCheck}>✓</Text>}
-              </TouchableOpacity>
+              <View key={item.id} style={styles.yesNoRow}>
+                <Text style={styles.yesNoLabel}>{item.label}</Text>
+                <YesNoToggle
+                  value={sel}
+                  disabled={!!resourceState?.reserved}
+                  onChange={(val) => setSupplySelected(item.id, val)}
+                />
+              </View>
             );
           })}
         </View>
 
         <View style={styles.staffCard}>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={styles.staffLabel}>Sẵn sàng nhận nhiệm vụ</Text>
-            <Text style={styles.staffSubLabel}>Tắt khi đội chưa thể triển khai</Text>
+            <Text style={styles.staffSubLabel}>Chọn Không khi đội chưa thể triển khai</Text>
           </View>
-          <Switch disabled={resourceState?.reserved} value={available} onValueChange={setAvailable} />
+          <YesNoToggle
+            value={available}
+            disabled={!!resourceState?.reserved}
+            onChange={setAvailable}
+          />
         </View>
 
         {/* ── Map preview ──────────────────────────────────────────────────── */}
@@ -357,6 +363,27 @@ const ResourceDeclareScreen = ({ navigation }) => {
   );
 };
 
+const YesNoToggle = ({ value, onChange, disabled }) => (
+  <View style={styles.yesNoGroup}>
+    <TouchableOpacity
+      activeOpacity={0.8}
+      disabled={disabled}
+      style={[styles.yesNoBtn, value && styles.yesNoBtnYesActive]}
+      onPress={() => onChange(true)}
+    >
+      <Text style={[styles.yesNoBtnText, value && styles.yesNoBtnTextActive]}>Có</Text>
+    </TouchableOpacity>
+    <TouchableOpacity
+      activeOpacity={0.8}
+      disabled={disabled}
+      style={[styles.yesNoBtn, !value && styles.yesNoBtnNoActive]}
+      onPress={() => onChange(false)}
+    >
+      <Text style={[styles.yesNoBtnText, !value && styles.yesNoBtnNoTextActive]}>Không</Text>
+    </TouchableOpacity>
+  </View>
+);
+
 const SectionLabel = ({ index, label }) => (
   <View style={slStyles.row}>
     <Text style={slStyles.index}>{index}.</Text>
@@ -382,6 +409,15 @@ const styles = StyleSheet.create({
   typeText: { fontSize: RFONTS.base, fontWeight: RFONTS.medium, color: RCOLORS.textPrimary },
   typeTextActive: { color: RCOLORS.primary, fontWeight: RFONTS.bold },
   typeCheck: { fontSize: 16, color: RCOLORS.primary },
+  yesNoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingHorizontal: RSPACING.base, paddingVertical: 12, borderWidth: 1.5, borderColor: RCOLORS.border, gap: RSPACING.sm },
+  yesNoLabel: { flex: 1, fontSize: RFONTS.base, fontWeight: RFONTS.semiBold, color: RCOLORS.textPrimary },
+  yesNoGroup: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: RRADIUS.sm, padding: 3, gap: 4 },
+  yesNoBtn: { minWidth: 58, paddingHorizontal: 12, paddingVertical: 7, borderRadius: RRADIUS.sm - 2, alignItems: 'center', justifyContent: 'center' },
+  yesNoBtnYesActive: { backgroundColor: RCOLORS.statusGreen },
+  yesNoBtnNoActive: { backgroundColor: '#E2E8F0' },
+  yesNoBtnText: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.textSecondary },
+  yesNoBtnTextActive: { color: RCOLORS.textWhite },
+  yesNoBtnNoTextActive: { color: RCOLORS.textPrimary },
 
   supplyList: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, overflow: 'hidden', ...RSHADOWS.card },
   supplyRow: { flexDirection: 'row', alignItems: 'center', padding: RSPACING.base, borderBottomWidth: 1, borderBottomColor: RCOLORS.border, gap: RSPACING.sm },

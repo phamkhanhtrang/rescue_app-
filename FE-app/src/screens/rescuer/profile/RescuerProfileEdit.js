@@ -114,7 +114,6 @@ const RescuerProfileEdit = ({ navigation }) => {
         team_code: teamCode,
         phone,
         ...(selectedProvince ? { address: selectedProvince } : {}),
-        specialty: specialty,
       };
 
       const response = await API.rescuers.updateProfile(userInfo.id, payload);
@@ -235,30 +234,6 @@ const RescuerProfileEdit = ({ navigation }) => {
             onChangeText={setTeamCode}
             placeholder="Mã đội hoặc số hiệu cano/xuồng"
           /> */}
-
-          <Text style={styles.fieldLabel}>CHUYÊN MÔN CHÍNH</Text>
-          <View style={styles.specialtyContainer}>
-            {Object.entries({
-              SEARCH_RESCUE: 'Tìm kiếm & cứu nạn',
-              MEDICAL: 'Y tế & Sơ cứu',
-              LOGISTICS: 'Hậu cần & Tiếp tế',
-            }).map(([key, label]) => {
-              const active = specialty === key;
-              return (
-                <TouchableOpacity
-                  key={key}
-                  onPress={() => setSpecialty(key)}
-                  style={[styles.specialtyItem, active && styles.specialtyItemActive]}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.specialtyText, active && styles.specialtyTextActive]}>
-                    {active ? '● ' : '○ '}
-                    {label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
         </View>
 
         <TouchableOpacity
