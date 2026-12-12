@@ -59,8 +59,8 @@ def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=Non
     if Mission.objects.filter(rescuer=team, status__in=BUSY).exists():
         raise ValidationError('Đội đang có nhiệm vụ chưa kết thúc.')
     resource = Resource.objects.filter(rescuer=team).order_by('-created_at').first()
-    if not resource or not resource.is_available or not resource.confirmed_at:
-        raise ValidationError('Đội cần xác nhận nguồn lực sẵn sàng trước khi nhận việc.')
+    if not resource or not resource.confirmed_at:
+        raise ValidationError('Đội cần khai báo và xác nhận nguồn lực trước khi nhận việc.')
     
     targets = []
     if sos_ids:
