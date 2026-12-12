@@ -68,6 +68,18 @@ function useUnreadCount(
   return count;
 }
 
+const SEEN_BASELINE_KEY = "admin_sidebar_seen_baseline";
+
+function readSeenBaseline(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(SEEN_BASELINE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function SliderBar({ sosUnreadRevision, accountUnreadRevision, zoneUnreadRevision }: SliderBarProps) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -76,6 +88,7 @@ export default function SliderBar({ sosUnreadRevision, accountUnreadRevision, zo
   const [realtimeRevision, setRealtimeRevision] = useState(0);
   const accountUnreadCount = useUnreadCount(api.accounts.getUnreadCount, accountUnreadRevision);
   const zoneUnreadCount = useUnreadCount(api.zones.getUnreadCount, zoneUnreadRevision);
+  const [seenBaseline, setSeenBaseline] = useState<Record<string, number>>(readSeenBaseline);
 
   useSosRealtime(() => setRealtimeRevision((revision) => revision + 1));
 
@@ -90,6 +103,71 @@ export default function SliderBar({ sosUnreadRevision, accountUnreadRevision, zo
       });
     return () => { active = false; };
   }, [sosUnreadRevision, realtimeRevision]);
+
+  const rawCounts: Record<string, number | null> = {
+    "/sos": unreadCount,
+    "/rescue-zone-management": zoneUnreadCount,
+    "/account": accountUnreadCount,
+  };
+
+  // Khi đang ở trang nào hoặc khi tổng số chưa đọc giảm xuống dưới mốc cũ thì cập nhật mốc đã xem
+  useEffect(() => {
+    setSeenBaseline((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const path of ["/sos", "/rescue-zone-management", "/account"]) {
+        const current = rawCounts[path];
+        if (current === null || current === undefined) continue;
+        const isCurrentPage =
+          location.pathname === path || location.pathname.startsWith(path + "/");
+        if (isCurrentPage) {
+          if (next[path] !== current) {
+            next[path] = current;
+            changed = true;
+          }
+        } else if (typeof next[path] === "number" && current < next[path]) {
+          next[path] = current;
+          changed = true;
+        }
+      }
+      if (changed) {
+        try {
+          localStorage.setItem(SEEN_BASELINE_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      }
+      return prev;
+    });
+  }, [location.pathname, unreadCount, zoneUnreadCount, accountUnreadCount]);
+
+  const displayCount = (path: string) => {
+    const current = rawCounts[path];
+    if (current === null || current === undefined) return 0;
+    const base = typeof seenBaseline[path] === "number" ? seenBaseline[path] : 0;
+    return Math.max(0, current - base);
+  };
+
+  const sosBadge = displayCount("/sos");
+  const zoneBadge = displayCount("/rescue-zone-management");
+  const accountBadge = displayCount("/account");
+
+  const handleNavClick = (path: string) => {
+    const current = rawCounts[path];
+    if (typeof current === "number") {
+      setSeenBaseline((prev) => {
+        const next = { ...prev, [path]: current };
+        try {
+          localStorage.setItem(SEEN_BASELINE_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+    }
+    navigate(path);
+  };
 
   const handleLogout = async () => {
     const refresh = localStorage.getItem("refresh_token");
@@ -131,7 +209,7 @@ export default function SliderBar({ sosUnreadRevision, accountUnreadRevision, zo
           return (
             <button
               key={item.path}
-              onClick={() => navigate(item.path)}
+              onClick={() => handleNavClick(item.path)}
               className={`flex items-center w-full gap-3 px-3 py-2.5 rounded-btn text-left transition-colors ${isActive
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
@@ -139,28 +217,28 @@ export default function SliderBar({ sosUnreadRevision, accountUnreadRevision, zo
             >
               <Icon size={18} className="shrink-0" />
               <span className="text-sm font-medium truncate">{item.name}</span>
-              {item.path === "/sos" && unreadCount !== null && unreadCount > 0 && (
+              {item.path === "/sos" && sosBadge > 0 && (
                 <span
                   className="ml-auto shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white"
-                  aria-label={`${unreadCount} SOS chưa đọc`}
+                  aria-label={`${sosBadge} SOS mới`}
                 >
-                  {unreadCount}
+                  {sosBadge}
                 </span>
               )}
-              {item.path === "/rescue-zone-management" && zoneUnreadCount > 0 && (
+              {item.path === "/rescue-zone-management" && zoneBadge > 0 && (
                 <span
                   className="ml-auto shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white"
-                  aria-label={`${zoneUnreadCount} khu vực chưa đọc`}
+                  aria-label={`${zoneBadge} khu vực mới`}
                 >
-                  {zoneUnreadCount}
+                  {zoneBadge}
                 </span>
               )}
-              {item.path === "/account" && accountUnreadCount > 0 && (
+              {item.path === "/account" && accountBadge > 0 && (
                 <span
                   className="ml-auto shrink-0 rounded-full bg-blue-600 px-2 py-0.5 text-xs font-bold text-white"
-                  aria-label={`${accountUnreadCount} tài khoản chưa đọc`}
+                  aria-label={`${accountBadge} tài khoản mới`}
                 >
-                  {accountUnreadCount}
+                  {accountBadge}
                 </span>
               )}
             </button>
