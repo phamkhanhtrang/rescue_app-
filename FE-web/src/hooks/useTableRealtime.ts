@@ -13,7 +13,7 @@ export function useTableRealtime(
   const callbackRef = useRef(onChange);
   callbackRef.current = onChange;
   const instanceId = useId();
-  const tableKey = Array.isArray(tables) ? tables.join(",") : tables;
+  const tableKey = typeof tables === "string" ? tables : tables.join(",");
 
   useEffect(() => {
     if (!supabase) return;
