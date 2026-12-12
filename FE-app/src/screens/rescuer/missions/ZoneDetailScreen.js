@@ -12,14 +12,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, RefreshControl,
-  TouchableOpacity, ActivityIndicator,
+  TouchableOpacity, ActivityIndicator, Modal, Linking,
 } from 'react-native';
+import * as Location from 'expo-location';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import MapView, { Marker, Circle, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
-import CustomModal from '../../../components/common/CustomModal';
 import { RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import {
@@ -33,10 +34,53 @@ import {
 const SUPPLY_LABELS = {
   water: 'Nước uống',
   food: 'Thực phẩm/mì',
+  rice: 'Lương khô/Gạo',
   medicine: 'Thuốc men',
+  first_aid: 'Bộ sơ cứu',
+  oxygen: 'Bình oxy',
   life_jacket: 'Áo phao',
+  rescue_rope: 'Dây cứu sinh',
+  flashlight: 'Đèn pin/Bộ đàm',
   blanket: 'Chăn ấm',
   clothes: 'Quần áo',
+};
+
+const SOS_STATUS_META = {
+  PENDING: { label: 'Chờ xử lý', bg: '#FEF3C7', color: '#B45309' },
+  ACKNOWLEDGED: { label: 'Đã tiếp nhận', bg: '#DBEAFE', color: '#1D4ED8' },
+  IN_PROGRESS: { label: 'Đang xử lý', bg: '#E0E7FF', color: '#4338CA' },
+  RESOLVED: { label: 'Đã giải quyết', bg: '#DCFCE7', color: '#15803D' },
+  CANCELLED: { label: 'Đã hủy', bg: '#F1F5F9', color: '#475569' },
+};
+
+const VERIFY_STATUS_META = {
+  VERIFIED: { label: 'Đã xác minh', bg: '#DCFCE7', color: '#15803D' },
+  CHECKING: { label: 'Đang kiểm tra', bg: '#E0F2FE', color: '#0369A1' },
+  UNVERIFIED: { label: 'Chưa xác minh', bg: '#FEF3C7', color: '#B45309' },
+  INCORRECT: { label: 'Tin giả / Hủy', bg: '#FEE2E2', color: '#B91C1C' },
+};
+
+const TRUST_TIER_META = {
+  AUTO_VERIFIED: { label: 'Tin cậy cao', bg: '#DCFCE7', color: '#15803D' },
+  NEED_REVIEW: { label: 'Cần kiểm tra', bg: '#FEF3C7', color: '#B45309' },
+  AUTO_REJECTED: { label: 'Nghi tin giả', bg: '#FEE2E2', color: '#B91C1C' },
+};
+
+const haversineKm = (lat1, lon1, lat2, lon2) => {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const formatDistanceLabel = (km) => {
+  if (!Number.isFinite(km)) return null;
+  if (km < 1) return `${Math.max(10, Math.round(km * 1000))} m`;
+  return `${km.toFixed(1)} km`;
 };
 
 const ZoneDetailScreen = ({ navigation, route }) => {
@@ -49,6 +93,24 @@ const ZoneDetailScreen = ({ navigation, route }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [showSosList, setShowSosList] = useState(false);
+  const [userLocation, setUserLocation] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') return;
+        const last = await Location.getLastKnownPositionAsync().catch(() => null);
+        if (active && last?.coords) setUserLocation(last.coords);
+        const cur = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+        if (active && cur?.coords) setUserLocation(cur.coords);
+      } catch {
+        // Ignore GPS errors; distance is optional.
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const fetchData = useCallback(async (isRefresh = false) => {
     if (!zoneId) {
@@ -115,16 +177,15 @@ const ZoneDetailScreen = ({ navigation, route }) => {
   const lat = Number(displayZone.location_lat);
   const lng = Number(displayZone.location_lng);
   const hasValidCoords = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  const distanceKm =
+    hasValidCoords && userLocation
+      ? haversineKm(userLocation.latitude, userLocation.longitude, lat, lng)
+      : null;
+  const distanceText = formatDistanceLabel(distanceKm);
 
   const teamsNeeded = displayZone.rescuers_needed || 0;
   const remainingTeams = Math.max(0, teamsNeeded - missionsCount);
   const teamProgressPct = teamsNeeded > 0 ? Math.min(100, Math.round((missionsCount / teamsNeeded) * 100)) : 0;
-
-  const sosEntries = sosSignals.map(sos => {
-    const { cleanNote, address } = parseSosDetails(sos);
-    return { id: sos.id, text: cleanNote || address };
-  });
-  const cleanNotes = sosEntries.map(entry => entry.text).filter(Boolean);
 
   const emergencyTypes = [...new Set(sosSignals.map(s => s.emergency_type).filter(Boolean))];
 
@@ -212,11 +273,19 @@ const ZoneDetailScreen = ({ navigation, route }) => {
             <Text style={styles.levelBadgeText}>{sevMeta.shortLabel}</Text>
           </View>
 
+          {distanceText && (
+            <View style={styles.distanceBadge}>
+              <MaterialCommunityIcons name="map-marker-distance" size={14} color="#FFF" />
+              <Text style={styles.distanceBadgeText}>Cách {distanceText}</Text>
+            </View>
+          )}
+
           <View style={styles.zoneNameOverlay}>
             <Text style={styles.zoneNameText} numberOfLines={2}>{cleanZoneName}</Text>
             {hasValidCoords && (
               <Text style={styles.coordSub}>
                 Tọa độ: {lat.toFixed(5)}, {lng.toFixed(5)}
+                {distanceText ? ` · Cách bạn ${distanceText}` : ''}
                 {displayZone.sector_code ? ` · Mã ${displayZone.sector_code}` : ''}
               </Text>
             )}
@@ -232,19 +301,24 @@ const ZoneDetailScreen = ({ navigation, route }) => {
         {/* ── THẺ TỔNG QUAN TÌNH HÌNH ──────────────────────────────────────── */}
         <View style={styles.demandCard}>
           <View style={styles.demandTopRow}>
-            <View>
+            <View style={{ flex: 1 }}>
               <Text style={styles.demandLabel}>SỐ NGƯỜI CẦN CỨU TRONG VÙNG</Text>
               <Text style={styles.demandNumber}>
                 {displayZone.people_affected || sosSignals.reduce((sum, s) => sum + (s.people_count || 1), 0)} Người
               </Text>
+              {distanceText && (
+                <Text style={styles.demandDistance}>📍 Khoảng cách từ vị trí của bạn: {distanceText}</Text>
+              )}
             </View>
 
             <TouchableOpacity
               style={styles.sosMini}
+              activeOpacity={0.85}
               onPress={() => setShowSosList(true)}
             >
               <MaterialCommunityIcons name="alert-decagram" size={16} color="#FFF" />
               <Text style={styles.sosMiniText}>{sosSignals.length} SOS</Text>
+              <MaterialCommunityIcons name="chevron-right" size={16} color="#FFF" />
             </TouchableOpacity>
           </View>
 
@@ -257,23 +331,6 @@ const ZoneDetailScreen = ({ navigation, route }) => {
               ))}
             </View>
           )}
-
-          <View style={styles.noteBox}>
-            <Text style={styles.demandUrgent}>Tình hình thực địa:</Text>
-            <Text style={styles.demandDesc}>
-              {cleanNotes.length > 0
-                ? cleanNotes[0]
-                : (displayZone.description || 'Chưa có mô tả chi tiết.')}
-              {cleanNotes.length > 1 ? ` (+${cleanNotes.length - 1} báo cáo khác)` : ''}
-            </Text>
-            {sosSignals.some(s => s.fake_sos_warning) && (
-              <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5' }}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
-                  ⚠️ {sosSignals.find(s => s.fake_sos_warning)?.fake_sos_warning}
-                </Text>
-              </View>
-            )}
-          </View>
         </View>
 
         {/* ── ĐỘI NGŨ & TIẾN ĐỘ NHÂN LỰC ──────────────────────────────────── */}
@@ -379,27 +436,136 @@ const ZoneDetailScreen = ({ navigation, route }) => {
         </TouchableOpacity>
       </View>
 
-      <CustomModal
+      <Modal
         visible={showSosList}
-        title={`Chi tiết ${sosEntries.length} tín hiệu SOS`}
-        message={sosEntries.length === 0 ? 'Chưa có tín hiệu SOS trong vùng.' : ''}
-        confirmText="Đóng"
-        onConfirm={() => setShowSosList(false)}
-        onCancel={() => setShowSosList(false)}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowSosList(false)}
       >
-        {sosEntries.length > 0 && (
-          <ScrollView style={styles.sosList} contentContainerStyle={styles.sosListContent}>
-            {sosEntries.map(({ id, text }, index) => (
-              <View key={id} style={styles.sosListRow}>
-                <Text style={styles.sosListNumber}>{index + 1}.</Text>
-                <Text style={styles.sosListText}>
-                  {text ? text.replace(/\s*\r?\n\s*/g, ' ') : 'Chưa có thông tin hiện trường.'}
-                </Text>
+        <View style={styles.modalBackdrop}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFillObject}
+            activeOpacity={1}
+            onPress={() => setShowSosList(false)}
+          />
+          <SafeAreaView edges={['bottom']} style={styles.sosModalSheet}>
+            <View style={styles.sosModalHandle} />
+            <View style={styles.sosModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sosModalTitle}>Danh sách SOS trong vùng ({sosSignals.length})</Text>
+                <Text style={styles.sosModalSub} numberOfLines={1}>{cleanZoneName}</Text>
               </View>
-            ))}
-          </ScrollView>
-        )}
-      </CustomModal>
+              <TouchableOpacity style={styles.sosModalCloseBtn} onPress={() => setShowSosList(false)}>
+                <MaterialCommunityIcons name="close" size={22} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.sosList}
+              contentContainerStyle={styles.sosListContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {sosSignals.length === 0 ? (
+                <View style={styles.sosEmptyBox}>
+                  <MaterialCommunityIcons name="shield-check-outline" size={40} color={RCOLORS.textHint} />
+                  <Text style={styles.sosEmptyText}>Chưa có tín hiệu SOS nào trong vùng này.</Text>
+                </View>
+              ) : (
+                sosSignals.map((sos, index) => {
+                  const { cleanNote, address } = parseSosDetails(sos);
+                  const sMeta = SOS_STATUS_META[sos.status] || { label: sos.status || 'Chờ xử lý', bg: '#F1F5F9', color: '#475569' };
+                  const vMeta = VERIFY_STATUS_META[sos.verification_status || 'UNVERIFIED'] || VERIFY_STATUS_META.UNVERIFIED;
+                  const tMeta = sos.trust_tier ? TRUST_TIER_META[sos.trust_tier] : null;
+                  const supplyItems = getSosSupplyNeeds(sos).map(([item, qty]) => {
+                    const label = SUPPLY_LABELS[item] || item;
+                    return qty ? `${label} (${qty})` : label;
+                  });
+                  const senderName = sos.contact_name || sos.citizen_name || 'Người dân cần cứu trợ';
+                  const phone = sos.contact_phone || '';
+                  const sosDistance =
+                    userLocation && Number.isFinite(Number(sos.location_lat)) && Number.isFinite(Number(sos.location_lng))
+                      ? formatDistanceLabel(
+                        haversineKm(userLocation.latitude, userLocation.longitude, Number(sos.location_lat), Number(sos.location_lng))
+                      )
+                      : null;
+
+                  return (
+                    <View
+                      key={sos.id || index}
+                      style={[styles.sosItemCard, sos.fake_sos_warning && styles.sosItemCardWarn]}
+                    >
+                      <View style={styles.sosItemTop}>
+                        <Text style={styles.sosItemIndex}>#{index + 1}</Text>
+                        <Text style={styles.sosItemName} numberOfLines={1}>{senderName}</Text>
+                        <Text style={styles.sosItemPeople}>👥 {sos.people_count || 1} người</Text>
+                      </View>
+
+                      <View style={styles.sosBadgeRow}>
+                        <View style={[styles.sosBadge, { backgroundColor: '#EFF6FF' }]}>
+                          <Text style={[styles.sosBadgeText, { color: '#1D4ED8' }]}>
+                            {getEmergencyTypeLabel(sos.emergency_type)}
+                          </Text>
+                        </View>
+                        <View style={[styles.sosBadge, { backgroundColor: sMeta.bg }]}>
+                          <Text style={[styles.sosBadgeText, { color: sMeta.color }]}>{sMeta.label}</Text>
+                        </View>
+                        <View style={[styles.sosBadge, { backgroundColor: vMeta.bg }]}>
+                          <Text style={[styles.sosBadgeText, { color: vMeta.color }]}>{vMeta.label}</Text>
+                        </View>
+                        {tMeta && (
+                          <View style={[styles.sosBadge, { backgroundColor: tMeta.bg }]}>
+                            <Text style={[styles.sosBadgeText, { color: tMeta.color }]}>{tMeta.label}</Text>
+                          </View>
+                        )}
+                      </View>
+
+                      {!!sos.fake_sos_warning && (
+                        <View style={styles.sosWarnBox}>
+                          <Text style={styles.sosWarnText}>⚠️ {sos.fake_sos_warning}</Text>
+                        </View>
+                      )}
+
+                      {!!address && (
+                        <Text style={styles.sosInfoLine}>
+                          📍 {address}{sosDistance ? ` (cách ${sosDistance})` : ''}
+                        </Text>
+                      )}
+                      {!address && sosDistance && (
+                        <Text style={styles.sosInfoLine}>📍 Cách vị trí của bạn: {sosDistance}</Text>
+                      )}
+
+                      <Text style={styles.sosNoteLine}>
+                        📝 {cleanNote || 'Chưa có mô tả chi tiết.'}
+                      </Text>
+
+                      {supplyItems.length > 0 && (
+                        <Text style={styles.sosSupplyLine}>
+                          📦 Tiếp tế cần: {supplyItems.join(', ')}
+                        </Text>
+                      )}
+
+                      <View style={styles.sosItemFooter}>
+                        <Text style={styles.sosTimeText}>
+                          {sos.sent_at ? new Date(sos.sent_at).toLocaleString('vi-VN') : ''}
+                        </Text>
+                        {!!phone && (
+                          <TouchableOpacity
+                            style={styles.sosCallBtn}
+                            onPress={() => Linking.openURL(`tel:${phone}`)}
+                          >
+                            <MaterialCommunityIcons name="phone" size={14} color="#FFF" />
+                            <Text style={styles.sosCallText}>{phone}</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        </View>
+      </Modal>
     </ScreenSafeArea>
   );
 };
@@ -441,6 +607,19 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   levelBadgeText: { color: '#FFF', fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
+  distanceBadge: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RRADIUS.full,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  distanceBadgeText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
   zoneNameOverlay: {
     position: 'absolute',
     bottom: 0,
@@ -469,6 +648,7 @@ const styles = StyleSheet.create({
   demandTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   demandLabel: { fontSize: 11, fontWeight: '700', color: RCOLORS.textSecondary, letterSpacing: 0.6 },
   demandNumber: { fontSize: 24, fontWeight: '900', color: RCOLORS.textPrimary, marginTop: 2 },
+  demandDistance: { fontSize: 12, fontWeight: '700', color: RCOLORS.bgBlue, marginTop: 4 },
   sosMini: {
     backgroundColor: RCOLORS.primary,
     paddingHorizontal: 12,
@@ -479,11 +659,59 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sosMiniText: { color: '#FFF', fontSize: 13, fontWeight: '800' },
-  sosList: { width: '100%', maxHeight: 280, flexGrow: 0, flexShrink: 1, marginBottom: 18 },
-  sosListContent: { gap: 8 },
-  sosListRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  sosListNumber: { minWidth: 24, color: RCOLORS.primary, fontSize: 14, fontWeight: '800', lineHeight: 20 },
-  sosListText: { flex: 1, color: RCOLORS.textPrimary, fontSize: 14, lineHeight: 20, textAlign: 'left' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'flex-end' },
+  sosModalSheet: {
+    maxHeight: '84%',
+    backgroundColor: '#F8FAFC',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    overflow: 'hidden',
+    paddingTop: 8,
+  },
+  sosModalHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 6 },
+  sosModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  sosModalTitle: { fontSize: 16, fontWeight: '800', color: RCOLORS.textPrimary },
+  sosModalSub: { fontSize: 12, color: RCOLORS.textSecondary, marginTop: 2 },
+  sosModalCloseBtn: { padding: 6, borderRadius: 999, backgroundColor: '#F1F5F9' },
+  sosList: { width: '100%', flexGrow: 0, flexShrink: 1 },
+  sosListContent: { padding: 14, gap: 12, paddingBottom: 28 },
+  sosEmptyBox: { padding: 32, alignItems: 'center', gap: 8 },
+  sosEmptyText: { fontSize: 13, color: RCOLORS.textSecondary },
+  sosItemCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    ...RSHADOWS.card,
+  },
+  sosItemCardWarn: { borderColor: '#FCA5A5', backgroundColor: '#FFFBFB' },
+  sosItemTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sosItemIndex: { fontSize: 13, fontWeight: '900', color: RCOLORS.primary },
+  sosItemName: { flex: 1, fontSize: 15, fontWeight: '800', color: RCOLORS.textPrimary },
+  sosItemPeople: { fontSize: 12, fontWeight: '700', color: '#475569' },
+  sosBadgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  sosBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  sosBadgeText: { fontSize: 11, fontWeight: '700' },
+  sosWarnBox: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 8, padding: 8 },
+  sosWarnText: { fontSize: 12, fontWeight: '700', color: '#991B1B' },
+  sosInfoLine: { fontSize: 12, color: '#334155', lineHeight: 18 },
+  sosNoteLine: { fontSize: 13, color: '#0F172A', lineHeight: 19, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 8 },
+  sosSupplyLine: { fontSize: 12, fontWeight: '700', color: RCOLORS.primary },
+  sosItemFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  sosTimeText: { fontSize: 11, color: RCOLORS.textHint },
+  sosCallBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#16A34A', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+  sosCallText: { fontSize: 12, fontWeight: '800', color: '#FFF' },
 
   typeChipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   typeChip: { backgroundColor: '#EFF6FF', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: '#BFDBFE' },
