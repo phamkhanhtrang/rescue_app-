@@ -197,7 +197,9 @@ export default function SOSAll() {
       }
 
       // Status
-      if (statusFilter !== "ALL" && item.status !== statusFilter) {
+      if (statusFilter === "ACTIVE_RESCUE") {
+        if (item.status !== "IN_PROGRESS" && item.status !== "ACKNOWLEDGED") return false;
+      } else if (statusFilter !== "ALL" && item.status !== statusFilter) {
         return false;
       }
 
@@ -221,7 +223,14 @@ export default function SOSAll() {
       }
 
       // Severity
-      if (severityFilter !== "ALL") {
+      if (severityFilter === "CRITICAL") {
+        const sev = (item.severity || "").toUpperCase();
+        const isCritical =
+          item.status !== "RESOLVED" &&
+          item.status !== "CANCELLED" &&
+          ((item.people_count || 1) >= 3 || sev === "CRITICAL");
+        if (!isCritical) return false;
+      } else if (severityFilter !== "ALL") {
         const sev = (item.severity || "").toUpperCase();
         if (sev !== severityFilter) return false;
       }
@@ -254,14 +263,20 @@ export default function SOSAll() {
 
   // Quick KPI counts
   const kpis = useMemo(() => {
-    const unverified = sosList.filter(
+    const unverified = sosList.filter((s) => {
+      const vStatus = s.verification_status || "UNVERIFIED";
+      const byHuman = s.verification_method === "ADMIN" || s.verification_method === "RESCUER";
+      return (
+        !byHuman &&
+        ["UNVERIFIED", "CHECKING"].includes(vStatus) &&
+        !["RESOLVED", "CANCELLED"].includes(s.status)
+      );
+    }).length;
+    const critical = sosList.filter(
       (s) =>
         s.status !== "RESOLVED" &&
         s.status !== "CANCELLED" &&
-        (!s.verification_status || s.verification_status === "UNVERIFIED" || s.verification_status === "CHECKING")
-    ).length;
-    const critical = sosList.filter(
-      (s) => s.status !== "RESOLVED" && s.status !== "CANCELLED" && (s.people_count || 1) >= 3
+        ((s.people_count || 1) >= 3 || (s.severity || "").toUpperCase() === "CRITICAL")
     ).length;
     const inProgress = sosList.filter(
       (s) => s.status === "IN_PROGRESS" || s.status === "ACKNOWLEDGED"
@@ -307,19 +322,33 @@ export default function SOSAll() {
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
           <div
             onClick={() => {
+              setSearchTerm("");
               setStatusFilter("ALL");
               setVerifyFilter("ALL");
+              setEmergencyFilter("ALL");
+              setSeverityFilter("ALL");
+              setOriginFilter("ALL");
             }}
-            className="stat-card cursor-pointer hover:border-slate-300 transition-colors"
+            className={`stat-card cursor-pointer hover:border-slate-300 transition-colors ${
+              statusFilter === "ALL" && verifyFilter === "ALL" && severityFilter === "ALL"
+                ? "ring-2 ring-slate-300"
+                : ""
+            }`}
           >
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Tổng số SOS</p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{kpis.total}</p>
-            <p className="text-xs text-slate-400 mt-1">Toàn bộ hồ sơ</p>
+            <p className="text-xs text-slate-400 mt-1">Gồm cả đã hủy / tin giả</p>
           </div>
 
           <div
-            onClick={() => setVerifyFilter("UNVERIFIED")}
-            className="stat-card cursor-pointer border-amber-200 bg-amber-50/30 hover:border-amber-300 transition-colors"
+            onClick={() => {
+              setStatusFilter("ALL");
+              setSeverityFilter("ALL");
+              setVerifyFilter(verifyFilter === "NEED_REVIEW" ? "ALL" : "NEED_REVIEW");
+            }}
+            className={`stat-card cursor-pointer border-amber-200 bg-amber-50/30 hover:border-amber-300 transition-colors ${
+              verifyFilter === "NEED_REVIEW" ? "ring-2 ring-amber-400" : ""
+            }`}
           >
             <p className="text-xs font-semibold text-amber-700 uppercase tracking-wider">Cần xác minh</p>
             <p className="text-2xl font-bold text-amber-800 mt-1">{kpis.unverified}</p>
@@ -327,17 +356,29 @@ export default function SOSAll() {
           </div>
 
           <div
-            onClick={() => setSeverityFilter("CRITICAL")}
-            className="stat-card cursor-pointer border-red-200 bg-red-50/30 hover:border-red-300 transition-colors"
+            onClick={() => {
+              setStatusFilter("ALL");
+              setVerifyFilter("ALL");
+              setSeverityFilter(severityFilter === "CRITICAL" ? "ALL" : "CRITICAL");
+            }}
+            className={`stat-card cursor-pointer border-red-200 bg-red-50/30 hover:border-red-300 transition-colors ${
+              severityFilter === "CRITICAL" ? "ring-2 ring-red-400" : ""
+            }`}
           >
             <p className="text-xs font-semibold text-red-700 uppercase tracking-wider">Khẩn cấp</p>
             <p className="text-2xl font-bold text-red-800 mt-1">{kpis.critical}</p>
-            <p className="text-xs text-red-600 mt-1">Ưu tiên cứu nạn</p>
+            <p className="text-xs text-red-600 mt-1">Ưu tiên cứu nạn (≥ 3 người)</p>
           </div>
 
           <div
-            onClick={() => setStatusFilter("IN_PROGRESS")}
-            className="stat-card cursor-pointer hover:border-slate-300 transition-colors"
+            onClick={() => {
+              setVerifyFilter("ALL");
+              setSeverityFilter("ALL");
+              setStatusFilter(statusFilter === "ACTIVE_RESCUE" ? "ALL" : "ACTIVE_RESCUE");
+            }}
+            className={`stat-card cursor-pointer hover:border-slate-300 transition-colors ${
+              statusFilter === "ACTIVE_RESCUE" ? "ring-2 ring-purple-400" : ""
+            }`}
           >
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Đang cứu nạn</p>
             <p className="text-2xl font-bold text-purple-700 mt-1">{kpis.inProgress}</p>
@@ -345,8 +386,14 @@ export default function SOSAll() {
           </div>
 
           <div
-            onClick={() => setStatusFilter("RESOLVED")}
-            className="stat-card cursor-pointer hover:border-slate-300 transition-colors"
+            onClick={() => {
+              setVerifyFilter("ALL");
+              setSeverityFilter("ALL");
+              setStatusFilter(statusFilter === "RESOLVED" ? "ALL" : "RESOLVED");
+            }}
+            className={`stat-card cursor-pointer hover:border-slate-300 transition-colors ${
+              statusFilter === "RESOLVED" ? "ring-2 ring-emerald-400" : ""
+            }`}
           >
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Đã an toàn</p>
             <p className="text-2xl font-bold text-emerald-700 mt-1">{kpis.resolved}</p>
@@ -387,6 +434,7 @@ export default function SOSAll() {
               <option value="PENDING">Chờ xử lý</option>
               <option value="ACKNOWLEDGED">Đã tiếp nhận</option>
               <option value="IN_PROGRESS">Đang xử lý</option>
+              <option value="ACTIVE_RESCUE">Đang cứu nạn (Tiếp nhận & Xử lý)</option>
               <option value="RESOLVED">Đã giải quyết</option>
               <option value="CANCELLED">Đã hủy</option>
             </select>
