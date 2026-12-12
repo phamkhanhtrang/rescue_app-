@@ -21,7 +21,7 @@ def admin_notification_list(request):
         raise PermissionDenied()
     notifications = Notification.objects.annotate(
         report_id=Coalesce('crowd_report_id', 'crowd_report_vote__report_id')
-    ).values('id', 'title', 'message', 'report_id', 'zone_id', 'mission_id', 'is_read', 'created_at')
+    ).order_by('-created_at').values('id', 'title', 'message', 'report_id', 'zone_id', 'mission_id', 'is_read', 'created_at')
     return Response({'results': list(notifications)})
 
 
@@ -72,11 +72,8 @@ def alert_list(request):
         queryset = queryset.filter(is_active=active.lower() == 'true')
     if request.query_params.get('tab') == 'national':
         queryset = queryset.filter(zone__isnull=True)
-    # tab=all never bypasses recipient access for an ordinary user.
-    queryset = queryset.annotate(priority=Case(
-        When(message_type='EMERGENCY', then=Value(1)),
-        default=Value(2), output_field=IntegerField(),
-    )).order_by('priority', '-published_at')
+    # Sắp xếp thuần theo thời gian mới nhất lên đầu
+    queryset = queryset.order_by('-published_at', '-created_at')
     data = AlertListSerializer(queryset, many=True, context={'request': request}).data
     return Response({'count': len(data), 'results': data})
 

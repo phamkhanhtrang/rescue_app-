@@ -87,7 +87,9 @@ const AlertsScreen = ({ navigation }) => {
 
       const data = await API.alerts.getAll(params);
       if (!isCurrent()) return;
-      setAlerts(activeAlerts(data.results || []));
+      const list = activeAlerts(data.results || []);
+      list.sort((a, b) => new Date(b.published_at || b.created_at || 0).getTime() - new Date(a.published_at || a.created_at || 0).getTime());
+      setAlerts(list);
       setError('');
     } catch (error) {
       if (!isCurrent()) return;

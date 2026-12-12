@@ -96,9 +96,16 @@ export default function useRescuerNotifications(userId) {
     setReadRequests(current => current.has(id) ? current : new Set([...current, id]));
   };
 
-  const urgentAlerts = (alerts || []).filter(alert => !isSystemNotification(alert));
-  const systemAlerts = (alerts || []).filter(isSystemNotification);
-  const teamRequests = requests || [];
+  const byNewestAlert = (a, b) =>
+    new Date(b.published_at || b.created_at || 0).getTime() -
+    new Date(a.published_at || a.created_at || 0).getTime();
+  const byNewestRequest = (a, b) =>
+    new Date(b.created_at || b.joined_at || 0).getTime() -
+    new Date(a.created_at || a.joined_at || 0).getTime();
+
+  const urgentAlerts = (alerts || []).filter(alert => !isSystemNotification(alert)).sort(byNewestAlert);
+  const systemAlerts = (alerts || []).filter(isSystemNotification).sort(byNewestAlert);
+  const teamRequests = [...(requests || [])].sort(byNewestRequest);
   const unseenInCategory = {
     URGENT: urgentAlerts.filter(alert => !alert.is_read).map(alertKey).filter(key => !seenInCategory.has(key)),
     REQUESTS: teamRequests.filter(request => !readRequests.has(request.id)).map(supportKey).filter(key => !seenInCategory.has(key)),
