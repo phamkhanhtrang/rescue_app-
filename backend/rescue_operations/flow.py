@@ -2,9 +2,10 @@
 import math
 import uuid
 from decimal import Decimal
+from django.contrib.auth import get_user_model
 from django.core import signing
 from django.db import transaction, IntegrityError
-from django.db.models import Sum
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -16,6 +17,7 @@ from .models import SOSSignal, SOSEvent, Zone, SOSImage
 from .serializers import SOSSignalSerializer, SOSImageSerializer
 
 OPEN = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS']
+SUPPLY_SELECTION_TYPES = ('food', 'life_jacket', 'medicine', 'water')
 SALT = 'guardian.sos.guest.v1'
 
 
@@ -61,30 +63,46 @@ def event(sos, kind, message, user=None):
         actor=user if user and user.is_authenticated else None)
 
 
+@transaction.atomic
 def recount(zone_id):
     if not zone_id:
         return
-    qs = SOSSignal.objects.filter(zone_id=zone_id, status__in=OPEN).exclude(verification_status='INCORRECT')
-    total_people = qs.aggregate(n=Sum('people_count'))['n'] or 0
+    zone_query = Zone.objects.filter(pk=zone_id)
+    zone = zone_query.select_for_update(no_key=True).only('name', 'status').first()
+    if zone is None:
+        return
+
+    all_sos = SOSSignal.objects.filter(zone_id=zone_id).exclude(verification_status='INCORRECT')
+    active_sos = list(all_sos.filter(status__in=OPEN))
+    total_people = sum(sos.people_count or 0 for sos in active_sos)
     updates = {
         'people_affected': total_people,
         'rescuers_needed': max(1, (total_people + 4) // 5) if total_people else 0,
     }
-    active_sos = list(qs)
+    rescued_count = 0
     if active_sos:
         from ai.clustering import map_severity
         updates['severity'] = map_severity(active_sos)
-
-    # S3: Auto-close Zone if all valid SOS requests within the zone are resolved or cancelled
-    all_sos = SOSSignal.objects.filter(zone_id=zone_id).exclude(verification_status='INCORRECT')
-    should_resolve = all_sos.exists() and not qs.exists()
-
-    if should_resolve:
-        current_zone = Zone.objects.filter(pk=zone_id).first()
-        if current_zone and current_zone.status in ['ACTIVE', 'STABILIZING']:
+    elif zone.status in ('ACTIVE', 'STABILIZING'):
+        outcomes = all_sos.aggregate(
+            total=Count('pk'),
+            rescued=Count('pk', filter=Q(signal_type='SOS', status='RESOLVED')),
+        )
+        if outcomes['total']:
             updates['status'] = 'RESOLVED'
+            rescued_count = outcomes['rescued']
 
-    Zone.objects.filter(pk=zone_id).update(**updates)
+    zone_query.update(**updates)
+
+    # Only count an actual rescue as success when the zone closes.
+    if rescued_count:
+        from communications.models import Notification
+
+        Notification.objects.create(
+            zone=zone,
+            title=f'Khu vực đã giải quyết: {zone.name}',
+            message=f'Đã xử lý thành công {rescued_count} SOS trong khu vực.',
+        )
 
     # If zone has auto-resolved, close ongoing missions and free rescue teams
     if updates.get('status') == 'RESOLVED':
@@ -386,6 +404,37 @@ class Intake(serializers.Serializer):
     note = serializers.CharField(max_length=4000, required=False, allow_blank=True, default='')
 
 
+def _unfinished_sos_id(**filters):
+    return (
+        SOSSignal.objects.filter(signal_type='SOS', **filters)
+        .exclude(status__in=('RESOLVED', 'CANCELLED'))
+        .order_by('-sent_at')
+        .values_list('pk', flat=True)
+        .first()
+    )
+
+
+def _active_sos_conflict(sos_id):
+    return Response({
+        'code': 'active_sos_exists',
+        'error': 'Bạn chỉ có thể gửi SOS mới khi yêu cầu đang xử lý đã hoàn thành hoặc được hủy.',
+        'sos_id': str(sos_id),
+    }, status=409)
+
+
+def _guest_sos_keys(data):
+    tokens = data.getlist('previous_sos_keys') if hasattr(data, 'getlist') else data.get('previous_sos_keys', [])
+    if not isinstance(tokens, list):
+        return []
+    keys = set()
+    for token in tokens:
+        try:
+            keys.add(ticket_key(token))
+        except PermissionDenied:
+            continue
+    return keys
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 @throttle_classes([IntakeThrottle])
@@ -396,6 +445,10 @@ def draft(request):
         if sos:
             can_read(request, sos)
         return Response({'sos': serialize(sos) if sos else None})
+    if request.user.is_authenticated and request.user.role == 'CITIZEN':
+        active_id = _unfinished_sos_id(citizen=request.user)
+        if active_id is not None:
+            return _active_sos_conflict(active_id)
     return Response({'tracking_key': signing.dumps(str(uuid.uuid4()), salt=SALT)})
 
 
@@ -413,6 +466,7 @@ def create(request):
     values = data.validated_data
     values['contact_phone'] = values.pop('phone')
     citizen = request.user if request.user.is_authenticated else None
+    guest_keys = _guest_sos_keys(request.data) if citizen is None else set()
 
     uploaded_images = request.FILES.getlist('images')
     if not uploaded_images and request.FILES.get('image'):
@@ -420,6 +474,19 @@ def create(request):
 
     try:
         with transaction.atomic():
+            if citizen and citizen.role == 'CITIZEN':
+                # Serialize new submissions for this account, including requests with different keys.
+                get_user_model().objects.select_for_update().only('pk').get(pk=citizen.pk)
+                existing = SOSSignal.objects.filter(request_key=key).first()
+                if existing:
+                    can_read(request, existing)
+                    return Response(serialize(existing, viewer=citizen))
+                active_id = _unfinished_sos_id(citizen=citizen)
+            else:
+                active_id = _unfinished_sos_id(citizen__isnull=True, request_key__in=guest_keys) if guest_keys else None
+            if active_id is not None:
+                return _active_sos_conflict(active_id)
+
             sos = SOSSignal.objects.create(request_key=key, citizen=citizen, **values)
             event(sos, 'CREATED', 'Đã tiếp nhận yêu cầu cứu trợ.', citizen)
 
@@ -429,7 +496,9 @@ def create(request):
             if uploaded_images:
                 event(sos, 'IMAGE', f'Đã tải lên {len(uploaded_images)} ảnh hiện trường.', citizen)
     except IntegrityError:
-        sos = SOSSignal.objects.get(request_key=key)
+        sos = SOSSignal.objects.filter(request_key=key).first()
+        if sos is None:
+            raise
         can_read(request, sos)
         return Response(serialize(sos, viewer=citizen))
     # Gom cụm, chấm điểm và đọc ghi chú chạy nền: người gửi nhận phản hồi ngay,
@@ -442,6 +511,23 @@ def create(request):
         import logging
         logging.getLogger(__name__).exception('AI pipeline unavailable; SOS saved')
     return Response(serialize(sos, viewer=citizen), status=201)
+
+
+@api_view(['GET'])
+def sos_unread_count(request):
+    if not admin(request.user):
+        raise PermissionDenied('Chỉ quản trị viên được xem số SOS chưa đọc.')
+    return Response({'count': SOSSignal.objects.filter(is_seen_by_admin=False).count()})
+
+
+@api_view(['POST'])
+def mark_sos_seen(request, pk):
+    if not admin(request.user):
+        raise PermissionDenied('Chỉ quản trị viên được đánh dấu đã xem SOS.')
+    signals = SOSSignal.objects.filter(pk=pk)
+    if not signals.filter(is_seen_by_admin=False).update(is_seen_by_admin=True):
+        get_object_or_404(signals.only('pk'))
+    return Response({'is_seen_by_admin': True})
 
 
 @api_view(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
@@ -509,20 +595,36 @@ def detail(request, pk):
                 elif previous == 'INCORRECT' and sos.status == 'CANCELLED':
                     sos.status = 'PENDING'
             elif action == 'update_supplies_needed':
-                supplies = request.data.get('supplies_needed')
-                if not isinstance(supplies, dict):
-                    raise ValidationError('Nhu cầu tiếp tế không hợp lệ.')
-                clean = {}
-                for item, qty in supplies.items():
-                    try:
-                        qty = int(qty)
-                    except (ValueError, TypeError):
-                        raise ValidationError(f'Số lượng {item} không hợp lệ.')
-                    if qty < 0 or qty > 100000:
-                        raise ValidationError('Số lượng nhu cầu phải từ 0 đến 100000.')
-                    if qty:
-                        clean[str(item)[:50]] = qty
-                sos.supplies_needed = clean
+                if 'supply_types' in request.data:
+                    selected = request.data['supply_types']
+                    if not isinstance(selected, list) or any(item not in SUPPLY_SELECTION_TYPES for item in selected):
+                        raise ValidationError('Loại vật phẩm tiếp tế không hợp lệ.')
+                    needs = dict(sos.supplies_needed) if isinstance(sos.supplies_needed, dict) else {}
+                    needs.pop('supply_types', None)
+                    for item in SUPPLY_SELECTION_TYPES:
+                        if item not in selected or not needs.get(item):
+                            needs.pop(item, None)
+                    types_only = [
+                        item for item in SUPPLY_SELECTION_TYPES if item in selected and item not in needs
+                    ]
+                    if needs and types_only:
+                        needs['supply_types'] = types_only
+                    sos.supplies_needed = needs or types_only
+                else:
+                    supplies = request.data.get('supplies_needed')
+                    if not isinstance(supplies, dict):
+                        raise ValidationError('Nhu cầu tiếp tế không hợp lệ.')
+                    clean = {}
+                    for item, qty in supplies.items():
+                        try:
+                            qty = int(qty)
+                        except (ValueError, TypeError):
+                            raise ValidationError(f'Số lượng {item} không hợp lệ.')
+                        if qty < 0 or qty > 100000:
+                            raise ValidationError('Số lượng nhu cầu phải từ 0 đến 100000.')
+                        if qty:
+                            clean[str(item)[:50]] = qty
+                    sos.supplies_needed = clean
                 note = note or 'Admin cập nhật nhu cầu tiếp tế.'
             event(sos, action.upper(), note, request.user)
         else:

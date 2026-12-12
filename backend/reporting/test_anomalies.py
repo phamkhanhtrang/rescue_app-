@@ -174,3 +174,10 @@ class RescuerAnomalyDetectionTests(TestCase):
         self.assertTrue(log.is_resolved)
         self.assertEqual(log.resolved_by_id, self.admin.pk)
 
+        from communications.models import Alert
+        alert = Alert.objects.filter(recipient_user=self.rescuer).first()
+        self.assertIsNotNone(alert)
+        self.assertEqual(alert.audience, 'RESCUER')
+        self.assertEqual(alert.source, 'AUTHORITY')
+        self.assertTrue(alert.is_active)
+

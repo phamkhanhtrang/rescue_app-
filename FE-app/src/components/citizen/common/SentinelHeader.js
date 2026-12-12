@@ -15,10 +15,8 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
-  StatusBar, Platform,
+  StatusBar,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNetworkStatus } from '../../../context/NetworkContext';
 import { COLORS, FONTS, SPACING } from '../../../constants/citizen/theme';
 
 // ─── Shield Icon SVG thay thế bằng Text emoji ────────────────────────────────
@@ -30,20 +28,14 @@ const SentinelHeader = ({
   showBack = false,
   onBack,
 }) => {
-  const insets = useSafeAreaInsets();
-  const { isOffline, justReconnected } = useNetworkStatus();
-  const topInset = Platform.OS === 'android' && !(isOffline || justReconnected) ? insets.top : 0;
   const bgColor = dark ? COLORS.bgDark   : COLORS.bgWhite;
   const textColor= dark ? COLORS.textWhite: COLORS.textPrimary;
   const logoRed  = COLORS.primary;
 
   return (
     <>
-      <StatusBar
-        barStyle={dark ? 'light-content' : 'dark-content'}
-        backgroundColor={bgColor}
-      />
-      <View style={[styles.container, { backgroundColor: bgColor, height: 56 + topInset, paddingTop: topInset }]}>
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
+      <View style={[styles.container, { backgroundColor: bgColor }]}>
 
         {/* Nút back hoặc khoảng trống */}
         <View style={styles.leftSlot}>
@@ -64,11 +56,11 @@ const SentinelHeader = ({
           </View>
 
           {/* Brand name */}
-          <View style={{ alignItems: 'flex-start' }}>
-            <Text style={[styles.brandName, { color: dark ? COLORS.textWhite : COLORS.primary, letterSpacing: 1 }]}>
+          <View style={styles.brandText}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.brandName, { color: dark ? COLORS.textWhite : COLORS.primary, letterSpacing: 1 }]}>
               CỨU NẠN KHẨN CẤP
             </Text>
-            <Text style={{ fontSize: 9, fontWeight: '700', color: dark ? '#94A3B8' : '#64748B', letterSpacing: 0.5 }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 9, fontWeight: '700', color: dark ? '#94A3B8' : '#64748B', letterSpacing: 0.5 }}>
               HỖ TRỢ THIÊN TAI 24/7
             </Text>
           </View>
@@ -102,6 +94,8 @@ const SentinelHeader = ({
 
 const styles = StyleSheet.create({
   container: {
+    minHeight: 56,
+    paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -122,10 +116,13 @@ const styles = StyleSheet.create({
 
   // ── Logo ───────────────────────────────────────
   logoRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
   },
+  brandText: { flexShrink: 1, alignItems: 'flex-start' },
   shieldContainer: {
     width: 28,
     height: 28,

@@ -11,7 +11,7 @@ const resolveBaseUrl = () => {
     }
     return 'http://127.0.0.1:8000';
   }
-  return 'http://10.71.196.167:8000';
+  return process.env.EXPO_PUBLIC_API_URL;
 };
 
 export const BASE_URL = resolveBaseUrl().replace(/\/$/, '');

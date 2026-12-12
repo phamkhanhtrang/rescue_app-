@@ -8,7 +8,7 @@
 
 import React from 'react';
 import {
-  Modal, View, Text, TouchableOpacity, StyleSheet, ActivityIndicator,
+  Modal, View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -28,7 +28,7 @@ const OfflinePromptModal = ({
       onRequestClose={onDismiss}
     >
       <View style={styles.overlay}>
-        <View style={styles.card}>
+        <ScrollView style={styles.card} contentContainerStyle={styles.cardContent}>
           <View style={styles.iconCircle}>
             <MaterialCommunityIcons name="wifi-off" size={32} color="#0284C7" />
           </View>
@@ -74,7 +74,7 @@ const OfflinePromptModal = ({
           >
             <Text style={styles.dismissText}>Tiếp tục xem dữ liệu đã lưu</Text>
           </TouchableOpacity>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -91,16 +91,17 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 360,
+    maxHeight: '100%',
+    flexGrow: 0,
     backgroundColor: '#FFFFFF',
     borderRadius: 22,
-    padding: 22,
-    alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.25,
     shadowRadius: 20,
     elevation: 14,
   },
+  cardContent: { padding: 22, alignItems: 'center' },
   iconCircle: {
     width: 68,
     height: 68,

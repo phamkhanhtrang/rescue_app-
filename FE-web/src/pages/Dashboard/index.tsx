@@ -8,6 +8,22 @@ import { ShieldAlert, Phone, AlertTriangle, ArrowRight, Radio } from "lucide-rea
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
+import { useZoneRealtime } from "../../hooks/useZoneRealtime";
+import { useRescueRealtime } from "../../hooks/useRescueRealtime";
+import { useRescuerRealtime } from "../../hooks/useRescuerRealtime";
+import { useAlertRealtime } from "../../hooks/useAlertRealtime";
+
+const DATA_SOURCES = {
+  zones: { label: "vùng", request: () => api.zones.getAll() },
+  teams: { label: "đội cứu hộ", request: () => api.rescuers.getAll() },
+  sos: { label: "SOS", request: () => api.sos.getAll() },
+  missions: { label: "nhiệm vụ", request: () => api.missions.getAll() },
+  alerts: { label: "cảnh báo", request: () => api.alerts.getAll() },
+  summary: { label: "thống kê", request: () => api.dashboard.getStats() },
+} as const;
+
+type DataSourceKey = keyof typeof DATA_SOURCES;
+const ALL_DATA_KEYS = Object.keys(DATA_SOURCES) as DataSourceKey[];
 
 const SEVERITY_CONFIG = {
   CRITICAL: {
@@ -92,196 +108,200 @@ export default function AdminDashboard() {
   const [selectedSosId, setSelectedSosId] = useState<string | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   const lastData = useRef<Record<string, any[]>>({});
   const lastSummary = useRef<any>(null);
   const pending = useRef(false);
-  const refreshQueued = useRef(false);
+  const queuedKeys = useRef<Set<DataSourceKey>>(new Set());
   const mounted = useRef(false);
 
-  const fetchData = async () => {
+  const applyData = () => {
+    if (!mounted.current) return;
+    const zonesData = lastData.current.zones || [];
+    const teamsData = (lastData.current.teams || []).filter((team: any) => team.is_active);
+    const sosData = lastData.current.sos || [];
+    const missionsData = lastData.current.missions || [];
+    const alertsData = lastData.current.alerts || [];
+    const activeStatuses = new Set(["PENDING_ACCEPTANCE", "ACCEPTED", "ACTIVE", "ON_MY_WAY", "NEEDS_HELP"]);
+    const missionsByZone = new Map<string, number>();
+    const missionsByRescuer = new Map<string, any>();
+    const zoneNames = new Map<string, string>(zonesData.map((zone: any) => [zone.id, zone.name]));
+
+    for (const mission of missionsData) {
+      if (!activeStatuses.has(mission.status)) continue;
+      if (mission.zone) missionsByZone.set(mission.zone, (missionsByZone.get(mission.zone) || 0) + 1);
+      if (mission.rescuer && !missionsByRescuer.has(mission.rescuer)) missionsByRescuer.set(mission.rescuer, mission);
+    }
+
+    const mapSeverity = (sev: string) => {
+      if (!sev) return "NORMAL";
+      const s = sev.toUpperCase();
+      if (s === "CRITICAL" || s === "HIGH") return "CRITICAL";
+      if (s === "MEDIUM" || s === "WARNING") return "WARNING";
+      if (s === "LOW" || s === "NORMAL") return "NORMAL";
+      return "INFO";
+    };
+
+    const mappedZones = zonesData.map((z: any) => ({
+      id: z.id,
+      name: z.name,
+      severity: mapSeverity(z.severity),
+      teams_assigned: missionsByZone.get(z.id) || 0,
+      teams_required: z.rescuers_needed || 0,
+      type: "Khu vực sự cố",
+    }));
+
+    const mappedTeams = teamsData.map((t: any) => {
+      const activeM = missionsByRescuer.get(t.id);
+      const zoneName = activeM ? zoneNames.get(activeM.zone) || "Khu vực" : "—";
+      return {
+        id: t.id,
+        name: t.rescuer_profile?.unit_name || t.full_name || "Đội cứu hộ",
+        zone: zoneName,
+        status: activeM
+          ? ["PENDING_ACCEPTANCE", "ACCEPTED"].includes(activeM.status)
+            ? "ASSIGNED"
+            : activeM.status === "ON_MY_WAY"
+              ? "MOVING"
+              : "ON_SITE"
+          : "AVAILABLE",
+        type: t.rescuer_profile?.specialty || "Cứu hộ",
+        rawTeam: t,
+      };
+    });
+
+    const mappedAlerts = alertsData.map((a: any) => ({
+      id: a.id,
+      title: a.title,
+      severity: mapSeverity(a.severity),
+      time: new Date(a.created_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
+      votes_danger: a.vote_count?.downvotes || 0,
+      votes_safe: typeof a.vote_count === "number" ? a.vote_count : a.vote_count?.upvotes || 0,
+      votes_total:
+        typeof a.vote_count === "number"
+          ? a.vote_count
+          : (a.vote_count?.upvotes || 0) + (a.vote_count?.downvotes || 0),
+    }));
+
+    const calculatedStats = {
+      sos_pending:
+        lastSummary.current?.sos_by_status?.PENDING ??
+        sosData.filter((s: any) => s.status === "PENDING").length,
+      sos_unverified: sosData.filter(
+        (s: any) =>
+          s.status !== "RESOLVED" &&
+          s.status !== "CANCELLED" &&
+          (s.verification_status === "UNVERIFIED" || !s.verification_status || s.verification_status === "CHECKING")
+      ).length,
+      sos_critical: sosData.filter((s: any) => s.severity === "CRITICAL" || s.emergency_type === "CRITICAL").length,
+      active_zones:
+        lastSummary.current?.zones_by_status?.ACTIVE ??
+        zonesData.filter((z: any) => z.status === "ACTIVE").length,
+      critical_zones:
+        lastSummary.current?.zones_by_severity?.CRITICAL ??
+        zonesData.filter((z: any) => z.severity === "CRITICAL").length,
+      teams_on_mission: mappedTeams.filter((t: any) => t.status !== "AVAILABLE").length,
+      teams_available: mappedTeams.filter((t: any) => t.status === "AVAILABLE").length,
+      completed_today: missionsData.filter(
+        (m: any) =>
+          m.status === "COMPLETED" &&
+          m.completed_at &&
+          new Date(m.completed_at).toDateString() === new Date().toDateString()
+      ).length,
+      completed_yesterday: missionsData.filter((m: any) => {
+        if (m.status !== "COMPLETED" || !m.completed_at) return false;
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1);
+        return new Date(m.completed_at).toDateString() === yesterday.toDateString();
+      }).length,
+    };
+
+    setStats(calculatedStats);
+    setZones(mappedZones);
+    setTeams(mappedTeams);
+    setSosList(sosData);
+    setAlerts(mappedAlerts);
+  };
+
+  const fetchData = async (keys: DataSourceKey[] = ALL_DATA_KEYS) => {
     if (pending.current) {
-      refreshQueued.current = true;
+      keys.forEach((key) => queuedKeys.current.add(key));
       return;
     }
     pending.current = true;
     if (!Object.keys(lastData.current).length) setLoading(true);
     try {
-      const requests = [
-        api.zones.getAll(),
-        api.rescuers.getAll(),
-        api.sos.getAll(),
-        api.missions.getAll(),
-        api.alerts.getAll(),
-        api.dashboard.getStats(),
-      ];
-      const names = ["zones", "teams", "sos", "missions", "alerts", "summary"];
-      const labels = ["vùng", "đội cứu hộ", "SOS", "nhiệm vụ", "cảnh báo", "thống kê"];
-      const failures = new Map<number, string>();
-
-      const applyData = (updated: boolean) => {
-        if (!mounted.current) return;
-        setErrorMsg(failures.size ? `Không cập nhật được ${[...failures.values()].join("; ")}.` : "");
-        const zonesData = lastData.current.zones || [];
-        const teamsData = (lastData.current.teams || []).filter((team: any) => team.is_active);
-        const sosData = lastData.current.sos || [];
-        const missionsData = lastData.current.missions || [];
-        const alertsData = lastData.current.alerts || [];
-        const activeStatuses = new Set(["PENDING_ACCEPTANCE", "ACCEPTED", "ACTIVE", "ON_MY_WAY", "NEEDS_HELP"]);
-        const missionsByZone = new Map<string, number>();
-        const missionsByRescuer = new Map<string, any>();
-        const zoneNames = new Map<string, string>(zonesData.map((zone: any) => [zone.id, zone.name]));
-
-        for (const mission of missionsData) {
-          if (!activeStatuses.has(mission.status)) continue;
-          if (mission.zone) missionsByZone.set(mission.zone, (missionsByZone.get(mission.zone) || 0) + 1);
-          if (mission.rescuer && !missionsByRescuer.has(mission.rescuer)) missionsByRescuer.set(mission.rescuer, mission);
-        }
-
-        const mapSeverity = (sev: string) => {
-          if (!sev) return "NORMAL";
-          const s = sev.toUpperCase();
-          if (s === "CRITICAL" || s === "HIGH") return "CRITICAL";
-          if (s === "MEDIUM" || s === "WARNING") return "WARNING";
-          if (s === "LOW" || s === "NORMAL") return "NORMAL";
-          return "INFO";
-        };
-
-        const mappedZones = zonesData.map((z: any) => ({
-          id: z.id,
-          name: z.name,
-          severity: mapSeverity(z.severity),
-          teams_assigned: missionsByZone.get(z.id) || 0,
-          teams_required: z.rescuers_needed || 0,
-          type: "Khu vực sự cố",
-        }));
-
-        const mappedTeams = teamsData.map((t: any) => {
-          const activeM = missionsByRescuer.get(t.id);
-          const zoneName = activeM ? zoneNames.get(activeM.zone) || "Khu vực" : "—";
-          return {
-            id: t.id,
-            name: t.rescuer_profile?.unit_name || t.full_name || "Đội cứu hộ",
-            zone: zoneName,
-            status: activeM
-              ? ["PENDING_ACCEPTANCE", "ACCEPTED"].includes(activeM.status)
-                ? "ASSIGNED"
-                : activeM.status === "ON_MY_WAY"
-                  ? "MOVING"
-                  : "ON_SITE"
-              : "AVAILABLE",
-            type: t.rescuer_profile?.specialty || "Cứu hộ",
-            rawTeam: t,
-          };
-        });
-
-        const mappedAlerts = alertsData.map((a: any) => ({
-          id: a.id,
-          title: a.title,
-          severity: mapSeverity(a.severity),
-          time: new Date(a.created_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
-          votes_danger: a.vote_count?.downvotes || 0,
-          votes_safe: typeof a.vote_count === "number" ? a.vote_count : a.vote_count?.upvotes || 0,
-          votes_total:
-            typeof a.vote_count === "number"
-              ? a.vote_count
-              : (a.vote_count?.upvotes || 0) + (a.vote_count?.downvotes || 0),
-        }));
-
-        const calculatedStats = {
-          sos_pending:
-            lastSummary.current?.sos_by_status?.PENDING ??
-            sosData.filter((s: any) => s.status === "PENDING").length,
-          sos_unverified: sosData.filter(
-            (s: any) =>
-              s.status !== "RESOLVED" &&
-              s.status !== "CANCELLED" &&
-              (s.verification_status === "UNVERIFIED" || !s.verification_status || s.verification_status === "CHECKING")
-          ).length,
-          sos_critical: sosData.filter((s: any) => s.severity === "CRITICAL" || s.emergency_type === "CRITICAL").length,
-          active_zones:
-            lastSummary.current?.zones_by_status?.ACTIVE ??
-            zonesData.filter((z: any) => z.status === "ACTIVE").length,
-          critical_zones:
-            lastSummary.current?.zones_by_severity?.CRITICAL ??
-            zonesData.filter((z: any) => z.severity === "CRITICAL").length,
-          teams_on_mission: mappedTeams.filter((t: any) => t.status !== "AVAILABLE").length,
-          teams_available: mappedTeams.filter((t: any) => t.status === "AVAILABLE").length,
-          completed_today: missionsData.filter(
-            (m: any) =>
-              m.status === "COMPLETED" &&
-              m.completed_at &&
-              new Date(m.completed_at).toDateString() === new Date().toDateString()
-          ).length,
-          completed_yesterday: missionsData.filter((m: any) => {
-            if (m.status !== "COMPLETED" || !m.completed_at) return false;
-            const yesterday = new Date();
-            yesterday.setDate(yesterday.getDate() - 1);
-            return new Date(m.completed_at).toDateString() === yesterday.toDateString();
-          }).length,
-        };
-
-        setStats(calculatedStats);
-        setZones(mappedZones);
-        setTeams(mappedTeams);
-        setSosList(sosData);
-        setAlerts(mappedAlerts);
-        if (updated) setLastUpdated(new Date().toLocaleTimeString("vi-VN"));
-      };
-
+      const failures = new Map<DataSourceKey, string>();
       await Promise.all(
-        requests.map(async (request, index) => {
-          let updated = false;
+        keys.map(async (key) => {
+          const source = DATA_SOURCES[key];
           try {
-            const response = await request;
-            if (names[index] === "summary") {
+            const response = await source.request();
+            if (key === "summary") {
               if (!response?.data?.summary) throw new Error("Dữ liệu thống kê không đúng định dạng");
               lastSummary.current = response.data;
-              updated = true;
-              applyData(updated);
               return;
             }
             const rows = response?.data?.results || response?.data || [];
             if (!Array.isArray(rows)) throw new Error("Dữ liệu không đúng định dạng");
-            lastData.current[names[index]] = rows;
-            updated = true;
+            lastData.current[key] = rows;
           } catch (error) {
-            failures.set(index, `${labels[index]}: ${apiErrorMessage(error)}`);
+            failures.set(key, `${source.label}: ${apiErrorMessage(error)}`);
           }
-          applyData(updated);
         })
       );
+
+      if (mounted.current) {
+        setErrorMsg(failures.size ? `Không cập nhật được ${[...failures.values()].join("; ")}.` : "");
+        applyData();
+      }
     } catch (err: any) {
       console.error("Dashboard fetch error:", err);
       if (mounted.current) setErrorMsg(apiErrorMessage(err));
     } finally {
       pending.current = false;
       if (mounted.current) setLoading(false);
-      if (mounted.current && refreshQueued.current) {
-        refreshQueued.current = false;
-        void fetchData();
+      if (mounted.current && queuedKeys.current.size > 0) {
+        const nextKeys = [...queuedKeys.current];
+        queuedKeys.current.clear();
+        void fetchData(nextKeys);
       }
     }
   };
 
   useEffect(() => {
     mounted.current = true;
-    fetchData();
+    void fetchData();
     return () => {
       mounted.current = false;
     };
   }, []);
 
   useSosRealtime(() => {
-    void fetchData();
+    void fetchData(["sos", "summary"]);
+  });
+
+  useZoneRealtime(() => {
+    void fetchData(["zones", "summary"]);
+  });
+
+  useRescueRealtime(() => {
+    void fetchData(["missions", "summary"]);
+  });
+
+  useRescuerRealtime(() => {
+    void fetchData(["teams"]);
+  });
+
+  useAlertRealtime(() => {
+    void fetchData(["alerts"]);
   });
 
   return (
     <AdminLayout>
       <div className="space-y-6">
-        <DataNotice loading={loading} error={errorMsg} onRetry={fetchData} hasData={Object.keys(lastData.current).length > 0} />
+        <DataNotice loading={loading} error={errorMsg} onRetry={() => void fetchData()} hasData={Object.keys(lastData.current).length > 0} />
 
         {/* 4 Stat Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -523,7 +543,7 @@ export default function AdminDashboard() {
           sosId={selectedSosId}
           isOpen={Boolean(selectedSosId)}
           onClose={() => setSelectedSosId(null)}
-          onUpdated={fetchData}
+          onUpdated={() => void fetchData(["sos", "summary"])}
         />
 
         {/* Modal chi tiết đội cứu hộ */}

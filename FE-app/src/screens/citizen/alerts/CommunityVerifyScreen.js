@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView, ActivityIndicator, TextInput, Image, Platform,
+  TouchableOpacity, ActivityIndicator, TextInput, Image, Platform,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
@@ -62,10 +63,10 @@ const VERIFY_OPTIONS = [
 ];
 
 const WATER_QUICK_OPTIONS = [
-  { cm: 0,   label: '0cm (Đã rút)' },
-  { cm: 15,  label: '15cm (Mắt cá)' },
-  { cm: 45,  label: '45cm (Đầu gối)' },
-  { cm: 80,  label: '80cm (Yên xe)' },
+  { cm: 0, label: '0cm (Đã rút)' },
+  { cm: 15, label: '15cm (Mắt cá)' },
+  { cm: 45, label: '45cm (Đầu gối)' },
+  { cm: 80, label: '80cm (Yên xe)' },
   { cm: 120, label: '>120cm (Ngập sâu)' },
 ];
 
@@ -141,7 +142,7 @@ const CommunityVerifyScreen = ({ navigation, route }) => {
             longitude: pos.coords.longitude,
           });
         }
-      } catch {}
+      } catch { }
     })();
   }, []);
 
@@ -298,7 +299,7 @@ const CommunityVerifyScreen = ({ navigation, route }) => {
               const resp = await fetch(votePhoto.uri);
               const blob = await resp.blob();
               formData.append('image', blob, votePhoto.name || 'vote_photo.jpg');
-            } catch {}
+            } catch { }
           } else {
             formData.append('image', {
               uri: votePhoto.uri,
@@ -317,12 +318,12 @@ const CommunityVerifyScreen = ({ navigation, route }) => {
           updated.reopened
             ? `Đã mở lại Đợt sự cố #${updated.incident_wave} tại đoạn đường này (Ngập/sự cố trở lại)!`
             : updated.status === 'CLEARED'
-            ? 'Đoạn đường đã được đánh dấu ĐƯỜNG ĐÃ THÔNG (sẽ hiển thị màu xanh 60 phút rồi tự ẩn).'
-            : updated.status === 'RECEDING'
-            ? 'Đã cập nhật trạng thái NƯỚC ĐANG RÚT (vẫn còn ngập nhẹ, tiếp tục theo dõi đến khi đường thông hẳn).'
-            : updated.is_verified
-            ? `Đoạn đường đã được ĐÓNG DẤU XÁC THỰC (${updated.report_count} phiếu hiện hành, tự động gia hạn thêm 6 giờ)!`
-            : 'Phản hồi hiện hành và ảnh/ghi chú của bạn đã được lưu vào nhật ký đoạn đường.';
+              ? 'Đoạn đường đã được đánh dấu ĐƯỜNG ĐÃ THÔNG (sẽ hiển thị màu xanh 60 phút rồi tự ẩn).'
+              : updated.status === 'RECEDING'
+                ? 'Đã cập nhật trạng thái NƯỚC ĐANG RÚT (vẫn còn ngập nhẹ, tiếp tục theo dõi đến khi đường thông hẳn).'
+                : updated.is_verified
+                  ? `Đoạn đường đã được ĐÓNG DẤU XÁC THỰC (${updated.report_count} phiếu hiện hành, tự động gia hạn thêm 6 giờ)!`
+                  : 'Phản hồi hiện hành và ảnh/ghi chú của bạn đã được lưu vào nhật ký đoạn đường.';
 
         setModalConfig({
           visible: true,
@@ -395,13 +396,13 @@ const CommunityVerifyScreen = ({ navigation, route }) => {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <SentinelHeader showBack onBack={() => navigation.goBack()} />
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
           <ActivityIndicator size="large" color={COLORS.primary} />
           <Text style={{ marginTop: 12, color: COLORS.textSecondary }}>Đang tải thông tin đoạn đường...</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -414,11 +415,11 @@ const CommunityVerifyScreen = ({ navigation, route }) => {
   // Dựng tọa độ Polyline đoạn đường được tô màu để người vote nhìn thấy rõ đang vote cho đoạn nào
   const roadPoly = Array.isArray(reportData?.road_geometry)
     ? reportData.road_geometry
-        .map((pt) => ({
-          latitude: Number(Array.isArray(pt) ? pt[0] : pt.lat),
-          longitude: Number(Array.isArray(pt) ? pt[1] : pt.lng),
-        }))
-        .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
+      .map((pt) => ({
+        latitude: Number(Array.isArray(pt) ? pt[0] : pt.lat),
+        longitude: Number(Array.isArray(pt) ? pt[1] : pt.lng),
+      }))
+      .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
     : [];
 
   const centerLat = Number(reportData?.location_lat);
@@ -433,16 +434,21 @@ const CommunityVerifyScreen = ({ navigation, route }) => {
   const strokeColor = isCleared
     ? '#16A34A'
     : isReceding
-    ? '#D97706'
-    : isVerified
-    ? '#DC2626'
-    : '#EA580C';
+      ? '#D97706'
+      : isVerified
+        ? '#DC2626'
+        : '#EA580C';
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader showBack onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* 1. Thông tin & Bản đồ đoạn đường đang được tô màu */}
         {reportData && (
           <View style={styles.infoCard}>
@@ -849,7 +855,7 @@ const CommunityVerifyScreen = ({ navigation, route }) => {
         onConfirm={modalConfig.onConfirm || (() => setModalConfig((prev) => ({ ...prev, visible: false })))}
         onCancel={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

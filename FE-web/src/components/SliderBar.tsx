@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -11,7 +12,8 @@ import {
   LogOut,
 } from "lucide-react";
 
-import { apiClient, clearSession } from "../services/api";
+import { api, apiClient, clearSession } from "../services/api";
+import { useSosRealtime } from "../hooks/useSosRealtime";
 
 const menuItems = [
   { name: "Trang chủ", path: "/dashboard", icon: LayoutDashboard },
@@ -20,14 +22,73 @@ const menuItems = [
   { name: "Khu vực", path: "/rescue-zone-management", icon: MapPinned },
   { name: "Đội cứu hộ", path: "/follow-the-rescue-team", icon: Users },
   { name: "AI Tìm tin", path: "/ai-crawler", icon: FileText },
-  { name: "Tài khoản", path: "/account", icon: UserCog },
+  { name: "Tất cả tài khoản", path: "/account", icon: UserCog },
   { name: "Phát tin", path: "/notification-broadcast", icon: Bell },
   { name: "Báo cáo", path: "/report", icon: FileText },
 ];
 
-export default function SliderBar() {
+interface SliderBarProps {
+  sosUnreadRevision?: number;
+  accountUnreadRevision?: number;
+  zoneUnreadRevision?: number;
+}
+
+function useUnreadCount(
+  getUnreadCount: (signal: AbortSignal) => Promise<{ data: { count: number } }>,
+  revision?: number,
+) {
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    let request: AbortController | undefined;
+    const refresh = () => {
+      if (document.hidden) return;
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      getUnreadCount(signal)
+        .then(({ data }) => {
+          if (!signal.aborted) setCount(data.count);
+        })
+        .catch(() => {
+          // Keep the last confirmed count until the next refresh.
+        });
+    };
+
+    refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [getUnreadCount, revision]);
+
+  return count;
+}
+
+export default function SliderBar({ sosUnreadRevision, accountUnreadRevision, zoneUnreadRevision }: SliderBarProps) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
+  const [realtimeRevision, setRealtimeRevision] = useState(0);
+  const accountUnreadCount = useUnreadCount(api.accounts.getUnreadCount, accountUnreadRevision);
+  const zoneUnreadCount = useUnreadCount(api.zones.getUnreadCount, zoneUnreadRevision);
+
+  useSosRealtime(() => setRealtimeRevision((revision) => revision + 1));
+
+  useEffect(() => {
+    let active = true;
+    api.sos.getUnreadCount()
+      .then(({ data }) => {
+        if (active) setUnreadCount(data.count);
+      })
+      .catch(() => {
+        // Keep the last confirmed count until the next refresh.
+      });
+    return () => { active = false; };
+  }, [sosUnreadRevision, realtimeRevision]);
 
   const handleLogout = async () => {
     const refresh = localStorage.getItem("refresh_token");
@@ -70,14 +131,37 @@ export default function SliderBar() {
             <button
               key={item.path}
               onClick={() => navigate(item.path)}
-              className={`flex items-center w-full gap-3 px-3 py-2.5 rounded-btn text-left transition-colors ${
-                isActive
+              className={`flex items-center w-full gap-3 px-3 py-2.5 rounded-btn text-left transition-colors ${isActive
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
-              }`}
+                }`}
             >
               <Icon size={18} className="shrink-0" />
               <span className="text-sm font-medium truncate">{item.name}</span>
+              {item.path === "/sos" && unreadCount !== null && unreadCount > 0 && (
+                <span
+                  className="ml-auto shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white"
+                  aria-label={`${unreadCount} SOS chưa đọc`}
+                >
+                  {unreadCount}
+                </span>
+              )}
+              {item.path === "/rescue-zone-management" && zoneUnreadCount > 0 && (
+                <span
+                  className="ml-auto shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white"
+                  aria-label={`${zoneUnreadCount} khu vực chưa đọc`}
+                >
+                  {zoneUnreadCount}
+                </span>
+              )}
+              {item.path === "/account" && accountUnreadCount > 0 && (
+                <span
+                  className="ml-auto shrink-0 rounded-full bg-blue-600 px-2 py-0.5 text-xs font-bold text-white"
+                  aria-label={`${accountUnreadCount} tài khoản chưa đọc`}
+                >
+                  {accountUnreadCount}
+                </span>
+              )}
             </button>
           );
         })}

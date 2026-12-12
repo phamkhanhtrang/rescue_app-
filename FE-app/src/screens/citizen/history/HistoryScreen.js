@@ -19,8 +19,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Image,
-  TouchableOpacity, SafeAreaView, ActivityIndicator, RefreshControl,
+  TouchableOpacity, ActivityIndicator, RefreshControl,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import { useAuth } from '../../../context/AuthContext';
@@ -107,7 +108,7 @@ const HistoryScreen = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader showBack onBack={() => navigation.goBack()} />
 
       <ScrollView
@@ -167,7 +168,7 @@ const HistoryScreen = ({ navigation }) => {
 
 
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

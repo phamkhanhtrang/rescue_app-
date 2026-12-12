@@ -31,10 +31,12 @@ import SOSRequestsScreen from '../screens/citizen/sos/SOSRequestsScreen';
 import React from 'react';
 import AlertDetailScreen from '../screens/AlertDetailScreen';
 import NewsDetailScreen from '../screens/NewsDetailScreen';
-import { View, Text, StyleSheet, Dimensions } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import renderRoleScreen from './RoleScreenLayout';
 
 // ── Screens: Home ──────────────────────────────────────────────────────────
 import HomeScreen           from '../screens/citizen/home/HomeScreen';
@@ -59,7 +61,7 @@ import HistoryScreen        from '../screens/citizen/history/HistoryScreen';
 import ProfileScreen        from '../screens/citizen/profile/ProfileScreen';
 
 // ── Theme ──────────────────────────────────────────────────────────────────
-import { COLORS, FONTS, SPACING } from '../constants/citizen/theme';
+import { FONTS } from '../constants/citizen/theme';
 
 // ─── Navigator factories ───────────────────────────────────────────────────────
 
@@ -107,10 +109,6 @@ const AlertsNavigator = () => (
 // ─── Tab Bar Icon (dùng emoji làm placeholder icon) ──────────────────────────
 // TODO: Thay bằng @expo/vector-icons: MaterialIcons hoặc Ionicons
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const TAB_ICON_MAX_WIDTH = Math.floor(SCREEN_WIDTH / 5); // mỗi tab tối đa 1/5 màn hình
-const tabBarHeight = 60; // Cân đối chiều cao tab bar
-
 const TabIcon = ({ name, label, focused }) => (
   <View style={tabIconStyles.wrapper}>
     <MaterialCommunityIcons
@@ -138,7 +136,7 @@ const tabIconStyles = StyleSheet.create({
   wrapper: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 72,
+    width: '100%',
     maxWidth: 80,
     paddingTop: 2,
     paddingBottom: 0,
@@ -157,12 +155,17 @@ const tabIconStyles = StyleSheet.create({
 
 // ─── CitizenTabs: Bottom Tab Navigator ────────────────────────────────────────
 
-const CitizenTabs = () => (
+const CitizenTabs = () => {
+  const { bottom } = useSafeAreaInsets();
+  return (
   <Tab.Navigator
+    safeAreaInsets={{ left: 0, right: 0 }}
     screenOptions={{
       headerShown: false,
       tabBarShowLabel: false,
-      tabBarStyle: { ...tabBarStyles.bar, height: tabBarHeight },
+      tabBarIconStyle: { width: '100%', height: 46 },
+      tabBarStyle: [tabBarStyles.bar, { height: 60 + bottom }],
+      tabBarHideOnKeyboard: true,
     }}
   >
     <Tab.Screen
@@ -207,7 +210,8 @@ const CitizenTabs = () => (
       }}
     />
   </Tab.Navigator>
-);
+  );
+};
 
 // ─── Tab Bar Styles ───────────────────────────────────────────────────────────
 
@@ -216,9 +220,6 @@ const tabBarStyles = StyleSheet.create({
     backgroundColor: '#fff', // Nền trắng
     borderTopWidth: 1,
     borderTopColor: '#E0E0E0',
-    height: 60,
-    paddingBottom: 4,
-    paddingTop: 4,
     // shadowColor: '#000', // Loại bỏ shadow cho tối giản
     // shadowOffset: { width: 0, height: -3 },
     // shadowOpacity: 0.06,
@@ -230,7 +231,7 @@ const tabBarStyles = StyleSheet.create({
 // ─── CitizenStack: Root Stack ─────────────────────────────────────────────────
 
 const CitizenStack = () => (
-  <RootStack.Navigator initialRouteName="CitizenTabs" screenOptions={{ headerShown: false }}>
+  <RootStack.Navigator initialRouteName="CitizenTabs" screenOptions={{ headerShown: false }} screenLayout={renderRoleScreen}>
 
     {/* Tab navigator là màn hình mặc định */}
     <RootStack.Screen name="Password" component={PasswordScreen} options={{ headerShown: true, title: "Tài khoản & mật khẩu" }} />

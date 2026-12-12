@@ -10,12 +10,14 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView,
+  TouchableOpacity,
   ActivityIndicator, RefreshControl,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
@@ -24,8 +26,6 @@ import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
-import useLiveRefresh from '../../../hooks/useLiveRefresh';
-import { activeAlerts, isEmergencyAlert } from '../../../services/alertPolicy';
 import { useAuth } from '../../../context/AuthContext';
 
 const timeAgo = (dateStr) => {
@@ -37,44 +37,36 @@ const timeAgo = (dateStr) => {
   return `${Math.floor(diff / 86400)} ngày trước`;
 };
 
-const RescuerAlertsScreen = ({ navigation }) => {
-  const { userInfo } = useAuth();
+const categories = [
+  { id: 'URGENT', label: 'Khẩn cấp', icon: 'alert-octagon', color: RCOLORS.primary, background: RCOLORS.primary },
+  { id: 'REQUESTS', label: 'Chi viện', icon: 'account-multiple-plus-outline', color: RCOLORS.bgBlue, background: RCOLORS.bgBlue },
+  { id: 'SYSTEM', label: 'Hệ thống', icon: 'bell-outline', color: RCOLORS.textSecondary, background: RCOLORS.bgNavy },
+];
 
-  const [urgentAlerts, setUrgentAlerts] = useState([]);
-  const [systemAlerts, setSystemAlerts] = useState([]);
-  const [teamRequests, setTeamRequests] = useState([]);
-  const [loading, setLoading] = useState(true);
+const RescuerAlertsScreen = ({ navigation, notifications }) => {
+  const { userInfo } = useAuth();
+  const {
+    urgentAlerts, systemAlerts, teamRequests, readRequests, markRequestRead,
+    categoryBadgeCounts, openCategory, loading, error, refresh,
+  } = notifications;
+
   const [refreshing, setRefreshing] = useState(false);
   const [accepted, setAccepted] = useState({});
-  const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState('URGENT'); // 'URGENT' | 'REQUESTS' | 'SYSTEM'
 
-  const loadData = useCallback(async (isCurrent) => {
-    try {
-      const [alertResult, missionResult] = await Promise.allSettled([
-        API.alerts.getAll({ is_active: 'true' }),
-        API.missions.support(),
-      ]);
-      if (!isCurrent()) return;
-      const filteredAlerts = activeAlerts(alertResult.status === 'fulfilled' ? alertResult.value.results || [] : []);
-      setUrgentAlerts(filteredAlerts.filter(isEmergencyAlert));
-      setSystemAlerts(filteredAlerts.filter(a => !isEmergencyAlert(a)));
-      const allRequests = missionResult.status === 'fulfilled' ? missionResult.value.results || [] : [];
-      setTeamRequests(allRequests.filter(r => r.status === 'OPEN' && r.rescuer !== userInfo?.id));
-      setError([alertResult, missionResult].filter(r => r.status === 'rejected').map(r => r.reason?.message || 'Không tải được dữ liệu.').join('\n'));
-    } catch (err) {
-      if (isCurrent()) setError(err.message || 'Không thể tải thông báo.');
-    } finally {
-      if (isCurrent()) { setLoading(false); setRefreshing(false); }
-    }
-  }, [userInfo?.id]);
+  const selectCategory = category => {
+    setActiveTab(category);
+    openCategory(category);
+  };
 
-  const fetchData = useLiveRefresh(loadData);
-
-  const onRefresh = useCallback(() => {
+  const onRefresh = async () => {
     setRefreshing(true);
-    fetchData();
-  }, [fetchData]);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const [modalConfig, setModalConfig] = useState({
     visible: false,
@@ -95,6 +87,7 @@ const RescuerAlertsScreen = ({ navigation }) => {
     }
     try {
       const mission = await API.missions.acceptSupport(requestId);
+      markRequestRead(requestId);
       setAccepted(prev => ({ ...prev, [requestId]: true }));
       navigation.navigate('MissionsTab', { screen: 'ActiveMissionScreen', params: { missionId: mission.id } });
     } catch (err) {
@@ -109,69 +102,56 @@ const RescuerAlertsScreen = ({ navigation }) => {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <RescuerHeader />
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={RCOLORS.primary} />
           <Text style={styles.loadingText}>Đang đồng bộ tin báo tác chiến...</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader />
 
       {/* ─── 1. THANH CHUYỂN PHÂN LOẠI TÁC CHIẾN ───────────────────────── */}
       <View style={styles.tabBarWrapper}>
-        <View style={styles.segmentedContainer}>
-          <TouchableOpacity
-            style={[styles.segmentBtn, activeTab === 'URGENT' && styles.segmentBtnActiveRed]}
-            onPress={() => setActiveTab('URGENT')}
-          >
-            <MaterialCommunityIcons
-              name="alert-octagon"
-              size={16}
-              color={activeTab === 'URGENT' ? '#FFF' : RCOLORS.primary}
-            />
-            <Text style={[styles.segmentText, activeTab === 'URGENT' && styles.segmentTextActive]}>
-              Khẩn cấp ({urgentAlerts.length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.segmentBtn, activeTab === 'REQUESTS' && styles.segmentBtnActiveBlue]}
-            onPress={() => setActiveTab('REQUESTS')}
-          >
-            <MaterialCommunityIcons
-              name="account-multiple-plus-outline"
-              size={16}
-              color={activeTab === 'REQUESTS' ? '#FFF' : RCOLORS.bgBlue}
-            />
-            <Text style={[styles.segmentText, activeTab === 'REQUESTS' && styles.segmentTextActive]}>
-              Chi viện ({teamRequests.length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.segmentBtn, activeTab === 'SYSTEM' && styles.segmentBtnActiveNavy]}
-            onPress={() => setActiveTab('SYSTEM')}
-          >
-            <MaterialCommunityIcons
-              name="bell-outline"
-              size={16}
-              color={activeTab === 'SYSTEM' ? '#FFF' : RCOLORS.textSecondary}
-            />
-            <Text style={[styles.segmentText, activeTab === 'SYSTEM' && styles.segmentTextActive]}>
-              Hệ thống ({systemAlerts.length})
-            </Text>
-          </TouchableOpacity>
+        <View style={[styles.segmentedContainer, readableContent]}>
+          {categories.map(({ id, label, icon, color, background }) => {
+            const selected = activeTab === id;
+            const count = categoryBadgeCounts[id];
+            return (
+              <TouchableOpacity
+                key={id}
+                style={[styles.segmentBtn, selected && styles.segmentBtnActive, selected && { backgroundColor: background }]}
+                onPress={() => selectCategory(id)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                accessibilityLabel={count ? `${label}, ${count} tin mới` : label}
+              >
+                <MaterialCommunityIcons name={icon} size={16} color={selected ? '#FFF' : color} />
+                <Text
+                  style={[styles.segmentText, selected && styles.segmentTextActive]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {label}
+                </Text>
+                {count > 0 && (
+                  <View style={styles.segmentBadge}>
+                    <Text style={styles.segmentBadgeText}>{count > 99 ? '99+' : count}</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, readableContent]}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[RCOLORS.primary]} />}
       >
@@ -179,7 +159,7 @@ const RescuerAlertsScreen = ({ navigation }) => {
         {teamRequests.length > 0 && activeTab !== 'REQUESTS' && (
           <TouchableOpacity
             style={styles.heroSupportCallout}
-            onPress={() => setActiveTab('REQUESTS')}
+            onPress={() => selectCategory('REQUESTS')}
           >
             <View style={styles.heroSupportIcon}>
               <MaterialCommunityIcons name="alert-decagram" size={24} color="#FFF" />
@@ -197,7 +177,7 @@ const RescuerAlertsScreen = ({ navigation }) => {
         )}
 
         {!!error && (
-          <TouchableOpacity style={styles.errorCard} onPress={fetchData}>
+          <TouchableOpacity style={styles.errorCard} onPress={refresh}>
             <Text style={styles.errorText}>{error}</Text>
             <Text style={styles.retryText}>Chạm để tải lại</Text>
           </TouchableOpacity>
@@ -217,10 +197,8 @@ const RescuerAlertsScreen = ({ navigation }) => {
                 <Text style={styles.emptyTitle}>Tất cả khu vực an toàn</Text>
                 <Text style={styles.emptyText}>Hiện không có cảnh báo khẩn cấp nào từ Ban Chỉ Huy.</Text>
               </View>
-            ) : urgentAlerts
-              .filter(a => !a.title?.includes('1112122323') && !a.title?.includes('OANTOAN'))
-              .map(alertItem => (
-                <View key={alertItem.id} style={styles.urgentCard}>
+            ) : urgentAlerts.map(alertItem => (
+                <View key={alertItem.id} style={[styles.urgentCard, !alertItem.is_read && styles.unreadCard]}>
                   <View style={styles.urgentHeader}>
                     <View style={styles.badgeRow}>
                       <View style={styles.alertTag}>
@@ -233,11 +211,11 @@ const RescuerAlertsScreen = ({ navigation }) => {
                     <Text style={styles.urgentTime}>{timeAgo(alertItem.created_at)}</Text>
                   </View>
 
-                  <Text style={styles.urgentTitle}>{alertItem.title}</Text>
+                  <Text style={[styles.urgentTitle, !alertItem.is_read && styles.unreadText]}>{alertItem.title}</Text>
                   <Text style={styles.urgentDesc}>{alertItem.description}</Text>
 
                   <View style={styles.urgentFooter}>
-                    <Text style={styles.readStatusText}>
+                    <Text style={[styles.readStatusText, !alertItem.is_read && styles.unreadText]}>
                       {alertItem.is_read ? '✓ Đã ghi nhận' : '● Tin mới chưa xem'}
                     </Text>
                     <TouchableOpacity
@@ -268,17 +246,20 @@ const RescuerAlertsScreen = ({ navigation }) => {
                 <Text style={styles.emptyText}>Các đội khác hiện đang kiểm soát tốt địa bàn tác chiến.</Text>
               </View>
             ) : teamRequests.map(req => (
-              <View key={req.id} style={styles.requestCard}>
+              <View key={req.id} style={[styles.requestCard, !readRequests.has(req.id) && styles.unreadCard]}>
                 <View style={styles.requestHeader}>
                   <View style={styles.requestIconBox}>
                     <MaterialCommunityIcons name="shield-alert" size={22} color={RCOLORS.primary} />
                   </View>
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.requestFrom}>{req.requester_name || 'Đội Cứu Hộ'}</Text>
+                    <Text style={[styles.requestFrom, !readRequests.has(req.id) && styles.unreadText]}>
+                      {req.rescuer_name || req.requester_name || 'Đội Cứu Hộ'}
+                    </Text>
                     <Text style={styles.requestZone}>📍 Khu vực: {req.zone_name || 'Hiện trường sự cố'}</Text>
                   </View>
-                  <Text style={styles.requestTime}>{timeAgo(req.joined_at)}</Text>
+                  <Text style={styles.requestTime}>{timeAgo(req.created_at || req.joined_at)}</Text>
                 </View>
+                {!readRequests.has(req.id) && <Text style={[styles.readStatusText, styles.unreadText]}>● Chưa đọc</Text>}
 
                 <View style={styles.requestNeedsBox}>
                   <Text style={styles.requestNeedsTitle}>YÊU CẦU NGUỒN LỰC:</Text>
@@ -308,10 +289,13 @@ const RescuerAlertsScreen = ({ navigation }) => {
 
                   <TouchableOpacity
                     style={styles.detailBtn}
-                    onPress={() => navigation.navigate('MissionsTab', {
-                      screen: 'ZoneDetailScreen',
-                      params: { zoneId: req.zone },
-                    })}
+                    onPress={() => {
+                      markRequestRead(req.id);
+                      navigation.navigate('MissionsTab', {
+                        screen: 'ZoneDetailScreen',
+                        params: { zoneId: req.zone },
+                      });
+                    }}
                   >
                     <Text style={styles.detailBtnText}>Chi tiết vùng</Text>
                   </TouchableOpacity>
@@ -343,7 +327,10 @@ const RescuerAlertsScreen = ({ navigation }) => {
               >
                 <View style={styles.systemHeader}>
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.systemTitle}>{sa.title}</Text>
+                    <View style={styles.systemTitleRow}>
+                      {!sa.is_read && <View style={styles.systemUnreadDot} />}
+                      <Text style={[styles.systemTitle, !sa.is_read && styles.systemTitleUnread]}>{sa.title}</Text>
+                    </View>
                     <Text style={styles.systemMeta}>{sa.zone_name || 'Toàn hệ thống'} · {timeAgo(sa.created_at)}</Text>
                   </View>
                   <MaterialCommunityIcons name="chevron-right" size={20} color={RCOLORS.textSecondary} />
@@ -363,7 +350,7 @@ const RescuerAlertsScreen = ({ navigation }) => {
         onConfirm={() => setModalConfig(prev => ({ ...prev, visible: false }))}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -377,10 +364,10 @@ const styles = StyleSheet.create({
   tabBarWrapper: { backgroundColor: RCOLORS.bgWhite, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#E2E8F0', ...RSHADOWS.card },
   segmentedContainer: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: RRADIUS.md, padding: 3, gap: 4 },
   segmentBtn: { flex: 1, height: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: RRADIUS.sm },
-  segmentBtnActiveRed: { backgroundColor: RCOLORS.primary, ...RSHADOWS.card },
-  segmentBtnActiveBlue: { backgroundColor: RCOLORS.bgBlue, ...RSHADOWS.card },
-  segmentBtnActiveNavy: { backgroundColor: RCOLORS.bgNavy, ...RSHADOWS.card },
-  segmentText: { fontSize: 11, fontWeight: '600', color: RCOLORS.textSecondary },
+  segmentBtnActive: { ...RSHADOWS.card },
+  segmentBadge: { position: 'absolute', top: -4, right: -2, minWidth: 17, height: 17, paddingHorizontal: 3, borderRadius: 9, borderWidth: 1, borderColor: '#FFF', backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
+  segmentBadgeText: { color: '#FFF', fontSize: 9, fontWeight: '800', includeFontPadding: false },
+  segmentText: { flexShrink: 1, fontSize: 11, fontWeight: '600', color: RCOLORS.textSecondary },
   segmentTextActive: { color: '#FFF', fontWeight: '800' },
 
   // Hero Support Callout
@@ -393,7 +380,9 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 11, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5 },
 
   // Urgent Card
-  urgentCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 10, borderLeftWidth: 4, borderLeftColor: RCOLORS.primary, ...RSHADOWS.card },
+  urgentCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 10, borderLeftWidth: 4, borderLeftColor: '#E2E8F0', ...RSHADOWS.card },
+  unreadCard: { backgroundColor: '#FEF2F2', borderColor: RCOLORS.primary },
+  unreadText: { color: RCOLORS.primary },
   urgentHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   badgeRow: { flexDirection: 'row', gap: 6, alignItems: 'center' },
   alertTag: { backgroundColor: '#FDEAEA', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
@@ -429,7 +418,10 @@ const styles = StyleSheet.create({
   // System Card
   systemCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, padding: 14, gap: 6, ...RSHADOWS.card },
   systemHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
-  systemTitle: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
+  systemTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  systemUnreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#2563EB' },
+  systemTitle: { flexShrink: 1, fontSize: RFONTS.sm, fontWeight: '400', color: RCOLORS.textPrimary },
+  systemTitleUnread: { fontWeight: '800' },
   systemMeta: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
   systemDesc: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, lineHeight: 18 },
 

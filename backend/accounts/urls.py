@@ -18,6 +18,8 @@ urlpatterns = [
     # Profile CRUD
     path('profiles/', views.profile_list, name='profile-list'),
     path('profiles/create/', views.profile_create, name='profile-create'),
+    path('profiles/unread-count/', views.profile_unread_count, name='profile-unread-count'),
+    path('profiles/<uuid:pk>/seen/', views.mark_profile_seen, name='profile-mark-seen'),
     path('profiles/<uuid:pk>/', views.profile_detail, name='profile-detail'),
 
     # CitizenProfile

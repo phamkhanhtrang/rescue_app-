@@ -31,10 +31,12 @@ import PasswordScreen from '../screens/auth/PasswordScreen';
 import React from 'react';
 import AlertDetailScreen from '../screens/AlertDetailScreen';
 import NewsDetailScreen from '../screens/NewsDetailScreen';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import renderRoleScreen from './RoleScreenLayout';
 
 // ── Tab: Dashboard (ĐIỀU HÀNH) ────────────────────────────────────────────
 import DashboardScreen from '../screens/rescuer/dashboard/DashboardScreen';
@@ -53,6 +55,8 @@ import MissionNavScreen from '../screens/rescuer/map/MissionNavScreen';
 
 // ── Tab: Alerts (THÔNG BÁO) ───────────────────────────────────────────────
 import RescuerAlertsScreen from '../screens/rescuer/alerts/RescuerAlertsScreen';
+import { useAuth } from '../context/AuthContext';
+import useRescuerNotifications from '../hooks/useRescuerNotifications';
 
 // ── Root modals ───────────────────────────────────────────────────────────
 import ResourceDeclareScreen from '../screens/rescuer/resources/ResourceDeclareScreen';
@@ -61,7 +65,7 @@ import RescuerProfileScreen from '../screens/rescuer/profile/RescuerProfileScree
 import RescuerProfileEdit from '../screens/rescuer/profile/RescuerProfileEdit';
 
 // ── Theme ─────────────────────────────────────────────────────────────────
-import { RCOLORS, RFONTS, RSPACING } from '../constants/rescuer/theme';
+import { RCOLORS } from '../constants/rescuer/theme';
 
 // ─── Navigator Factories ──────────────────────────────────────────────────────
 
@@ -120,7 +124,7 @@ const MapNavigator = () => (
 
 // ─── Tab Bar Icon ─────────────────────────────────────────────────────────────
 
-const TabIcon = ({ iconName, label, focused, hasBadge }) => (
+const TabIcon = ({ iconName, label, focused, badgeCount = 0 }) => (
   <View style={tabIconStyles.wrapper}>
     <View style={tabIconStyles.iconWrap}>
       <MaterialCommunityIcons
@@ -128,7 +132,11 @@ const TabIcon = ({ iconName, label, focused, hasBadge }) => (
         size={24}
         color={focused ? RCOLORS.primary : RCOLORS.textHint}
       />
-      {hasBadge && <View style={tabIconStyles.badge} />}
+      {badgeCount > 0 && (
+        <View style={tabIconStyles.badge}>
+          <Text style={tabIconStyles.badgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text>
+        </View>
+      )}
     </View>
     <Text
       style={[
@@ -149,7 +157,7 @@ const tabIconStyles = StyleSheet.create({
   wrapper: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 76,
+    width: '100%',
     maxWidth: 84,
     paddingTop: 2,
     gap: 3,
@@ -163,25 +171,39 @@ const tabIconStyles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    top: -2,
-    right: -3,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    top: -5,
+    left: 15,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: RCOLORS.primary,
     borderWidth: 1.5,
     borderColor: '#FFF',
   },
+  badgeText: { color: '#FFF', fontSize: 9, fontWeight: '800', includeFontPadding: false },
 });
 
 // ─── RescuerTabs ─────────────────────────────────────────────────────────────
 
-const RescuerTabs = () => (
-  <Tab.Navigator
+const RescuerTabs = () => {
+  const { userInfo } = useAuth();
+  return <RescuerTabNavigator key={userInfo?.id} userId={userInfo?.id} />;
+};
+
+const RescuerTabNavigator = ({ userId }) => {
+  const { bottom } = useSafeAreaInsets();
+  const notifications = useRescuerNotifications(userId);
+  return <Tab.Navigator
+    safeAreaInsets={{ left: 0, right: 0 }}
     screenOptions={{
       headerShown: false,
       tabBarShowLabel: false,
-      tabBarStyle: tabBarStyles.bar,
+      tabBarIconStyle: { width: '100%', height: 46 },
+      tabBarStyle: [tabBarStyles.bar, { height: 62 + bottom }],
+      tabBarHideOnKeyboard: true,
     }}
   >
     {/* ── 1. TÁC CHIẾN ─────────────────────────────────────────────────── */}
@@ -228,16 +250,20 @@ const RescuerTabs = () => (
     {/* ── 4. ĐỘI NGŨ ────────────────────────────────────────────────────── */}
     <Tab.Screen
       name="AlertsTab"
-      component={RescuerAlertsScreen}
       options={{
         tabBarIcon: ({ focused }) => (
-          <TabIcon iconName="bell-outline" label="Thông báo" focused={focused} hasBadge />
+          <TabIcon iconName="bell-outline" label="Thông báo" focused={focused} badgeCount={notifications.badgeCount} />
         ),
-        tabBarAccessibilityLabel: 'Thông báo',
+        tabBarAccessibilityLabel: notifications.badgeCount
+          ? `Thông báo, ${notifications.badgeCount} tin mới`
+          : 'Thông báo',
       }}
-    />
-  </Tab.Navigator>
-);
+      listeners={{ tabPress: notifications.openInbox }}
+    >
+      {props => <RescuerAlertsScreen {...props} notifications={notifications} />}
+    </Tab.Screen>
+  </Tab.Navigator>;
+};
 
 // ─── Tab Bar Styles ───────────────────────────────────────────────────────────
 
@@ -246,9 +272,6 @@ const tabBarStyles = StyleSheet.create({
     backgroundColor: RCOLORS.bgWhite,
     borderTopWidth: 1,
     borderTopColor: '#E8ECEF',
-    height: 62,
-    paddingBottom: 4,
-    paddingTop: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -3 },
     shadowOpacity: 0.08,
@@ -260,7 +283,7 @@ const tabBarStyles = StyleSheet.create({
 // ─── RescuerStack — Root Navigator ───────────────────────────────────────────
 
 const RescuerStack = () => (
-  <RootStack.Navigator screenOptions={{ headerShown: false }}>
+  <RootStack.Navigator screenOptions={{ headerShown: false }} screenLayout={renderRoleScreen}>
 
     {/* Tab navigator là màn hình gốc */}
     <RootStack.Screen name="RescuerTabs" component={RescuerTabs} />

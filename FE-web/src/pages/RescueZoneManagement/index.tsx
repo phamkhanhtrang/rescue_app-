@@ -49,12 +49,17 @@ L.Icon.Default.mergeOptions({
 });
 
 // Bảng màu mức độ nguy hiểm
-const SEVERITY_COLORS: Record<string, { hex: string; bg: string; text: string; label: string }> = {
-  CRITICAL: { hex: "#DC2626", bg: "bg-red-50", text: "text-red-700", label: "🔴 Nguy hiểm" },
-  HIGH: { hex: "#EA580C", bg: "bg-orange-50", text: "text-orange-700", label: "🟠 Khẩn cấp" },
-  MEDIUM: { hex: "#2563EB", bg: "bg-blue-50", text: "text-blue-700", label: "🔵 Trung bình" },
-  LOW: { hex: "#16A34A", bg: "bg-green-50", text: "text-green-700", label: "🟢 Thấp" },
+const SEVERITY_COLORS: Record<string, { hex: string; bg: string; border: string; text: string; label: string }> = {
+  CRITICAL: { hex: "#DC2626", bg: "bg-red-50", border: "border-red-200", text: "text-red-700", label: "🔴 Nguy hiểm" },
+  HIGH: { hex: "#EA580C", bg: "bg-orange-50", border: "border-orange-200", text: "text-orange-700", label: "🟠 Khẩn cấp" },
+  MEDIUM: { hex: "#2563EB", bg: "bg-blue-50", border: "border-blue-200", text: "text-blue-700", label: "🔵 Trung bình" },
+  LOW: { hex: "#16A34A", bg: "bg-green-50", border: "border-green-200", text: "text-green-700", label: "🟢 Thấp" },
 };
+
+function severityPillClass(severity: string) {
+  const { bg, border, text } = SEVERITY_COLORS[severity] ?? SEVERITY_COLORS.MEDIUM;
+  return `cursor-pointer rounded-full border px-3 py-2 text-[10px] font-bold uppercase ${bg} ${border} ${text}`;
+}
 
 const STATUS_LABELS: Record<string, string> = {
   ACTIVE: "Đang hoạt động",
@@ -62,6 +67,30 @@ const STATUS_LABELS: Record<string, string> = {
   RESOLVED: "Đã giải quyết",
   STANDBY: "Đang chờ",
 };
+
+const ZONE_TABS = [
+  { value: "ACTIVE", label: "🚨 Đang có sự cố (SOS > 0)" },
+  { value: "ALL", label: "Tất cả" },
+  { value: "SINGLE", label: "📍 SOS đơn lẻ" },
+  { value: "RESOLVED", label: "✅ Đã giải quyết" },
+] as const;
+
+type ZoneTab = (typeof ZONE_TABS)[number]["value"];
+
+function isUnread(item: { is_seen_by_admin?: boolean }) {
+  return item.is_seen_by_admin === false;
+}
+
+function rescueRowClass(item: { is_seen_by_admin?: boolean }, selected = false) {
+  const unread = isUnread(item);
+  const border = unread ? "[&>td]:border-red-500" : "[&>td]:border-slate-200";
+  const background = unread
+    ? "[&>td]:bg-red-50 [&:hover>td]:bg-red-100/60"
+    : selected ? "[&>td]:bg-blue-50" : "[&:hover>td]:bg-slate-50";
+  return `[&>td]:border-y [&>td]:transition-colors
+    [&>td:first-child]:rounded-l-xl [&>td:first-child]:border-l
+    [&>td:last-child]:rounded-r-xl [&>td:last-child]:border-r ${border} ${background}`;
+}
 
 // Custom Marker Icon cho Vùng cứu hộ
 const createZoneDivIcon = (zone: any) => {
@@ -138,6 +167,9 @@ export default function RescueZoneManagementPage() {
   const [selectedHelpZone, setSelectedHelpZone] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [seenError, setSeenError] = useState("");
+  const [sosUnreadRevision, setSosUnreadRevision] = useState(0);
+  const seenSosIds = useRef(new Set<string>());
   const loadPending = useRef(false);
   const refreshQueued = useRef(false);
   const mounted = useRef(false);
@@ -145,7 +177,7 @@ export default function RescueZoneManagementPage() {
   const [runningAI, setRunningAI] = useState(false);
 
   // Tab & Tìm kiếm
-  const [activeTab, setActiveTab] = useState<"ACTIVE" | "ALL" | "SINGLE" | "RESOLVED">("ACTIVE");
+  const [activeTab, setActiveTab] = useState<ZoneTab>("ACTIVE");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Menu thao tác 3 chấm trong bảng
@@ -284,7 +316,9 @@ export default function RescueZoneManagementPage() {
       const applyData = () => {
         if (!mounted.current) return;
         const rawZones = lastResponses.current.zones || [];
-        const rawSos = lastResponses.current.sos || [];
+        const rawSos = (lastResponses.current.sos || []).map((s) =>
+          seenSosIds.current.has(s.id) && isUnread(s) ? { ...s, is_seen_by_admin: true } : s
+        );
         const rawMissions = lastResponses.current.missions || [];
 
         // Tính toán số nhiệm vụ đang hoạt động tại từng zone
@@ -343,6 +377,23 @@ export default function RescueZoneManagementPage() {
     void fetchZones(false);
   });
 
+  const markSosSeen = async (id: string) => {
+    const sos = sosList.find((item) => item.id === id);
+    if (!sos || !isUnread(sos) || seenSosIds.current.has(id)) return;
+    setSeenError("");
+    try {
+      await api.sos.markSeen(id);
+      if (!mounted.current) return;
+      seenSosIds.current.add(id);
+      setSosList((items) => items.map((item) =>
+        item.id === id ? { ...item, is_seen_by_admin: true } : item
+      ));
+      setSosUnreadRevision((revision) => revision + 1);
+    } catch (error) {
+      if (mounted.current) setSeenError(`Không thể đánh dấu SOS đã đọc. ${apiErrorMessage(error)}`);
+    }
+  };
+
   // Logic tính toán số liệu thống kê
   const getTodayStr = () => new Date().toISOString().split("T")[0];
   const getYesterdayStr = () => {
@@ -383,6 +434,12 @@ export default function RescueZoneManagementPage() {
     [sosList]
   );
   const resolvedZones = useMemo(() => zones.filter((z) => z.status === "RESOLVED"), [zones]);
+  const unreadCounts: Record<ZoneTab, number> = {
+    ACTIVE: activeWithSos.filter(isUnread).length,
+    ALL: zones.filter(isUnread).length,
+    SINGLE: singleSos.filter(isUnread).length,
+    RESOLVED: resolvedZones.filter(isUnread).length,
+  };
 
   const filteredSingleSos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -824,7 +881,7 @@ export default function RescueZoneManagementPage() {
   };
 
   return (
-    <AdminLayout>
+    <AdminLayout sosUnreadRevision={sosUnreadRevision}>
       <div className="space-y-6">
         <DataNotice loading={loading} error={loadError} onRetry={() => fetchZones(false)} hasData={Object.keys(lastResponses.current).length > 0} />
         {/* Header Title */}
@@ -1044,7 +1101,7 @@ export default function RescueZoneManagementPage() {
                       center={[lat, lng]}
                       radius={Number(z.radius_meters || z.radius) || 300}
                       pathOptions={{
-                        color: color,
+                        color: isUnread(z) ? "#EF4444" : color,
                         fillColor: color,
                         fillOpacity: isResolved ? 0.08 : 0.18,
                         weight: isResolved ? 1.5 : 2,
@@ -1227,78 +1284,50 @@ export default function RescueZoneManagementPage() {
         {/* ══════════════════════════════════════════════════════════════════════
               BẢNG DỮ LIỆU & BỘ LỌC QUẢN TRỊ VÙNG
               ══════════════════════════════════════════════════════════════════════ */}
-        <div className="bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-hidden">
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           {/* Toolbar: Tabs, Search, and AI Clustering */}
-          <div className="p-4 sm:p-6 border-b border-slate-100 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-slate-50/50">
-            {/* Tab filters */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => setActiveTab("ACTIVE")}
-                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "ACTIVE"
-                  ? "bg-[#B7131A] text-white shadow-md shadow-red-900/20"
-                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-              >
-                <span>🚨 Đang có sự cố (SOS &gt; 0)</span>
-                <span
-                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "ACTIVE" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
-                >
-                  {activeWithSos.length}
-                </span>
-              </button>
+          <div className="flex flex-col items-start gap-4 px-4 pt-5 pb-3 sm:px-5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+              {ZONE_TABS.map(({ value, label }) => {
+                const selected = activeTab === value;
+                const count = unreadCounts[value];
 
-              <button
-                onClick={() => setActiveTab("ALL")}
-                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "ALL"
-                  ? "bg-slate-900 text-white shadow-sm"
-                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-              >
-                <span>Tất cả</span>
-                <span
-                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "ALL" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setActiveTab(value)}
+                    className={`relative flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${selected
+                      ? "border-[#B7131A] bg-[#B7131A] text-white"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                     }`}
-                >
-                  {zones.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("SINGLE")}
-                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "SINGLE"
-                  ? "bg-amber-600 text-white shadow-md shadow-amber-900/20"
-                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-              >
-                <span>📍 SOS đơn lẻ</span>
-                <span
-                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "SINGLE" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
-                >
-                  {singleSos.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("RESOLVED")}
-                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === "RESOLVED"
-                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-900/20"
-                  : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
-              >
-                <span>✅ Đã giải quyết</span>
-                <span
-                  className={`px-2 py-0.5 text-[10px] rounded-full font-black ${activeTab === "RESOLVED" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                    }`}
-                >
-                  {resolvedZones.length}
-                </span>
-              </button>
+                  >
+                    <span>{label}</span>
+                    <span
+                      aria-label={`${count} chưa đọc`}
+                      className={`min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold ${selected
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                    {count > 0 && (
+                      <span className={`absolute -right-2 -top-2 rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none shadow-sm ${selected
+                        ? "bg-amber-300 text-amber-950"
+                        : "bg-red-600 text-white"
+                      }`}>
+                        Mới
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             {/* Actions & Search */}
-            <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto justify-start xl:justify-end">
+            <div className="flex w-full flex-wrap items-center gap-2.5">
               <input
                 type="text"
                 placeholder={
@@ -1329,6 +1358,8 @@ export default function RescueZoneManagementPage() {
               </button>
             </div>
           </div>
+
+          {seenError && <p role="alert" className="px-5 text-xs text-red-700">{seenError}</p>}
 
           {/* TAB: SOS ĐƠN LẺ */}
           {activeTab === "SINGLE" ? (
@@ -1362,9 +1393,9 @@ export default function RescueZoneManagementPage() {
                 </div>
               )}
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left">
-                  <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100">
+              <div className="overflow-x-auto px-1 sm:px-2">
+                <table className="w-full min-w-[730px] border-separate border-spacing-x-0 border-spacing-y-2 text-left">
+                  <thead className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
                     <tr>
                       <th className="px-4 py-4 w-10 text-center">
                         <input
@@ -1384,12 +1415,12 @@ export default function RescueZoneManagementPage() {
                           title="Chọn tất cả SOS trên danh sách"
                         />
                       </th>
-                      <th className="px-6 py-4">Người cần hỗ trợ</th>
-                      <th className="px-6 py-4">Loại yêu cầu</th>
-                      <th className="px-6 py-4">Xác minh</th>
-                      <th className="px-6 py-4">Vị trí</th>
-                      <th className="px-6 py-4">Thời gian</th>
-                      <th className="px-6 py-4 text-right">Thao tác</th>
+                      <th className="px-3 py-4 sm:px-4">Người cần hỗ trợ</th>
+                      <th className="px-3 py-4 sm:px-4">Loại yêu cầu</th>
+                      <th className="px-3 py-4 sm:px-4">Xác minh</th>
+                      <th className="px-3 py-4 sm:px-4">Vị trí</th>
+                      <th className="px-3 py-4 sm:px-4">Thời gian</th>
+                      <th className="px-3 py-4 sm:px-4 text-right">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1406,8 +1437,7 @@ export default function RescueZoneManagementPage() {
                         return (
                           <tr
                             key={s.id}
-                            className={`border-t border-slate-50 transition-colors ${isChecked ? "bg-blue-50/50" : "hover:bg-amber-50/40"
-                              }`}
+                            className={rescueRowClass(s, isChecked)}
                           >
                             <td className="px-4 py-4 text-center">
                               <input
@@ -1423,7 +1453,7 @@ export default function RescueZoneManagementPage() {
                                 className="w-4 h-4 rounded text-[#005FAF] cursor-pointer"
                               />
                             </td>
-                            <td className="px-6 py-4">
+                            <td className="px-3 py-4 sm:px-4">
                               <p className="text-sm font-black text-slate-900">
                                 {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                               </p>
@@ -1431,10 +1461,10 @@ export default function RescueZoneManagementPage() {
                                 {s.people_count || 1} người · {s.contact_phone || "Chưa có SĐT"}
                               </p>
                             </td>
-                            <td className="px-6 py-4 text-xs font-black text-red-700">
+                            <td className="px-3 py-4 sm:px-4 text-xs font-black text-red-700">
                               {s.emergency_type || "SOS"}
                             </td>
-                            <td className="px-6 py-4">
+                            <td className="px-3 py-4 sm:px-4">
                               <span
                                 className={`text-[10px] font-black px-2 py-1 rounded-full ${s.verification_status === "VERIFIED"
                                   ? "bg-emerald-100 text-emerald-700"
@@ -1444,15 +1474,15 @@ export default function RescueZoneManagementPage() {
                                 {s.verification_status === "VERIFIED" ? "Đã xác minh" : "Chưa xác minh"}
                               </span>
                             </td>
-                            <td className="px-6 py-4 max-w-xs">
+                            <td className="px-3 py-4 sm:px-4 max-w-xs">
                               <p className="text-xs font-bold text-slate-700 truncate">
                                 {s.address || `${s.location_lat}, ${s.location_lng}`}
                               </p>
                             </td>
-                            <td className="px-6 py-4 text-[10px] text-slate-500">
+                            <td className="px-3 py-4 sm:px-4 text-[10px] text-slate-500">
                               {s.sent_at ? new Date(s.sent_at).toLocaleString("vi-VN") : "N/A"}
                             </td>
-                            <td className="px-6 py-4 text-right whitespace-nowrap">
+                            <td className="px-3 py-4 sm:px-4 text-right whitespace-nowrap">
                               <div className="inline-block relative" data-action-menu>
                                 <button
                                   type="button"
@@ -1522,18 +1552,18 @@ export default function RescueZoneManagementPage() {
             </div>
           ) : (
             /* TAB: DANH SÁCH VÙNG CỨU HỘ */
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100">
+            <div className="overflow-x-auto px-1 sm:px-2">
+              <table className="w-full min-w-[730px] border-separate border-spacing-x-0 border-spacing-y-2 text-left">
+                <thead className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
                   <tr>
-                    <th className="px-6 py-4">Khu vực</th>
-                    <th className="px-6 py-4">Trạng thái</th>
-                    <th className="px-6 py-4">Mức độ</th>
-                    <th className="px-6 py-4">Số SOS</th>
-                    <th className="px-6 py-4">Nạn nhân</th>
-                    <th className="px-6 py-4">Đội có mặt</th>
-                    <th className="px-6 py-4">Cập nhật</th>
-                    <th className="px-6 py-4 text-right">Thao tác</th>
+                    <th className="px-3 py-4 sm:px-4">Khu vực</th>
+                    <th className="px-3 py-4 sm:px-4">Trạng thái</th>
+                    <th className="px-3 py-4 sm:px-4">Mức độ</th>
+                    <th className="px-3 py-4 sm:px-4">Số SOS</th>
+                    <th className="px-3 py-4 sm:px-4">Nạn nhân</th>
+                    <th className="px-3 py-4 sm:px-4">Đội có mặt</th>
+                    <th className="px-3 py-4 sm:px-4">Cập nhật</th>
+                    <th className="px-3 py-4 sm:px-4 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1570,9 +1600,9 @@ export default function RescueZoneManagementPage() {
                     filteredZones.map((z) => (
                       <tr
                         key={z.id}
-                        className="border-t border-slate-50 hover:bg-slate-50/50 transition-colors"
+                        className={rescueRowClass(z)}
                       >
-                        <td className="px-6 py-4">
+                        <td className="px-3 py-4 sm:px-4">
                           <div className="flex items-center gap-2">
                             <div>
                               <p className="text-sm font-black text-slate-900">{z.name}</p>
@@ -1589,22 +1619,22 @@ export default function RescueZoneManagementPage() {
                             )}
                           </div>
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-3 py-4 sm:px-4">
                           <select
                             value={z.status}
                             onChange={(e) => handleQuickUpdate(z.id, { status: e.target.value })}
-                            className="text-[10px] font-semibold uppercase bg-slate-100 px-2 py-1 rounded-full cursor-pointer"
+                            className="cursor-pointer rounded-full border border-slate-200 bg-slate-100 px-3 py-2 text-[10px] font-bold uppercase text-slate-700"
                           >
                             <option value="ACTIVE">{STATUS_LABELS.ACTIVE}</option>
                             <option value="STABILIZING">{STATUS_LABELS.STABILIZING}</option>
                             <option value="RESOLVED">{STATUS_LABELS.RESOLVED}</option>
                           </select>
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-3 py-4 sm:px-4">
                           <select
                             value={z.severity}
                             onChange={(e) => handleQuickUpdate(z.id, { severity: e.target.value })}
-                            className="text-[10px] font-black uppercase bg-red-50 text-red-700 px-2 py-1 rounded-full cursor-pointer"
+                            className={severityPillClass(z.severity)}
                           >
                             <option value="CRITICAL">🔴 Nguy hiểm</option>
                             <option value="HIGH">🟠 Khẩn cấp</option>
@@ -1612,7 +1642,7 @@ export default function RescueZoneManagementPage() {
                             <option value="LOW">🟢 Thấp</option>
                           </select>
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-3 py-4 sm:px-4">
                           {(z.sos_count || 0) === 0 ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
                               0 SOS (Trống)
@@ -1623,10 +1653,10 @@ export default function RescueZoneManagementPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-6 py-4 font-semibold text-slate-900">
+                        <td className="px-3 py-4 sm:px-4 font-semibold text-slate-900">
                           {z.people_affected || 0}
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-3 py-4 sm:px-4">
                           <div className="flex items-center gap-2">
                             <span className="font-semibold text-slate-900">
                               {`${z.missionCount}/${z.rescuers_needed || 0} ĐỘI`}
@@ -1644,10 +1674,10 @@ export default function RescueZoneManagementPage() {
                               )}
                           </div>
                         </td>
-                        <td className="px-6 py-4 text-[13x] text-slate-900 font-semibold">
+                        <td className="px-3 py-4 sm:px-4 text-xs text-slate-500">
                           {z.updated_at ? new Date(z.updated_at).toLocaleString("vi-VN") : "N/A"}
                         </td>
-                        <td className="px-6 py-4 text-right whitespace-nowrap">
+                        <td className="px-3 py-4 sm:px-4 text-right whitespace-nowrap">
                           <div className="inline-block relative" data-action-menu>
                             <button
                               type="button"
@@ -1749,6 +1779,7 @@ export default function RescueZoneManagementPage() {
         isOpen={!!selectedSosDetailId}
         onClose={() => setSelectedSosDetailId(null)}
         onUpdated={() => fetchZones(false)}
+        onViewed={markSosSeen}
       />
 
       {/* Modal 1: GỘP SOS ĐƠN LẺ VÀO VÙNG (DEDICATED MODAL) */}

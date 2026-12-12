@@ -1,6 +1,10 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
-import { useNavigate } from "react-router-dom";
+import { useZoneRealtime } from "../../hooks/useZoneRealtime";
+import { useRescueRealtime } from "../../hooks/useRescueRealtime";
+import { useRescuerRealtime } from "../../hooks/useRescuerRealtime";
+import { useFieldReportRealtime } from "../../hooks/useFieldReportRealtime";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import SOSDetailModal from "../../components/SOSDetailModal";
 import TeamDetailModal from "../../components/TeamDetailModal";
@@ -348,6 +352,7 @@ const ACTIVE_MISSION_STATUSES = new Set([
 
 export default function AdminMapPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tacticalOpen, setTacticalOpen] = useState(true);
   const [showLegend, setShowLegend] = useState(true);
   const [mapStyle, setMapStyle] = useState<"streets" | "satellite" | "clean">("streets");
@@ -361,10 +366,10 @@ export default function AdminMapPage() {
   const [fieldReports, setFieldReports] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState("");
-  const [autoRefresh, setAutoRefresh] = useState(true);
   const [loadError, setLoadError] = useState("");
   const requestInFlight = useRef(false);
-  const refreshQueued = useRef(false);
+  const queuedKeys = useRef<Set<"zones" | "rescuers" | "sos" | "missions" | "fieldReports">>(new Set());
+  const hasLoadedOnce = useRef(false);
   const mounted = useRef(false);
 
   // Map viewport & targets
@@ -390,63 +395,101 @@ export default function AdminMapPage() {
   const [selectedSosId, setSelectedSosId] = useState<string | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<any | null>(null);
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
+  const linkedReportId = searchParams.get("fieldReport");
+  const activeReportId = linkedReportId || selectedReport?.id || null;
 
-  // Fetch all map data
-  const fetchData = useCallback(async () => {
-    if (requestInFlight.current) {
-      refreshQueued.current = true;
-      return;
+  const closeFieldReport = () => {
+    setSelectedReport(null);
+    if (linkedReportId) {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.delete("fieldReport");
+        return next;
+      }, { replace: true });
     }
-    requestInFlight.current = true;
-    if (!lastUpdated) setLoading(true);
-    try {
-      const requests = [
-        api.zones.getAll(),
-        api.rescuers.getAll(),
-        api.sos.getAll(),
-        api.missions.getAll(),
-        api.fieldReports.getAll(),
-      ];
-      const labels = ["vùng", "đội cứu hộ", "SOS", "nhiệm vụ", "báo cáo hiện trường"];
-      const failures = new Map<number, string>();
-      await Promise.all(
-        requests.map(async (request, index) => {
-          try {
-            const response = await request;
-            const rows = response?.data?.results || response?.data || [];
-            if (!Array.isArray(rows)) throw new Error("Dữ liệu không đúng định dạng");
-            if (!mounted.current) return;
-            if (index === 0) setZones(rows.filter((z: any) => z.status !== "RESOLVED"));
-            if (index === 1) setRescuers(rows.filter((team: any) => team.is_active));
-            if (index === 2)
-              setSosSignals(
-                rows.filter((s: any) => s.status !== "RESOLVED" && s.status !== "CANCELLED")
-              );
-            if (index === 3) setMissions(rows);
-            if (index === 4) setFieldReports(rows);
-            setLastUpdated(new Date().toLocaleTimeString("vi-VN"));
-          } catch (error) {
-            failures.set(index, `${labels[index]}: ${apiErrorMessage(error)}`);
-          }
-          if (mounted.current) {
-            setLoadError(
-              failures.size ? `Không cập nhật được ${[...failures.values()].join("; ")}.` : ""
-            );
-          }
-        })
-      );
-    } catch (err) {
-      console.error("Lỗi lấy dữ liệu bản đồ:", err);
-      if (mounted.current) setLoadError(apiErrorMessage(err));
-    } finally {
-      requestInFlight.current = false;
-      if (mounted.current) setLoading(false);
-      if (mounted.current && refreshQueued.current) {
-        refreshQueued.current = false;
-        void fetchData();
+  };
+
+  // Fetch map data (all sources on initial load/refresh, or only changed sources on realtime events)
+  const fetchData = useCallback(
+    async (keys: Array<"zones" | "rescuers" | "sos" | "missions" | "fieldReports"> = ["zones", "rescuers", "sos", "missions", "fieldReports"]) => {
+      if (requestInFlight.current) {
+        keys.forEach((key) => queuedKeys.current.add(key));
+        return;
       }
-    }
-  }, [lastUpdated]);
+      requestInFlight.current = true;
+      if (!hasLoadedOnce.current) setLoading(true);
+      try {
+        const sources = {
+          zones: {
+            label: "vùng",
+            request: () => api.zones.getAll(),
+            apply: (rows: any[]) => setZones(rows.filter((z: any) => z.status !== "RESOLVED")),
+          },
+          rescuers: {
+            label: "đội cứu hộ",
+            request: () => api.rescuers.getAll(),
+            apply: (rows: any[]) => setRescuers(rows.filter((team: any) => team.is_active)),
+          },
+          sos: {
+            label: "SOS",
+            request: () => api.sos.getAll(),
+            apply: (rows: any[]) =>
+              setSosSignals(rows.filter((s: any) => s.status !== "RESOLVED" && s.status !== "CANCELLED")),
+          },
+          missions: {
+            label: "nhiệm vụ",
+            request: () => api.missions.getAll(),
+            apply: (rows: any[]) => setMissions(rows),
+          },
+          fieldReports: {
+            label: "báo cáo hiện trường",
+            request: () => api.fieldReports.getAll(),
+            apply: (rows: any[]) => setFieldReports(rows),
+          },
+        };
+        const failures = new Map<string, string>();
+        let anyUpdated = false;
+
+        await Promise.all(
+          keys.map(async (key) => {
+            const source = sources[key];
+            try {
+              const response = await source.request();
+              const rows = response?.data?.results || response?.data || [];
+              if (!Array.isArray(rows)) throw new Error("Dữ liệu không đúng định dạng");
+              if (!mounted.current) return;
+              source.apply(rows);
+              anyUpdated = true;
+            } catch (error) {
+              failures.set(key, `${source.label}: ${apiErrorMessage(error)}`);
+            }
+          })
+        );
+
+        if (mounted.current) {
+          if (anyUpdated) {
+            hasLoadedOnce.current = true;
+            setLastUpdated(new Date().toLocaleTimeString("vi-VN"));
+          }
+          setLoadError(
+            failures.size ? `Không cập nhật được ${[...failures.values()].join("; ")}.` : ""
+          );
+        }
+      } catch (err) {
+        console.error("Lỗi lấy dữ liệu bản đồ:", err);
+        if (mounted.current) setLoadError(apiErrorMessage(err));
+      } finally {
+        requestInFlight.current = false;
+        if (mounted.current) setLoading(false);
+        if (mounted.current && queuedKeys.current.size > 0) {
+          const nextKeys = [...queuedKeys.current];
+          queuedKeys.current.clear();
+          void fetchData(nextKeys);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -456,17 +499,24 @@ export default function AdminMapPage() {
     };
   }, [fetchData]);
 
-  // Polling auto-refresh every 25s
-  useEffect(() => {
-    if (!autoRefresh) return;
-    const interval = setInterval(() => {
-      if (!document.hidden) void fetchData();
-    }, 25000);
-    return () => clearInterval(interval);
-  }, [autoRefresh, fetchData]);
-
   useSosRealtime(() => {
-    void fetchData();
+    void fetchData(["sos"]);
+  });
+
+  useZoneRealtime(() => {
+    void fetchData(["zones"]);
+  });
+
+  useRescueRealtime(() => {
+    void fetchData(["missions"]);
+  });
+
+  useRescuerRealtime(() => {
+    void fetchData(["rescuers"]);
+  });
+
+  useFieldReportRealtime(() => {
+    void fetchData(["fieldReports"]);
   });
 
   // Active mission counts & zone IDs
@@ -829,8 +879,8 @@ export default function AdminMapPage() {
         <DataNotice
           loading={loading}
           error={loadError}
-          onRetry={fetchData}
-          hasData={!!lastUpdated}
+          onRetry={() => void fetchData()}
+          hasData={hasLoadedOnce.current}
         />
       </div>
 
@@ -939,7 +989,7 @@ export default function AdminMapPage() {
           </button>
 
           <button
-            onClick={fetchData}
+            onClick={() => void fetchData()}
             disabled={loading}
             title="Làm mới dữ liệu"
             className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1 font-medium transition cursor-pointer"
@@ -980,7 +1030,7 @@ export default function AdminMapPage() {
             {/* Floating Search & Layer Filter Bar */}
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              className={`absolute top-3 left-14 z-[450] flex flex-col gap-2 max-w-[calc(100%-70px)] pointer-events-none transition-opacity ${selectedSosId || selectedReport ? "opacity-0 pointer-events-none" : ""
+              className={`absolute top-3 left-14 z-[450] flex flex-col gap-2 max-w-[calc(100%-70px)] pointer-events-none transition-opacity ${selectedSosId || activeReportId ? "opacity-0 pointer-events-none" : ""
                 }`}
             >
               <form
@@ -1112,10 +1162,7 @@ export default function AdminMapPage() {
               <span>
                 Cập nhật: <b>{lastUpdated || "Đang tải..."}</b> • Zoom: <b>{currentZoom}x</b>
               </span>
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${autoRefresh ? "bg-green-500" : "bg-slate-300"
-                  }`}
-              />
+              <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
             </div>
 
             <TileLayer
@@ -2133,7 +2180,7 @@ export default function AdminMapPage() {
         sosId={selectedSosId}
         isOpen={Boolean(selectedSosId)}
         onClose={() => setSelectedSosId(null)}
-        onUpdated={fetchData}
+        onUpdated={() => void fetchData(["sos"])}
       />
 
       <TeamDetailModal
@@ -2148,15 +2195,15 @@ export default function AdminMapPage() {
       />
 
       <FieldReportDetailModal
-        reportId={selectedReport?.id || null}
+        reportId={activeReportId}
         initialReport={selectedReport}
-        isOpen={Boolean(selectedReport)}
-        onClose={() => setSelectedReport(null)}
+        isOpen={Boolean(activeReportId)}
+        onClose={closeFieldReport}
         onLocate={(rep) => {
           focusOnReport(rep);
-          setSelectedReport(null);
+          closeFieldReport();
         }}
-        onUpdated={fetchData}
+        onUpdated={() => void fetchData(["fieldReports"])}
       />
     </AdminLayout>
   );

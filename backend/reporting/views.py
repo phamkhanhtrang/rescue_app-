@@ -277,13 +277,33 @@ def anomaly_resolve(request, pk):
     if not is_admin(request.user):
         return Response({'error': 'Chỉ quản trị viên mới có quyền xác minh bất thường.'}, status=403)
 
-    item = get_object_or_404(RescuerAnomalyLog, pk=pk)
+    item = get_object_or_404(RescuerAnomalyLog.objects.select_related('rescuer', 'mission', 'mission__zone'), pk=pk)
+    was_resolved = item.is_resolved
     note = str(request.data.get('resolved_note', request.data.get('note', ''))).strip()[:1000]
     item.is_resolved = True
     item.resolved_by = request.user
     item.resolved_note = note
     item.resolved_at = timezone.now()
     item.save(update_fields=['is_resolved', 'resolved_by', 'resolved_note', 'resolved_at'])
+
+    if not was_resolved and item.rescuer_id:
+        from communications.models import Alert
+        desc = item.description
+        if note:
+            desc = f"{desc}\nGhi chú của chỉ huy: {note}"
+        Alert.objects.create(
+            zone=item.mission.zone if item.mission_id and item.mission.zone_id else None,
+            title=f"Nhắc nhở từ chỉ huy: {item.get_anomaly_type_display()}"[:255],
+            description=desc,
+            category='teams',
+            severity='WARNING' if item.severity == 'HIGH' else 'INFO',
+            source='AUTHORITY',
+            message_type='BROADCAST',
+            audience='RESCUER',
+            recipient_user=item.rescuer,
+            is_active=True,
+        )
+
     return Response({
         'id': str(item.id),
         'is_resolved': item.is_resolved,

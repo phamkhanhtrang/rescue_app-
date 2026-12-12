@@ -27,12 +27,10 @@ import {
   TouchableOpacity,
   StyleSheet,
   TouchableWithoutFeedback,
-  Dimensions,
   Animated,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-const { width } = Dimensions.get('window');
 
 const TYPE_CONFIG = {
   info: {
@@ -103,6 +101,7 @@ const CustomModal = ({
   cancelText = 'Hủy',
   onConfirm,
   onCancel,
+  children,
 }) => {
   const config = TYPE_CONFIG[type] || TYPE_CONFIG.info;
   const isDark = theme === 'dark';
@@ -146,7 +145,9 @@ const CustomModal = ({
           ]}
         >
           <TouchableWithoutFeedback>
-            <Animated.View
+            <Animated.ScrollView
+              contentContainerStyle={styles.cardContent}
+              keyboardShouldPersistTaps="handled"
               style={[
                 styles.cardContainer,
                 {
@@ -205,6 +206,8 @@ const CustomModal = ({
                 </View>
               )}
 
+              {children}
+
               {/* Action Buttons */}
               <View style={styles.buttonRow}>
                 {isConfirmMode && onCancel && (
@@ -239,7 +242,7 @@ const CustomModal = ({
                   <Text style={styles.btnConfirmText}>{confirmText}</Text>
                 </TouchableOpacity>
               </View>
-            </Animated.View>
+            </Animated.ScrollView>
           </TouchableWithoutFeedback>
         </Animated.View>
       </TouchableWithoutFeedback>
@@ -253,19 +256,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 24,
+    paddingVertical: 16,
   },
   cardContainer: {
-    width: Math.min(width - 48, 370),
+    width: '100%',
+    maxWidth: 370,
+    maxHeight: '100%',
+    flexGrow: 0,
     borderRadius: 24,
-    padding: 22,
     borderWidth: 1,
-    alignItems: 'center',
     elevation: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.25,
     shadowRadius: 18,
   },
+  cardContent: { padding: 22, alignItems: 'center' },
   iconContainer: {
     width: 60,
     height: 60,

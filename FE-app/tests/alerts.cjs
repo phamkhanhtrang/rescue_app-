@@ -74,3 +74,82 @@ test('poll and manual refresh continue after a completed load', async () => {
   assert.equal(calls, 3);
   hook.cleanup();
 });
+
+test('rescuer bell and category counts clear separately without marking items read', async () => {
+  const alert = { id: 'a', publication: 1, is_active: true, message_type: 'EMERGENCY', is_read: false };
+  const system = { ...alert, id: 'system', message_type: 'BROADCAST' };
+  const request = { id: 1, status: 'OPEN', rescuer: 'other-team' };
+  let alerts = [alert, system];
+  let requests = [request];
+  let cursor, refresh;
+  const state = [];
+  const effects = [];
+  const useState = initial => {
+    const index = cursor++;
+    if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+    return [state[index], update => {
+      state[index] = typeof update === 'function' ? update(state[index]) : update;
+    }];
+  };
+  const hook = loadModule('src/hooks/useRescuerNotifications.js', {
+    react: {
+      useState,
+      useRef: value => useState(() => ({ current: value }))[0],
+      useCallback: fn => fn,
+      useEffect: (fn, deps) => {
+        const [previous, setPrevious] = useState(null);
+        if (!previous || deps.some((dep, index) => dep !== previous[index])) {
+          setPrevious(deps);
+          effects.push(fn);
+        }
+      },
+    },
+    '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async () => {} },
+    '../services/api': {
+      alerts: { getAll: async () => ({ results: alerts }) },
+      missions: { support: async () => ({ results: requests }) },
+    },
+    '../services/alertPolicy': loadModule('src/services/alertPolicy.js'),
+    './useLiveRefresh': load => (refresh = () => load(() => true)),
+  }).default;
+  const render = () => {
+    cursor = 0;
+    const result = hook('my-team');
+    effects.splice(0).forEach(effect => effect());
+    return result;
+  };
+
+  render();
+  await refresh();
+  await new Promise(setImmediate);
+  let inbox = render();
+  assert.equal(inbox.badgeCount, 3);
+  assert.equal(inbox.categoryBadgeCounts.URGENT, 1);
+  assert.equal(inbox.categoryBadgeCounts.REQUESTS, 1);
+  assert.equal(inbox.categoryBadgeCounts.SYSTEM, 1);
+
+  await inbox.openInbox();
+  inbox = render();
+  assert.equal(inbox.badgeCount, 0);
+  assert.equal(inbox.categoryBadgeCounts.URGENT, 1);
+  assert.equal(inbox.categoryBadgeCounts.REQUESTS, 1);
+  assert.equal(inbox.categoryBadgeCounts.SYSTEM, 1);
+
+  inbox.openCategory('URGENT');
+  inbox = render();
+  assert.equal(inbox.categoryBadgeCounts.URGENT, 0);
+  assert.equal(inbox.categoryBadgeCounts.REQUESTS, 1);
+  assert.equal(inbox.categoryBadgeCounts.SYSTEM, 1);
+  assert.equal(inbox.urgentAlerts[0].is_read, false);
+  assert.equal(inbox.readRequests.has(request.id), false);
+
+  alerts = [{ ...alert, publication: 2 }, system];
+  requests = [request, { ...request, id: 2 }];
+  await refresh();
+  inbox = render();
+  assert.equal(inbox.badgeCount, 2);
+  assert.equal(inbox.categoryBadgeCounts.URGENT, 1);
+  assert.equal(inbox.categoryBadgeCounts.REQUESTS, 2);
+  inbox.markRequestRead(2);
+  assert.equal(render().badgeCount, 1);
+});

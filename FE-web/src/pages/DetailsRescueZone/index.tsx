@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import SOSDetailModal from "../../components/SOSDetailModal";
@@ -6,6 +6,7 @@ import TeamDetailModal from "../../components/TeamDetailModal";
 import { api } from "../../services/api";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { getZoneSosTypes, isOpenZoneSos, summarizeZoneSos } from "./zoneSosSummary";
 
 // Icons
 import { MdOutlineHealthAndSafety, MdOutlineCrisisAlert, MdOutlineWarningAmber, MdOutlineLocationOn } from 'react-icons/md';
@@ -57,6 +58,8 @@ const LEVEL_MAP: Record<string, string> = {
   CRITICAL: "Nguy Hiểm"
 };
 
+const ASSIGNED_MISSION_STATUSES = ["PENDING_ACCEPTANCE", "ACCEPTED", "ON_MY_WAY", "ACTIVE", "NEEDS_HELP"];
+
 const STATUS: Record<string, string> = {
   ACTIVE: "Đang hoạt động",
   STABILIZING: "Đang ổn định",
@@ -85,8 +88,12 @@ export default function Page() {
   const [zone, setZone] = useState<any>(null);
   const [sosList, setSosList] = useState<any[]>([]);
   const [missions, setMissions] = useState<any[]>([]);
+  const [sosAvailable, setSosAvailable] = useState(false);
+  const [missionsAvailable, setMissionsAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [zoneUnreadRevision, setZoneUnreadRevision] = useState(0);
+  const loadRequest = useRef(0);
 
   // SOS Detail Modal
   const [selectedSosId, setSelectedSosId] = useState<string | null>(null);
@@ -100,37 +107,69 @@ export default function Page() {
 
   const fetchAll = async () => {
     if (!id) return;
-    if (!zone) setLoading(true);
+    const requestId = ++loadRequest.current;
+    if (zone?.id !== id) setLoading(true);
     try {
       const [zoneRes, sosRes, missionRes] = await Promise.allSettled([
         api.zones.getDetail(id),
-        api.sos.getAll({ zone: id }),
+        api.sos.getAll({ zone: id, signal_type: "SOS", limit: 0 }),
         api.missions.getAll({ zone_id: id }),
       ]);
+      if (requestId !== loadRequest.current) return;
       const failures: string[] = [];
       if (zoneRes.status === 'fulfilled') setZone(zoneRes.value.data);
       else failures.push(`khu vực: ${apiErrorMessage(zoneRes.reason)}`);
-      if (sosRes.status === 'fulfilled') setSosList(Array.isArray(sosRes.value.data) ? sosRes.value.data : sosRes.value.data.results || []);
-      else failures.push(`SOS: ${apiErrorMessage(sosRes.reason)}`);
-      if (missionRes.status === 'fulfilled') setMissions(Array.isArray(missionRes.value.data) ? missionRes.value.data : missionRes.value.data.results || []);
-      else failures.push(`nhiệm vụ: ${apiErrorMessage(missionRes.reason)}`);
-      setLoadError(failures.length ? `Không cập nhật được ${failures.join('; ')}.` : '');
+      if (sosRes.status === 'fulfilled') {
+        setSosList(Array.isArray(sosRes.value.data) ? sosRes.value.data : sosRes.value.data.results || []);
+        setSosAvailable(true);
+      } else failures.push(`SOS: ${apiErrorMessage(sosRes.reason)}`);
+      if (missionRes.status === 'fulfilled') {
+        setMissions(Array.isArray(missionRes.value.data) ? missionRes.value.data : missionRes.value.data.results || []);
+        setMissionsAvailable(true);
+      } else failures.push(`nhiệm vụ: ${apiErrorMessage(missionRes.reason)}`);
+      if (zoneRes.status === 'fulfilled' && zoneRes.value.data.is_seen_by_admin === false) {
+        try {
+          await api.zones.markSeen(id);
+          if (requestId !== loadRequest.current) return;
+          setZone({ ...zoneRes.value.data, is_seen_by_admin: true });
+          setZoneUnreadRevision((revision) => revision + 1);
+        } catch (error) {
+          failures.push(`trạng thái đã đọc của khu vực: ${apiErrorMessage(error)}`);
+        }
+      }
+      if (requestId === loadRequest.current) {
+        setLoadError(failures.length ? `Không cập nhật được ${failures.join('; ')}.` : '');
+      }
     } catch (e) {
-      console.error("Lỗi tải dữ liệu chi tiết vùng:", e);
-      setLoadError(apiErrorMessage(e));
+      if (requestId === loadRequest.current) setLoadError(apiErrorMessage(e));
     } finally {
-      setLoading(false);
+      if (requestId === loadRequest.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchAll();
+    setZone(null);
+    setSosList([]);
+    setMissions([]);
+    setSosAvailable(false);
+    setMissionsAvailable(false);
+    setSosFilter("ALL");
+    void fetchAll();
+    return () => { loadRequest.current += 1; };
   }, [id]);
 
   // Derived stats
   const sev = zone ? (SEVERITY_MAP[zone.severity] ?? SEVERITY_MAP.MEDIUM) : SEVERITY_MAP.MEDIUM;
   const activeMissions = missions.filter(m => ['ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status));
-  const sosActive = sosList.filter(s => !['RESOLVED', 'CANCELLED'].includes(s.status)).length;
+  const neededTeams = zone?.rescuers_needed ?? 0;
+  const assignedTeams = new Set(missions
+    .filter(m => ASSIGNED_MISSION_STATUSES.includes(m.status))
+    .map(m => (typeof m.rescuer === "object" ? m.rescuer?.id : m.rescuer) || m.rescuer_id)
+    .filter(Boolean)
+    .map(String)).size;
+  const missingTeams = Math.max(neededTeams - assignedTeams, 0);
+  const sosActive = sosList.filter(isOpenZoneSos).length;
+  const { typeCounts, teamCounts, uncategorizedOpenCount } = useMemo(() => summarizeZoneSos(sosList), [sosList]);
   const needsHelpCount = missions.filter(m => m.status === 'NEEDS_HELP').length;
 
   const sosPendingCount = sosList.filter(s => s.status === 'PENDING').length;
@@ -150,11 +189,11 @@ export default function Page() {
     : [16.0544, 108.2022];
 
   return (
-    <AdminLayout>
+    <AdminLayout zoneUnreadRevision={zoneUnreadRevision}>
       <div className="space-y-6">
         <DataNotice loading={loading} error={loadError} onRetry={fetchAll} hasData={!!zone} />
 
-        {loading ? (
+        {loading || (zone && String(zone.id) !== id) ? (
           <div className="flex items-center justify-center py-20">
             <div className="text-center space-y-3">
               <div className="w-8 h-8 border-3 border-brand border-t-transparent rounded-full animate-spin mx-auto" />
@@ -308,6 +347,61 @@ export default function Page() {
                 </div>
               </div>
 
+            </div>
+
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+              <section className="card space-y-4" aria-labelledby="zone-team-needs">
+                <h2 id="zone-team-needs" className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <MdOutlineHealthAndSafety className="text-lg text-brand" />
+                  Đội cần bố trí
+                </h2>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <MetaItem label="Cần tổng cộng" value={`${neededTeams} đội`} />
+                  <MetaItem label="Đã phân công" value={missionsAvailable ? `${assignedTeams} đội` : "Chưa có dữ liệu"} />
+                  <MetaItem label="Còn thiếu" value={missionsAvailable ? `${missingTeams} đội` : "Chưa có dữ liệu"} />
+                </div>
+                {!sosAvailable ? (
+                  <p className="text-sm text-slate-500">Chưa tải được dữ liệu SOS để xác định loại đội.</p>
+                ) : (
+                  <>
+                    {teamCounts.length > 0 && (
+                      <ul className="divide-y divide-slate-100">
+                        {teamCounts.map(([team, count]) => (
+                          <li key={team} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
+                            <span className="font-semibold text-slate-800">Đội {team.toLocaleLowerCase("vi")}</span>
+                            <span className="text-slate-500">{count} SOS đang mở</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {uncategorizedOpenCount > 0 && (
+                      <p className="text-sm text-amber-700">{uncategorizedOpenCount} SOS đang mở cần xác định loại đội phù hợp.</p>
+                    )}
+                    {teamCounts.length === 0 && uncategorizedOpenCount === 0 && (
+                      <p className="text-sm text-slate-500">Khu vực chưa có SOS đang mở.</p>
+                    )}
+                  </>
+                )}
+              </section>
+
+              <section className="card space-y-4" aria-labelledby="zone-sos-types">
+                <h2 id="zone-sos-types" className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <RiBarChartGroupedLine className="text-base text-brand" />
+                  Loại cầu cứu trong khu vực
+                </h2>
+                {typeCounts.length > 0 ? (
+                  <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {typeCounts.map(([type, count]) => (
+                      <li key={type} className="flex min-w-0 items-start justify-between gap-3 rounded-btn border border-slate-100 bg-slate-50 px-3 py-2 text-sm">
+                        <span className="min-w-0 break-words font-medium text-slate-800">{type}</span>
+                        <span className="shrink-0 font-semibold tabular-nums text-brand">{count} SOS</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-slate-500">{sosAvailable ? "Khu vực chưa có tín hiệu SOS." : "Chưa tải được dữ liệu SOS."}</p>
+                )}
+              </section>
             </div>
 
             {/* ── MAIN GRID: Active Units + SOS List ── */}
@@ -514,7 +608,7 @@ export default function Page() {
                             <p className="text-xs text-slate-500 mt-0.5">
                               {ss.label}
                               {s.contact_phone ? ` · 📞 ${s.contact_phone}` : ''}
-                              {s.emergency_type ? ` · ${s.emergency_type}` : ''}
+                              {` · ${getZoneSosTypes(s.emergency_type).map(type => type.label).join(", ")}`}
                               {s.people_count ? ` · ${s.people_count} người` : ''}
                               {isResolved && s.assigned_rescuer_name ? ` · 🧑‍🚒 Đã cứu: ${s.assigned_rescuer_name}` : ''}
                             </p>
@@ -559,7 +653,7 @@ export default function Page() {
                 <div className="card space-y-4">
                   <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <RiBarChartGroupedLine className="text-brand text-base" />
-                    Phân Loại Tín Hiệu SOS
+                    Trạng Thái Xử Lý SOS
                   </h2>
                   <div className="flex flex-wrap gap-2.5">
                     {byStatus.map(b => (

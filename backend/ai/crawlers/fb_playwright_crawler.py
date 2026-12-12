@@ -234,6 +234,7 @@ class FacebookPlaywrightCrawler(BaseCrawler):
     def _apply_stealth(self, context) -> None:
         """Thêm script stealth để tránh bị Facebook detect là bot."""
         try:
+            # pyrefly: ignore[missing-import]
             from playwright_stealth import stealth_sync
             # stealth_sync áp dụng lên page, không phải context
             # → sẽ áp dụng khi tạo page

@@ -59,6 +59,10 @@ class RescuerProfileSerializer(ContactValidation, serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
+        instance = RescuerProfile.objects.select_for_update().get(pk=instance.pk)
+        if instance.id_number and validated_data.get('id_number', instance.id_number) != instance.id_number:
+            raise serializers.ValidationError({'id_number': 'Số CCCD chỉ được nhập một lần.'})
+
         user_data = validated_data.pop('user', {})
         for attr, value in user_data.items():
             setattr(instance.user, attr, value)
@@ -111,8 +115,8 @@ class ProfileSerializer(ContactValidation, serializers.ModelSerializer):
 
 class ProfileListSerializer(ProfileSerializer):
     class Meta(ProfileSerializer.Meta):
-        fields = ['id', 'role', 'full_name', 'phone', 'email', 'avatar_url', 'created_at',
-                  'is_active', 'account_status', 'account_reason']
+        fields = [*ProfileSerializer.Meta.fields, 'is_seen_by_admin']
+        read_only_fields = [*ProfileSerializer.Meta.read_only_fields, 'is_seen_by_admin']
 
 
 class CitizenRegisterSerializer(ContactValidation, serializers.ModelSerializer):

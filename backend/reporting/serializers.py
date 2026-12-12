@@ -79,10 +79,22 @@ class ResourceSerializer(serializers.ModelSerializer):
         'specialties', 'supplies', 'supplies_detail',
         'is_available', 'created_at', 'updated_at', 'confirmed_at', 'verification_status',
     ]
-    read_only_fields = [
-        'id', 'rescuer', 'created_at', 'updated_at', 'confirmed_at', 'verification_status'
-    ]
+        read_only_fields = [
+            'id', 'rescuer', 'created_at', 'updated_at', 'confirmed_at', 'verification_status',
+        ]
+
     def get_supplies_detail(self, obj):
+        if isinstance(obj.supplies, list):
+            details = []
+            for key in obj.supplies:
+                meta = SUPPLIES_META.get(key)
+                if meta:
+                    details.append({
+                        'id': key,
+                        'label': meta['label'],
+                        'unit': meta['unit'],
+                    })
+            return details
         if not isinstance(obj.supplies, dict):
             return []
         details = []
@@ -113,8 +125,17 @@ class ResourceSerializer(serializers.ModelSerializer):
         return list(dict.fromkeys(value))
 
     def validate_supplies(self, value):
+        if isinstance(value, list):
+            cleaned = []
+            for key in value:
+                if not isinstance(key, str) or key not in SUPPLIES_META:
+                    raise serializers.ValidationError(f"Mã vật tư '{key}' không hợp lệ.")
+                if key not in cleaned:
+                    cleaned.append(key)
+            return cleaned
+
         if not isinstance(value, dict):
-            raise serializers.ValidationError('Danh sách vật tư phải là dạng đối tượng {mã: số_lượng}.')
+            raise serializers.ValidationError('Danh sách vật tư phải là mảng mã vật tư hoặc đối tượng {mã: số_lượng}.')
 
         cleaned_supplies = {}
         for key, qty in value.items():

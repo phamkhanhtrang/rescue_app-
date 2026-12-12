@@ -12,8 +12,10 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
-  SafeAreaView, Linking, Switch, ActivityIndicator,
+  Linking, Switch, ActivityIndicator,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import API from '../../../services/api';
@@ -92,12 +94,12 @@ const RescuerProfileScreen = ({ navigation }) => {
         await updateUserInfo((prev) =>
           prev
             ? {
-                ...prev,
-                rescuer_profile: {
-                  ...(prev.rescuer_profile || {}),
-                  is_on_duty: confirmed,
-                },
-              }
+              ...prev,
+              rescuer_profile: {
+                ...(prev.rescuer_profile || {}),
+                is_on_duty: confirmed,
+              },
+            }
             : prev
         );
       }
@@ -130,10 +132,10 @@ const RescuerProfileScreen = ({ navigation }) => {
   ];
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader showBack onBack={() => navigation.goBack()} showAvatar={false} />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, readableContent]} showsVerticalScrollIndicator={false}>
         {/* ── 1. Profile Header ─────────────────────────────────────────── */}
         <View style={styles.profileHeader}>
           <View style={styles.avatarWrap}>
@@ -152,7 +154,7 @@ const RescuerProfileScreen = ({ navigation }) => {
           </View>
 
           <Text style={styles.userName}>{userInfo?.full_name || userInfo?.name || 'Cứu hộ viên'}</Text>
-          <Text style={styles.userRole}>{unitName || 'Đội Cứu Nạn Khẩn Cấp'}</Text>
+          <Text style={styles.userRole}>Tên đội: {unitName || 'Đội Cứu Nạn Khẩn Cấp'}</Text>
         </View>
 
         {/* ── 2. Stats Grid ─────────────────────────────────────────────── */}
@@ -292,7 +294,7 @@ const RescuerProfileScreen = ({ navigation }) => {
         onConfirm={modalConfig.onConfirm}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -344,7 +346,7 @@ const styles = StyleSheet.create({
     borderWidth: 2, borderColor: '#FFFFFF',
   },
   userName: { fontSize: RFONTS.xl, fontWeight: '800', color: '#0F172A', marginTop: 4 },
-  userRole: { fontSize: RFONTS.xs, fontWeight: '700', color: RCOLORS.primary, letterSpacing: 0.5 },
+  userRole: { fontSize: RFONTS.xs, fontWeight: '500', color: RCOLORS.primary, letterSpacing: 0.5 },
 
   statsGrid: { flexDirection: 'row', gap: 10 },
   statCard: {

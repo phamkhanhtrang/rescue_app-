@@ -15,10 +15,8 @@ import { Ionicons } from '@expo/vector-icons';
  */
 
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, StatusBar, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNetworkStatus } from '../../../context/NetworkContext';
 import { RCOLORS, RFONTS, RSPACING } from '../../../constants/rescuer/theme';
 
 const RescuerHeader = ({
@@ -29,17 +27,14 @@ const RescuerHeader = ({
   liveMode = false,
   showAvatar = true,
 }) => {
-  const insets = useSafeAreaInsets();
-  const { isOffline, justReconnected } = useNetworkStatus();
-  const topInset = Platform.OS === 'android' && !(isOffline || justReconnected) ? insets.top : 0;
   const navigation = useNavigation();
   const bg        = dark ? RCOLORS.bgDark   : RCOLORS.bgWhite;
   const textColor = dark ? RCOLORS.textWhite: RCOLORS.textPrimary;
 
   return (
     <>
-      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} backgroundColor={bg} />
-      <View style={[styles.container, { backgroundColor: bg, height: 56 + topInset, paddingTop: topInset }]}>
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
+      <View style={[styles.container, { backgroundColor: bg }]}>
 
         {/* Left slot */}
         <View style={styles.leftSlot}>
@@ -62,11 +57,9 @@ const RescuerHeader = ({
                   <Ionicons name="shield-checkmark" size={18} color="#FFF" />
                 </View>
               </View>
-              <View>
-                <Text style={[styles.brand, { color: dark ? RCOLORS.textWhite : RCOLORS.primary, letterSpacing: 0.8 }]}>
-                  ĐỘI CỨU HỘ KHẨN CẤP
-                </Text>
-              </View>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.brand, { color: dark ? RCOLORS.textWhite : RCOLORS.primary, letterSpacing: 0.8 }]}>
+                ĐỘI CỨU HỘ KHẨN CẤP
+              </Text>
             </View>
           )}
         </View>
@@ -107,6 +100,8 @@ const RescuerHeader = ({
 
 const styles = StyleSheet.create({
   container: {
+    minHeight: 56,
+    paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -119,6 +114,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   backRow: {
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -130,6 +126,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   logoRow: {
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -147,6 +144,7 @@ const styles = StyleSheet.create({
   },
   shieldTxt: { fontSize: 14 },
   brand: {
+    flexShrink: 1,
     fontSize: RFONTS.sm,
     fontWeight: RFONTS.black,
     letterSpacing: 1.5,

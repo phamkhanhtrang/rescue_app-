@@ -2,6 +2,10 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path('notifications/', views.admin_notification_list, name='admin-notification-list'),
+    path('notifications/unread-count/', views.admin_notification_unread_count, name='admin-notification-unread-count'),
+    path('notifications/<uuid:pk>/read/', views.mark_admin_notification_read, name='admin-notification-read'),
+
     # Alert CRUD
     path('alerts/', views.alert_list, name='alert-list'),
     path('alerts/create/', views.alert_create, name='alert-create'),

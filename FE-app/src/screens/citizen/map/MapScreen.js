@@ -16,9 +16,10 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  SafeAreaView, Dimensions, ActivityIndicator, Animated, ScrollView,
+  ActivityIndicator, Animated, ScrollView,
   Modal, Linking
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 
 import MapView, { Marker, PROVIDER_GOOGLE, Circle, Callout, Polyline } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
@@ -27,7 +28,6 @@ import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
 
-const { height: SCREEN_H } = Dimensions.get('window');
 
 // ─── Mission statuses tính là "có đội" ───────────────────────────────────────
 const formatZoneDisplayName = (name) => {
@@ -268,7 +268,7 @@ const MapScreen = ({ navigation }) => {
   });
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader showBack={false} />
 
       {/* Layer Filter Pills */}
@@ -836,7 +836,7 @@ const MapScreen = ({ navigation }) => {
           </TouchableOpacity>
         </Modal>
       </View>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

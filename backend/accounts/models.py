@@ -32,6 +32,7 @@ class User(AbstractUser):
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Ngày tạo')
     account_reason = models.TextField(blank=True, default='')
     session_version = models.PositiveIntegerField(default=0)
+    is_seen_by_admin = models.BooleanField(default=False, verbose_name='Admin đã xem')
 
     class Meta:
         verbose_name = 'Hồ sơ người dùng'

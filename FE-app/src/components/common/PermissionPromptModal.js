@@ -16,7 +16,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   Animated,
-  Dimensions,
   ActivityIndicator,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -26,7 +25,6 @@ import {
   openAppSettings,
 } from '../../services/permissionService';
 
-const { width } = Dimensions.get('window');
 
 const PALETTES = {
   light: {
@@ -145,7 +143,8 @@ const PermissionPromptModal = ({
   return (
     <Modal transparent animationType="none" visible={visible} onRequestClose={handleLater}>
       <Animated.View style={[styles.overlay, { backgroundColor: palette.overlay, opacity: opacityAnim }]}>
-        <Animated.View
+        <Animated.ScrollView
+          contentContainerStyle={styles.cardContent}
           style={[
             styles.card,
             {
@@ -272,7 +271,7 @@ const PermissionPromptModal = ({
               )}
             </TouchableOpacity>
           </View>
-        </Animated.View>
+        </Animated.ScrollView>
       </Animated.View>
     </Modal>
   );
@@ -284,19 +283,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 20,
+    paddingVertical: 16,
   },
   card: {
-    width: Math.min(width - 40, 390),
+    width: '100%',
+    maxWidth: 390,
+    maxHeight: '100%',
+    flexGrow: 0,
     borderRadius: 24,
-    padding: 20,
     borderWidth: 1,
-    alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.28,
     shadowRadius: 20,
     elevation: 12,
   },
+  cardContent: { padding: 20, alignItems: 'center' },
   heroIconWrap: {
     width: 60,
     height: 60,

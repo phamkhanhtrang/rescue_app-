@@ -8,8 +8,9 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  SafeAreaView, ActivityIndicator, Switch,
+  ActivityIndicator, Switch,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 
@@ -24,24 +25,31 @@ const VEHICLES = ['Xe tải', 'Thuyền', 'Cano', 'Khác'];
 const TYPES = [
   { code: 'RESCUE', label: 'Cứu hộ' },
   { code: 'FOOD', label: 'Thực phẩm' },
-  { code: 'MEDICAL', label: 'Y tế' },
-  { code: 'LOGISTICS', label: 'Hậu cần' },
-  { code: 'COMMAND', label: 'Chỉ huy' },
+  { code: 'MEDICAL', label: 'Y tế' }
 ];
 const SUPPLIES = [
-  { id: 'water', label: 'Nước uống', unit: 'thùng', initial: 0 },
-  { id: 'medicine', label: 'Thuốc men', unit: 'hộp', initial: 0 },
-  { id: 'rice', label: 'Lúa gạo/muối', unit: 'bao', initial: 0 },
-  { id: 'food', label: 'Thực phẩm/mì', unit: 'thùng', initial: 0 },
-  { id: 'life_jacket', label: 'Áo phao', unit: 'cái', initial: 0 },
+  { id: 'water', label: 'Nước uống' },
+  { id: 'medicine', label: 'Thuốc men' },
+  { id: 'food', label: 'Thực phẩm/mì' },
+  { id: 'life_jacket', label: 'Áo phao' },
 ];
+
+const normalizeSupplySelection = (rawSupplies) => {
+  if (Array.isArray(rawSupplies)) {
+    return rawSupplies.filter((item) => typeof item === 'string');
+  }
+  if (rawSupplies && typeof rawSupplies === 'object') {
+    return Object.entries(rawSupplies)
+      .filter(([, qty]) => Number(qty) > 0)
+      .map(([key]) => key);
+  }
+  return [];
+};
 
 const ResourceDeclareScreen = ({ navigation }) => {
   const [selectedVehicle, setSelectedVehicle] = useState('Xe tải');
   const [selectedTypes, setSelectedTypes] = useState([]);
-  const [supplies, setSupplies] = useState(
-    SUPPLIES.reduce((acc, s) => ({ ...acc, [s.id]: s.initial }), {})
-  );
+  const [selectedSupplies, setSelectedSupplies] = useState([]);
   const [location, setLocation] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [numberStaff, setNumberStaff] = useState(1);
@@ -68,10 +76,10 @@ const ResourceDeclareScreen = ({ navigation }) => {
         if (state.resource) {
           const r = state.resource;
           setSelectedVehicle(r.vehicle_type || 'Xe tải');
-          setVehicleCount(r.vehicle_count || 0);
+          setVehicleCount(r.vehicle_count ?? 0);
           setNumberStaff(r.number_staff || 1);
           setSelectedTypes(r.specialties || []);
-          setSupplies((prev) => ({ ...prev, ...r.supplies }));
+          setSelectedSupplies(normalizeSupplySelection(r.supplies));
           setAvailable(r.is_available);
         }
       })
@@ -104,8 +112,10 @@ const ResourceDeclareScreen = ({ navigation }) => {
       prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]
     );
 
-  const adjustQty = (id, delta) =>
-    setSupplies(prev => ({ ...prev, [id]: Math.max(0, (prev[id] || 0) + delta) }));
+  const toggleSupply = (id) =>
+    setSelectedSupplies(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    );
 
   const handleConfirm = async () => {
     if (!userInfo?.id) {
@@ -125,7 +135,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
         vehicle_count: vehicleCount,
         number_staff: numberStaff,
         specialties: selectedTypes,
-        supplies,
+        supplies: selectedSupplies,
         is_available: available,
       };
 
@@ -144,7 +154,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader showBack onBack={() => navigation.goBack()} />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -183,19 +193,21 @@ const ResourceDeclareScreen = ({ navigation }) => {
           <Text style={styles.staffLabel}>Số phương tiện sẵn sàng</Text>
           <View style={styles.counter}>
             <TouchableOpacity
-              disabled={resourceState?.reserved}
+              accessibilityLabel="Giảm số lượng xe"
+              disabled={resourceState?.reserved || vehicleCount === 0}
               style={styles.counterBtn}
-              onPress={() => setVehicleCount(v => Math.max(0, v - 1))}
+              onPress={() => setVehicleCount(count => Math.max(0, count - 1))}
             >
               <Text style={styles.counterBtnText}>−</Text>
             </TouchableOpacity>
             <Text style={styles.counterValue}>{vehicleCount}</Text>
             <TouchableOpacity
-              disabled={resourceState?.reserved}
+              accessibilityLabel="Tăng số lượng xe"
+              disabled={resourceState?.reserved || vehicleCount === 1000}
               style={[styles.counterBtn, styles.counterBtnPlus]}
-              onPress={() => setVehicleCount(v => v + 1)}
+              onPress={() => setVehicleCount(count => Math.min(1000, count + 1))}
             >
-              <Text style={[styles.counterBtnText, { color: '#FFF' }]}>+</Text>
+              <Text style={[styles.counterBtnText, { color: RCOLORS.textWhite }]}>+</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -250,31 +262,21 @@ const ResourceDeclareScreen = ({ navigation }) => {
 
         {/* ── 04. Hàng hóa ─────────────────────────────────────────────────── */}
         <SectionLabel index="04" label="HÀNG HÓA VÀ TIẾP TẾ" />
-        <View style={styles.supplyList}>
-          {SUPPLIES.map(item => (
-            <View style={styles.supplyRow} key={item.id}>
-              <Text style={styles.supplyLabel}>
-                {item.label} ({item.unit})
-              </Text>
-              <View style={styles.counter}>
-                <TouchableOpacity
-                  disabled={resourceState?.reserved}
-                  style={styles.counterBtn}
-                  onPress={() => adjustQty(item.id, -1)}
-                >
-                  <Text style={styles.counterBtnText}>−</Text>
-                </TouchableOpacity>
-                <Text style={styles.counterValue}>{supplies[item.id]}</Text>
-                <TouchableOpacity
-                  disabled={resourceState?.reserved}
-                  style={[styles.counterBtn, styles.counterBtnPlus]}
-                  onPress={() => adjustQty(item.id, 1)}
-                >
-                  <Text style={[styles.counterBtnText, { color: '#FFF' }]}>+</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ))}
+        <View style={styles.typeList}>
+          {SUPPLIES.map(item => {
+            const sel = selectedSupplies.includes(item.id);
+            return (
+              <TouchableOpacity
+                disabled={resourceState?.reserved}
+                key={item.id}
+                style={[styles.typeRow, sel && styles.typeRowActive]}
+                onPress={() => toggleSupply(item.id)}
+              >
+                <Text style={[styles.typeText, sel && styles.typeTextActive]}>{item.label}</Text>
+                {sel && <Text style={styles.typeCheck}>✓</Text>}
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         <View style={styles.staffCard}>
@@ -351,7 +353,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
         onConfirm={modalConfig.onConfirm || (() => setModalConfig(prev => ({ ...prev, visible: false })))}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -364,11 +366,11 @@ const SectionLabel = ({ index, label }) => (
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: RCOLORS.bgApp },
-  content: { padding: RLAYOUT.screenPadding, paddingBottom: 40, gap: RSPACING.md },
+  content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: RLAYOUT.screenPadding, paddingBottom: 40, gap: RSPACING.md },
   pageTitle: { fontSize: RFONTS.xl, fontWeight: RFONTS.black, color: RCOLORS.textPrimary },
   pageDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 18 },
 
-  chipRow: { flexDirection: 'row', gap: RSPACING.sm },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: RSPACING.sm },
   chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: RRADIUS.md, borderWidth: 1.5, borderColor: RCOLORS.border, backgroundColor: RCOLORS.bgWhite },
   chipActive: { borderColor: RCOLORS.bgBlue, backgroundColor: RCOLORS.bgBlue },
   chipText: { fontSize: RFONTS.sm, fontWeight: RFONTS.semiBold, color: RCOLORS.textPrimary },
@@ -413,6 +415,8 @@ const styles = StyleSheet.create({
 
   staffCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: RSPACING.sm,
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: RCOLORS.bgWhite,

@@ -21,10 +21,12 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
-  Dimensions,
+  useWindowDimensions,
   Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -57,9 +59,6 @@ import {
   triggerHaptic,
 } from '../../../services/bleGridService';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const RADAR_SIZE = Math.min(SCREEN_WIDTH - 56, 286);
-
 const SEVERITY_META = {
   1: { label: 'Cần hỗ trợ', color: '#38BDF8' },
   2: { label: 'Ngập sâu', color: '#F59E0B' },
@@ -67,6 +66,9 @@ const SEVERITY_META = {
 };
 
 const RescuerOfflineScreen = ({ navigation, route }) => {
+  const { width } = useWindowDimensions();
+  const { left, right } = useSafeAreaInsets();
+  const radarSize = Math.max(1, Math.min(width - left - right - 2 * RLAYOUT.screenPadding - 26, 286));
   const { canUseRescuerRadar, isOfflineSession } = useAuth();
   const isTestBypass = Boolean(route?.params?.testBypass);
   const effectiveCanUseRadar = canUseRescuerRadar || isTestBypass;
@@ -320,7 +322,7 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
 
   if (!effectiveCanUseRadar) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <RescuerHeader dark showBack onBack={() => navigation.goBack()} title="RADAR CỨU NẠN NGOẠI TUYẾN" />
         <View style={styles.lockedContainer}>
           <MaterialCommunityIcons name="shield-lock-outline" size={56} color="#F87171" />
@@ -332,17 +334,22 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
             <Text style={styles.lockedBackText}>Quay lại</Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   const selectedSev = selectedSignal ? SEVERITY_META[selectedSignal.severity] || SEVERITY_META[2] : null;
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader dark showBack onBack={() => navigation.goBack()} title="RADAR CỨU NẠN NGOẠI TUYẾN" />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.content, readableContent]}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* 1. Thanh điều khiển trạng thái quét */}
         <View style={styles.headerBanner}>
           <View style={styles.headerLeft}>
@@ -355,8 +362,8 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
                 {sortedSignals.length > 0
                   ? `Phát hiện ${sortedSignals.length} phao SOS`
                   : isScanning
-                  ? 'Đang quét tín hiệu xung quanh...'
-                  : 'Đã tạm dừng quét'}
+                    ? 'Đang quét tín hiệu xung quanh...'
+                    : 'Đã tạm dừng quét'}
                 {isOfflineSession ? ' · Offline đã xác thực' : ''}
                 {isTestBypass ? ' · Chế độ Test' : ''}
               </Text>
@@ -380,7 +387,7 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
         {/* 2. Mặt Radar Sonar Chuyên nghiệp */}
         <View style={styles.radarCard}>
           <TacticalRadarScope
-            size={RADAR_SIZE}
+            size={radarSize}
             isScanning={isScanning}
             signals={sortedSignals}
             selectedSosId={selectedSignal?.sosId}
@@ -481,8 +488,8 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
                       {selectedSignal.distanceSource === 'GPS'
                         ? 'KHOẢNG CÁCH THEO GPS'
                         : selectedSignal.distanceSource === 'RSSI'
-                        ? 'ƯỚC TÍNH THEO CƯỜNG ĐỘ SÓNG'
-                        : 'CHƯA XÁC ĐỊNH CỰ LY'}
+                          ? 'ƯỚC TÍNH THEO CƯỜNG ĐỘ SÓNG'
+                          : 'CHƯA XÁC ĐỊNH CỰ LY'}
                     </Text>
                     <View style={styles.distValueRow}>
                       <Text style={styles.distBigValue}>{selectedSignal.distanceM ?? '—'}</Text>
@@ -495,12 +502,12 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
                       {selectedSignal.isStale
                         ? 'MẤT SÓNG TẠM THỜI'
                         : selectedSignal.distanceM == null
-                        ? 'ĐANG BẮT SÓNG'
-                        : selectedSignal.distanceM <= 5
-                        ? 'ĐÃ ÁP SÁT'
-                        : selectedSignal.distanceM <= 15
-                        ? 'RẤT GẦN'
-                        : 'TRONG TẦM'}
+                          ? 'ĐANG BẮT SÓNG'
+                          : selectedSignal.distanceM <= 5
+                            ? 'ĐÃ ÁP SÁT'
+                            : selectedSignal.distanceM <= 15
+                              ? 'RẤT GẦN'
+                              : 'TRONG TẦM'}
                     </Text>
                   </View>
                 </View>
@@ -717,7 +724,7 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
         onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
         onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

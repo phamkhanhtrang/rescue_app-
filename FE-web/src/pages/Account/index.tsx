@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import AdminLayout from "../../components/AdminLayout";
-import { apiClient } from "../../services/api";
+import { api, apiClient } from "../../services/api";
 import { Search, RefreshCw, X, UserCheck, Shield, ChevronLeft, ChevronRight } from "lucide-react";
 
 const states: Record<string, { label: string; badge: string }> = {
@@ -36,6 +36,8 @@ export default function Account() {
   const [reload, setReload] = useState(0);
   const [contact, setContact] = useState({ full_name: "", phone: "", email: "", address: "" });
   const detailGeneration = useRef(0);
+  const seenAccountIds = useRef(new Set<string>());
+  const [accountUnreadRevision, setAccountUnreadRevision] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,7 +48,10 @@ export default function Account() {
       apiClient
         .get("/accounts/profiles/", { params: { role, status, search }, signal: controller.signal })
         .then(({ data }) => {
-          if (!controller.signal.aborted) setUsers(data.results || []);
+          if (controller.signal.aborted) return;
+          setUsers((data.results || []).map((user: any) =>
+            seenAccountIds.current.has(user.id) ? { ...user, is_seen_by_admin: true } : user
+          ));
         })
         .catch((e) => {
           if (!controller.signal.aborted) {
@@ -68,6 +73,25 @@ export default function Account() {
     detailGeneration.current += 1;
   }, []);
 
+  const confirmSeen = (id: string) => {
+    seenAccountIds.current.add(id);
+    setUsers((current) => current.map((user) =>
+      user.id === id && user.is_seen_by_admin === false ? { ...user, is_seen_by_admin: true } : user
+    ));
+  };
+
+  const markSeen = async (id: string, generation: number) => {
+    try {
+      await api.accounts.markSeen(id);
+      confirmSeen(id);
+      setAccountUnreadRevision((revision) => revision + 1);
+    } catch (e) {
+      if (generation === detailGeneration.current) {
+        setError(`Không thể đánh dấu tài khoản đã đọc. ${errorText(e)}`);
+      }
+    }
+  };
+
   const openDetail = async (id: string) => {
     const generation = ++detailGeneration.current;
     setDetailLoading(true);
@@ -85,6 +109,8 @@ export default function Account() {
           email: data.email || "",
           address: data.address || "",
         });
+        if (data.is_seen_by_admin === false) void markSeen(id, generation);
+        if (data.is_seen_by_admin === true) confirmSeen(id);
       }
     } catch (e) {
       if (generation === detailGeneration.current) setError(errorText(e));
@@ -167,7 +193,7 @@ export default function Account() {
     : [];
 
   return (
-    <AdminLayout>
+    <AdminLayout accountUnreadRevision={accountUnreadRevision}>
       <div className="space-y-6">
         {/* Header */}
         <div>
@@ -254,7 +280,7 @@ export default function Account() {
         {/* Data Table */}
         <div className="card p-0 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="w-full border-separate border-spacing-x-0 border-spacing-y-1 text-sm text-left">
               <thead className="table-head">
                 <tr>
                   <th className="p-3.5 pl-5">Họ và tên</th>
@@ -264,7 +290,7 @@ export default function Account() {
                   <th className="p-3.5 pr-5 text-right"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {visible.map((u) => {
                   const rConfig = roles[u.role] || { label: u.role, badge: "bg-slate-100 text-slate-600 border-slate-200" };
                   const sConfig = states[u.account_status] || {
@@ -273,7 +299,13 @@ export default function Account() {
                   };
 
                   return (
-                    <tr key={u.id} className="table-row">
+                    <tr
+                      key={u.id}
+                      className={`[&>td]:border-y [&>td]:transition-colors [&:hover>td]:bg-slate-50/50
+                        [&>td:first-child]:rounded-l-[10px] [&>td:first-child]:border-l
+                        [&>td:last-child]:rounded-r-[10px] [&>td:last-child]:border-r
+                        ${u.is_seen_by_admin === false ? "[&>td]:border-blue-500" : "[&>td]:border-slate-200"}`}
+                    >
                       <td className="p-3.5 pl-5">
                         <button
                           className="font-semibold text-slate-900 hover:text-accent transition-colors text-left"

@@ -12,8 +12,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, RefreshControl,
-  TouchableOpacity, SafeAreaView, ActivityIndicator,
+  TouchableOpacity, ActivityIndicator,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { useFocusEffect } from '@react-navigation/native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import MapView, { Marker, Circle, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
@@ -26,6 +27,7 @@ import {
   parseSosDetails,
   getSeverityMeta,
   getEmergencyTypeLabel,
+  getSosSupplyNeeds,
 } from '../../../utils/rescuerFormatters';
 
 const SUPPLY_LABELS = {
@@ -46,12 +48,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
-  const [modalConfig, setModalConfig] = useState({
-    visible: false,
-    type: 'info',
-    title: '',
-    message: '',
-  });
+  const [showSosList, setShowSosList] = useState(false);
 
   const fetchData = useCallback(async (isRefresh = false) => {
     if (!zoneId) {
@@ -101,13 +98,13 @@ const ZoneDetailScreen = ({ navigation, route }) => {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <RescuerHeader showBack onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           <ActivityIndicator size="large" color={RCOLORS.primary} />
           <Text style={styles.loadingText}>Đang tải chi tiết vùng cứu hộ...</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -123,46 +120,38 @@ const ZoneDetailScreen = ({ navigation, route }) => {
   const remainingTeams = Math.max(0, teamsNeeded - missionsCount);
   const teamProgressPct = teamsNeeded > 0 ? Math.min(100, Math.round((missionsCount / teamsNeeded) * 100)) : 0;
 
-  const cleanNotes = sosSignals
-    .map(s => {
-      const p = parseSosDetails(s);
-      return p.cleanNote || p.address;
-    })
-    .filter(Boolean);
+  const sosEntries = sosSignals.map(sos => {
+    const { cleanNote, address } = parseSosDetails(sos);
+    return { id: sos.id, text: cleanNote || address };
+  });
+  const cleanNotes = sosEntries.map(entry => entry.text).filter(Boolean);
 
   const emergencyTypes = [...new Set(sosSignals.map(s => s.emergency_type).filter(Boolean))];
 
-  const totalSuppliesNeeded = {};
-  const totalSuppliesDelivered = {};
-  sosSignals.forEach(s => {
-    if (s.status === 'CANCELLED') return;
-    Object.entries(s.supplies_needed || {}).forEach(([item, needed]) => {
-      const qty = Number(needed || 0);
-      if (qty > 0) {
-        totalSuppliesNeeded[item] = (totalSuppliesNeeded[item] || 0) + qty;
+  const suppliesByItem = new Map();
+  sosSignals.forEach(sos => {
+    if (sos.status === 'CANCELLED') return;
+    getSosSupplyNeeds(sos).forEach(([item, quantity]) => {
+      const summary = suppliesByItem.get(item) || { total: 0, remaining: 0, unquantified: false };
+      if (quantity === null) {
+        summary.unquantified = true;
+      } else {
+        const delivered = Number(sos.supplies_delivered?.[item] || 0);
+        summary.total += quantity;
+        summary.remaining += Math.max(0, quantity - delivered);
       }
-    });
-    Object.entries(s.supplies_delivered || {}).forEach(([item, delivered]) => {
-      const qty = Number(delivered || 0);
-      if (qty > 0) {
-        totalSuppliesDelivered[item] = (totalSuppliesDelivered[item] || 0) + qty;
-      }
+      suppliesByItem.set(item, summary);
     });
   });
-  const supplyEntries = Object.entries(totalSuppliesNeeded);
-  const suppliesText = supplyEntries.length > 0
-    ? supplyEntries
-      .map(([item, total]) => {
-        const label = SUPPLY_LABELS[item] || item;
-        const delivered = totalSuppliesDelivered[item] || 0;
-        const remaining = Math.max(0, total - delivered);
-        return delivered > 0 ? `${label}: ${total} (còn ${remaining})` : `${label}: ${total}`;
-      })
-      .join(', ')
-    : 'Chưa có yêu cầu';
+  const suppliesText = [...suppliesByItem].map(([item, { total, remaining, unquantified }]) => {
+    const label = SUPPLY_LABELS[item] || item;
+    if (total === 0) return label;
+    const quantities = remaining < total ? `${total} (còn ${remaining})` : total;
+    return `${label}: ${quantities}${unquantified ? ' + nhu cầu chưa định lượng' : ''}`;
+  }).join(', ') || 'Chưa có yêu cầu';
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader showBack onBack={() => navigation.goBack()} showAvatar={false} />
 
       <ScrollView
@@ -252,14 +241,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
 
             <TouchableOpacity
               style={styles.sosMini}
-              onPress={() =>
-                setModalConfig({
-                  visible: true,
-                  type: 'info',
-                  title: `Chi tiết ${sosSignals.length} tín hiệu SOS`,
-                  message: cleanNotes.join('\n\n') || 'Chưa có ghi chú cụ thể từ hiện trường.',
-                })
-              }
+              onPress={() => setShowSosList(true)}
             >
               <MaterialCommunityIcons name="alert-decagram" size={16} color="#FFF" />
               <Text style={styles.sosMiniText}>{sosSignals.length} SOS</Text>
@@ -336,7 +318,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
           </View>
           <Text style={styles.personnelSubTitle}>
             Cần tiếp tế:{' '}
-            <Text style={{ fontWeight: '700', color: supplyEntries.length > 0 ? RCOLORS.primary : RCOLORS.textSecondary }}>
+            <Text style={{ fontWeight: '700', color: suppliesByItem.size > 0 ? RCOLORS.primary : RCOLORS.textSecondary }}>
               {suppliesText}
             </Text>
           </Text>
@@ -398,14 +380,27 @@ const ZoneDetailScreen = ({ navigation, route }) => {
       </View>
 
       <CustomModal
-        visible={modalConfig.visible}
-        type={modalConfig.type}
-        title={modalConfig.title}
-        message={modalConfig.message}
-        onConfirm={() => setModalConfig(prev => ({ ...prev, visible: false }))}
-        onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
-      />
-    </SafeAreaView>
+        visible={showSosList}
+        title={`Chi tiết ${sosEntries.length} tín hiệu SOS`}
+        message={sosEntries.length === 0 ? 'Chưa có tín hiệu SOS trong vùng.' : ''}
+        confirmText="Đóng"
+        onConfirm={() => setShowSosList(false)}
+        onCancel={() => setShowSosList(false)}
+      >
+        {sosEntries.length > 0 && (
+          <ScrollView style={styles.sosList} contentContainerStyle={styles.sosListContent}>
+            {sosEntries.map(({ id, text }, index) => (
+              <View key={id} style={styles.sosListRow}>
+                <Text style={styles.sosListNumber}>{index + 1}.</Text>
+                <Text style={styles.sosListText}>
+                  {text ? text.replace(/\s*\r?\n\s*/g, ' ') : 'Chưa có thông tin hiện trường.'}
+                </Text>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </CustomModal>
+    </ScreenSafeArea>
   );
 };
 
@@ -484,6 +479,11 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sosMiniText: { color: '#FFF', fontSize: 13, fontWeight: '800' },
+  sosList: { width: '100%', maxHeight: 280, flexGrow: 0, flexShrink: 1, marginBottom: 18 },
+  sosListContent: { gap: 8 },
+  sosListRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  sosListNumber: { minWidth: 24, color: RCOLORS.primary, fontSize: 14, fontWeight: '800', lineHeight: 20 },
+  sosListText: { flex: 1, color: RCOLORS.textPrimary, fontSize: 14, lineHeight: 20, textAlign: 'left' },
 
   typeChipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   typeChip: { backgroundColor: '#EFF6FF', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: '#BFDBFE' },

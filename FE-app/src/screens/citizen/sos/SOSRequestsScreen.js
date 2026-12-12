@@ -8,8 +8,9 @@
 import React, { useCallback, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Image,
-  ActivityIndicator, RefreshControl, SafeAreaView,
+  ActivityIndicator, RefreshControl,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
@@ -137,7 +138,7 @@ export default function SOSRequestsScreen({ navigation }) {
   });
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader showBack onBack={() => navigation.goBack()} />
 
       <ScrollView
@@ -310,7 +311,7 @@ export default function SOSRequestsScreen({ navigation }) {
           <Text style={styles.newSosText}>＋ GỬI YÊU CẦU SOS MỚI</Text>
         </TouchableOpacity>
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }
 

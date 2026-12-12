@@ -10,9 +10,9 @@ export const formatZoneDisplayName = (name, description, id) => {
   const shortId = id ? `#${String(id).slice(-4).toUpperCase()}` : '';
   const cleanDesc =
     description &&
-    !description.includes('ngoài vùng tập trung') &&
-    !description.includes('chưa xác định') &&
-    !description.includes('chưa có địa chỉ')
+      !description.includes('ngoài vùng tập trung') &&
+      !description.includes('chưa xác định') &&
+      !description.includes('chưa có địa chỉ')
       ? description.trim()
       : '';
 
@@ -119,9 +119,9 @@ export const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos((nLat1 * Math.PI) / 180) *
-      Math.cos((nLat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+    Math.cos((nLat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 };
@@ -189,15 +189,50 @@ export const getSeverityMeta = (severity) => {
   }
 };
 
+const SOS_VERIFICATION = {
+  VERIFIED: { label: 'Đã xác minh', color: '#166534', backgroundColor: '#DCFCE7' },
+  UNVERIFIED: { label: 'Chưa xác minh', color: '#475569', backgroundColor: '#F1F5F9' },
+  CHECKING: { label: 'Đang xác minh', color: '#92400E', backgroundColor: '#FEF3C7' },
+  INCORRECT: { label: 'Thông tin không chính xác', color: '#991B1B', backgroundColor: '#FEE2E2' },
+};
+
+export const getSosVerificationMeta = (status) => {
+  const key = String(status || '').toUpperCase();
+  return SOS_VERIFICATION[key] || SOS_VERIFICATION.UNVERIFIED;
+};
+
+const QUANTITY_OPTIONAL_SUPPLIES = ['food', 'life_jacket', 'medicine', 'water'];
+
+export const getSosSupplyNeeds = (sos) => {
+  const stored = sos.supplies_needed;
+  const types = Array.isArray(stored) ? stored : stored?.supply_types;
+  const needs = new Map();
+  if (Array.isArray(types)) {
+    for (const item of types) {
+      if (typeof item === 'string') needs.set(item, null);
+    }
+  }
+  if (stored && !Array.isArray(stored)) {
+    for (const [item, value] of Object.entries(stored)) {
+      if (value === null && QUANTITY_OPTIONAL_SUPPLIES.includes(item)) {
+        needs.set(item, null);
+      } else if ((typeof value === 'number' || typeof value === 'string') && Number(value) > 0) {
+        needs.set(item, Number(value));
+      }
+    }
+  }
+  return [...needs];
+};
+
 export const getEmergencyTypeLabel = (type) => {
   const map = {
-    RESCUE: 'Cứu nạn khẩn cấp',
+    RESCUE: 'Cứu người',
     MEDICAL: 'Hỗ trợ y tế',
     FOOD: 'Tiếp tế lương thực',
-    EVACUATION: 'Sơ tán dân',
-    WATER: 'Nước sạch & Nhu yếu phẩm',
-    FLOOD: 'Ngập lụt cô lập',
-    LANDSLIDE: 'Sạt lở đất',
+    FIRE: 'Hỏa hoạn',
+    BLE: 'Cứu nạn Ngoại tuyến BLE',
+    OTHER: 'Khác',
+
   };
   return map[String(type || '').toUpperCase()] || type || 'Cầu cứu khẩn cấp';
 };

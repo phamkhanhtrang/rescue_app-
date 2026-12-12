@@ -76,6 +76,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   offlineText: {
+    flexShrink: 1,
     color: '#E2E8F0',
     fontSize: 12,
     fontWeight: '600',

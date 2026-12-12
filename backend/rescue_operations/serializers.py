@@ -128,7 +128,7 @@ class SOSSignalListSerializer(serializers.ModelSerializer):
             'contact_name', 'contact_phone', 'address', 'location_source',
             'verification_status', 'assigned_mission', 'assigned_rescuer_name', 'assigned_mission_status',
             'supplies_needed', 'supplies_delivered', 'ai_analysis',
-            'citizen_fake_sos_count', 'fake_sos_warning',
+            'citizen_fake_sos_count', 'fake_sos_warning','is_seen_by_admin',
         ]
 
     def get_fields(self):
@@ -149,9 +149,16 @@ class ZoneSerializer(serializers.ModelSerializer):
             'location_lat', 'location_lng', 'radius_meters',
             'people_affected', 'rescuers_needed',
             'ai_priority_score', 'created_at', 'updated_at',
-            'sos_count',
+            'sos_count', 'is_seen_by_admin',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'is_seen_by_admin']
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=[*validated_data, 'updated_at'])
+        instance.refresh_from_db(fields=['is_seen_by_admin'])
+        return instance
 
     def get_sos_count(self, obj):
         return getattr(obj, '_sos_count', None) if hasattr(obj, '_sos_count') else obj.sos_signals.count()
@@ -168,7 +175,7 @@ class ZoneListSerializer(serializers.ModelSerializer):
             'status', 'severity', 'incident_type',
             'location_lat', 'location_lng', 'radius_meters',
             'people_affected', 'rescuers_needed',
-            'ai_priority_score', 'created_at', 'updated_at', 'sos_count',
+            'ai_priority_score', 'created_at', 'updated_at', 'sos_count', 'is_seen_by_admin',
         ]
 
     def get_sos_count(self, obj):

@@ -14,14 +14,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  SafeAreaView, ActivityIndicator, Dimensions, ScrollView, Modal, Pressable, Linking
+  ActivityIndicator, ScrollView, Modal, Pressable, Linking
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, Circle, PROVIDER_GOOGLE, Polyline } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import ActionLoading from '../../../components/common/ActionLoading';
+import usePendingAction from '../../../hooks/usePendingAction';
 import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
@@ -36,7 +40,6 @@ import {
   getEmergencyTypeLabel,
 } from '../../../utils/rescuerFormatters';
 
-const { width } = Dimensions.get('window');
 
 const RescuerMapScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
@@ -49,7 +52,7 @@ const RescuerMapScreen = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showSideMenu, setShowSideMenu] = useState(false);
-  const [votingHazard, setVotingHazard] = useState(false);
+  const { busy: votingHazard, run: runHazardVote } = usePendingAction();
 
   // Map view custom options
   const [mapType, setMapType] = useState('standard'); // 'standard' | 'satellite'
@@ -141,9 +144,8 @@ const RescuerMapScreen = ({ navigation }) => {
     }
   };
 
-  const handleRescuerHazardVote = async (reportId, verdict, defaultNote) => {
+  const handleRescuerHazardVote = (reportId, verdict, defaultNote) => runHazardVote(async () => {
     try {
-      setVotingHazard(true);
       const rescuerName = userInfo?.rescuer_profile?.unit_name || userInfo?.full_name || 'Đội Cứu Hộ';
       const updated = await API.fieldReports.vote(reportId, {
         verdict,
@@ -167,10 +169,8 @@ const RescuerMapScreen = ({ navigation }) => {
         title: 'Lỗi cập nhật',
         message: err?.message || 'Không thể gửi đánh giá hiện trường.',
       });
-    } finally {
-      setVotingHazard(false);
     }
-  };
+  });
 
   useEffect(() => {
     const initMap = async () => {
@@ -274,7 +274,7 @@ const RescuerMapScreen = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader />
 
       {/* ─── 1. BỘ LỌC TÁC CHIẾN (CHIP TABS) ─────────────────────────── */}
@@ -725,7 +725,7 @@ const RescuerMapScreen = ({ navigation }) => {
       >
         <View style={styles.sheetBackdrop}>
           <Pressable style={StyleSheet.absoluteFillObject} onPress={() => { setShowSideMenu(false); setSelectedItem(null); }} />
-          <SafeAreaView style={styles.sheetContainer}>
+          <SafeAreaView edges={['right', 'bottom', 'left']} style={styles.sheetContainer}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>
@@ -834,6 +834,7 @@ const RescuerMapScreen = ({ navigation }) => {
                           </Text>
                         ) : null}
 
+                        {votingHazard && <ActionLoading label="Đang gửi đánh giá…" />}
                         <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
                           <TouchableOpacity
                             disabled={votingHazard}
@@ -994,7 +995,7 @@ const RescuerMapScreen = ({ navigation }) => {
         onConfirm={() => setModalConfig(prev => ({ ...prev, visible: false }))}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

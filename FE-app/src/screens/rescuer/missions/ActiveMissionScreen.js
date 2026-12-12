@@ -14,14 +14,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView, TextInput, AppState,
-  ActivityIndicator, Linking, Modal, Pressable,
+  TouchableOpacity, TextInput, AppState,
+  ActivityIndicator, Linking, Modal, Pressable, KeyboardAvoidingView, Platform,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import ActionLoading from '../../../components/common/ActionLoading';
+import usePendingAction from '../../../hooks/usePendingAction';
 import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
@@ -32,7 +35,12 @@ import {
   parseSosDetails as parseSosClean,
   formatTimeAgo,
   getEmergencyTypeLabel,
+  getSosVerificationMeta,
+  getSosSupplyNeeds,
 } from '../../../utils/rescuerFormatters';
+
+const OPEN_SOS_STATUSES = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'];
+const SOS_PAGE_SIZE = 5;
 
 const MISSION_STEPS = [
   { key: 'PENDING_ACCEPTANCE', label: 'Nhận lệnh', icon: 'clipboard-check-outline' },
@@ -64,13 +72,104 @@ const SUPPLY_PRESETS = ['Áo phao', 'Xuồng cao su', 'Nước uống', 'Lương
 
 const parseSosDetails = (sos) => parseSosClean(sos);
 
+const SosVerificationBadge = ({ status }) => {
+  const { label, color, backgroundColor } = getSosVerificationMeta(status);
+  return (
+    <View style={[styles.sosBadge, { backgroundColor }]}>
+      {status === 'VERIFIED' && (
+        <MaterialCommunityIcons name="check-decagram" size={13} color={RCOLORS.statusGreen} />
+      )}
+      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.sosBadgeText, { color }]}>
+        {label}
+      </Text>
+    </View>
+  );
+};
+
+const SosCardSummary = ({ sos, number, isResolved = false, timeAgo }) => (
+  <View style={styles.sosSummary}>
+    <View style={styles.sosTagRow}>
+      <View style={[styles.sosBadge, styles.sosTypeBadge, isResolved && styles.sosTypeBadgeResolved]}>
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[styles.sosBadgeText, styles.sosTypeBadgeText, isResolved && styles.sosTypeBadgeTextResolved]}
+        >
+          {number != null ? `${number} . ` : ''}{getEmergencyTypeLabel(sos.emergency_type)}
+        </Text>
+      </View>
+      <SosVerificationBadge status={sos.verification_status} />
+      <View style={[styles.sosBadge, styles.rescueStateBadge, isResolved ? styles.resolvedPill : styles.pendingPill]}>
+        {isResolved && <MaterialCommunityIcons name="check-circle" size={13} color={RCOLORS.statusGreen} />}
+        <Text
+          numberOfLines={1}
+          style={[styles.sosBadgeText, isResolved ? styles.resolvedPillText : styles.pendingPillText]}
+        >
+          {isResolved ? 'Đã cứu xong' : 'Chưa xong'}
+        </Text>
+      </View>
+    </View>
+    <View style={styles.sosPeopleRow}>
+      <View style={styles.peopleBadge}>
+        <MaterialCommunityIcons name="account-group" size={14} color="#0F172A" />
+        <Text style={styles.peopleBadgeText}>{sos.people_count || 1} người</Text>
+      </View>
+      {!!timeAgo && <Text style={styles.availableSosTime}>{timeAgo}</Text>}
+    </View>
+  </View>
+);
+
+const PaginatedSosList = ({ items, renderItem }) => {
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(items.length / SOS_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  if (currentPage !== page) setPage(currentPage);
+
+  const startIndex = (currentPage - 1) * SOS_PAGE_SIZE;
+  const isFirstPage = currentPage === 1;
+  const isLastPage = currentPage === pageCount;
+
+  return (
+    <>
+      {pageCount > 1 && (
+        <View style={styles.pagination}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Trang SOS trước"
+            style={[styles.pageButton, isFirstPage && styles.pageButtonDisabled]}
+            disabled={isFirstPage}
+            onPress={() => setPage(currentPage - 1)}
+          >
+            <Text style={styles.pageButtonText}>Trước</Text>
+          </TouchableOpacity>
+          <Text accessibilityLiveRegion="polite" style={styles.pageIndicator}>
+            Trang {currentPage}/{pageCount}
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Trang SOS sau"
+            style={[styles.pageButton, isLastPage && styles.pageButtonDisabled]}
+            disabled={isLastPage}
+            onPress={() => setPage(currentPage + 1)}
+          >
+            <Text style={styles.pageButtonText}>Sau</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {items.slice(startIndex, startIndex + SOS_PAGE_SIZE).map((sos, index) => (
+        renderItem(sos, startIndex + index)
+      ))}
+    </>
+  );
+};
+
 const ActiveMissionScreen = ({ navigation, route }) => {
   const { userInfo } = useAuth();
   const [mission, setMission] = useState(null);
   const [currentZone, setCurrentZone] = useState(null);
   const [availableSos, setAvailableSos] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const { busy, run: runMissionAction } = usePendingAction();
 
   // Giao hàng draft theo từng SOS: { [sosId]: { [itemKey]: quantityNumber } }
   const [deliveryDrafts, setDeliveryDrafts] = useState({});
@@ -78,7 +177,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
   // Báo cáo / Ghi chú nhanh
   const [note, setNote] = useState('');
   const [showNoteModal, setShowNoteModal] = useState(false);
-  const [noteTarget, setNoteTarget] = useState(null); // { type: 'resolve_sos' | 'leave' | 'needs_help', id?: string }
+  const [noteTarget, setNoteTarget] = useState(null); // { type: 'sos_options' | 'resolve_sos' | 'leave' | 'needs_help' | 'complete', id?: string }
 
   // Yêu cầu chi viện vật tư
   const [supportType, setSupportType] = useState('');
@@ -173,7 +272,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
             current_lng: loc.coords.longitude.toFixed(7),
           });
         }
-      } catch {}
+      } catch { }
     };
     update();
     const timer = setInterval(update, 15000);
@@ -183,35 +282,39 @@ const ActiveMissionScreen = ({ navigation, route }) => {
     };
   }, [mission?.id, mission?.status, userInfo?.id]);
 
-  const act = async (action, extra = {}) => {
-    if (busy || !mission) return;
-    setBusy(true);
-    try {
-      const payload = { ...extra };
-      if (note.trim()) payload.message = note.trim();
-      const m = await API.missions.action(mission.id, action, payload);
-      setMission(m);
-      if (m.zone) {
-        const zoneSos = await API.sos.getAll({ zone: m.zone }).catch(() => ({ results: [] }));
-        setAvailableSos((zoneSos.results || []).filter(s =>
-          !s.assigned_mission &&
-          !['RESOLVED', 'CANCELLED'].includes(s.status) &&
-          s.verification_status !== 'INCORRECT'
-        ));
+  const act = (action, extra = {}) => {
+    if (!mission) return;
+    return runMissionAction(async () => {
+      try {
+        const payload = { ...extra };
+        if (note.trim()) payload.message = note.trim();
+        const m = await API.missions.action(mission.id, action, payload);
+        if (m.status !== mission.status && ['CANCELLED', 'COMPLETED'].includes(m.status)) {
+          navigation.reset({ index: 0, routes: [{ name: 'ZoneListScreen' }] });
+          if (m.status === 'COMPLETED') navigation.navigate('DashboardTab');
+          return true;
+        }
+        setMission(m);
+        if (m.zone) {
+          const zoneSos = await API.sos.getAll({ zone: m.zone }).catch(() => ({ results: [] }));
+          setAvailableSos((zoneSos.results || []).filter(s =>
+            !s.assigned_mission &&
+            !['RESOLVED', 'CANCELLED'].includes(s.status) &&
+            s.verification_status !== 'INCORRECT'
+          ));
+        }
+        setNote('');
+        return true;
+      } catch (e) {
+        setModalConfig({
+          visible: true,
+          type: 'error',
+          title: 'Thao tác không thành công',
+          message: e.message || 'Máy chủ không tiếp nhận lệnh cập nhật.',
+        });
+        return false;
       }
-      setNote('');
-      return true;
-    } catch (e) {
-      setModalConfig({
-        visible: true,
-        type: 'error',
-        title: 'Thao tác không thành công',
-        message: e.message || 'Máy chủ không tiếp nhận lệnh cập nhật.',
-      });
-      return false;
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   // Thay đổi số lượng tiếp tế bàn giao qua Stepper (+/-)
@@ -253,6 +356,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
   };
 
   const handleOpenNoteModal = (type, targetId = null, defaultTitle = '') => {
+    if (type === 'sos_options') setNote('');
     setNoteTarget({ type, id: targetId, title: defaultTitle });
     setShowNoteModal(true);
   };
@@ -294,7 +398,15 @@ const ActiveMissionScreen = ({ navigation, route }) => {
       }
       setShowNoteModal(false);
       await act('leave');
+    } else if (type === 'complete' && note.trim()) {
+      setShowNoteModal(false);
+      await act('complete');
     }
+  };
+
+  const handleReleaseSos = () => {
+    setShowNoteModal(false);
+    return act('release_sos', { sos_id: noteTarget.id });
   };
 
   const callVictim = (phone) => {
@@ -336,28 +448,28 @@ const ActiveMissionScreen = ({ navigation, route }) => {
   // Thống kê tiến độ
   const progressPct = sosSignals.length
     ? Math.round(
-        (sosSignals.filter(x => ['RESOLVED', 'COMPLETED'].includes(x.status)).length / sosSignals.length) * 100
-      )
+      (sosSignals.filter(x => ['RESOLVED', 'COMPLETED'].includes(x.status)).length / sosSignals.length) * 100
+    )
     : 0;
   const victimsFound = sosSignals.filter(x => x.status === 'RESOLVED').reduce((n, x) => n + (x.people_count || 1), 0);
   const totalPeople = sosSignals.reduce((n, x) => n + (x.people_count || 1), 0);
-  const pendingSosCount = sosSignals.filter(s => !['RESOLVED', 'COMPLETED'].includes(s.status)).length;
+  const pendingSosCount = sosSignals.filter(sos => OPEN_SOS_STATUSES.includes(sos.status)).length;
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <RescuerHeader />
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={RCOLORS.primary} />
           <Text style={styles.loadingText}>Đang tải dữ liệu nhiệm vụ...</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   if (!mission) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <RescuerHeader />
         <View style={styles.centerBox}>
           <MaterialCommunityIcons name="clipboard-check-outline" size={64} color={RCOLORS.statusGreen} />
@@ -372,19 +484,30 @@ const ActiveMissionScreen = ({ navigation, route }) => {
             <Text style={styles.backHubBtnText}>Về Trung tâm Tác chiến</Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   // Xác định bước tiến trình
   const currentStepIndex = MISSION_STEPS.findIndex(s => s.key === mission.status);
   const stepIdx = currentStepIndex >= 0 ? currentStepIndex : (mission.status === 'NEEDS_HELP' ? 3 : 0);
+  const isCompletionReport = noteTarget?.type === 'complete';
+  const needsReportText = isCompletionReport && !note.trim();
+  const showSosOptions = noteTarget?.type === 'sos_options';
+  const canResolveSos = ['ACTIVE', 'NEEDS_HELP'].includes(mission.status);
+  const isMissionOpen = !['COMPLETED', 'CANCELLED'].includes(mission.status);
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader />
+      {busy && <ActionLoading />}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+      >
         {/* ─── 1. BẢNG TIẾN TRÌNH NHIỆM VỤ (4 BƯỚC) ────────────────────── */}
         <View style={styles.stepperCard}>
           <View style={styles.stepperRow}>
@@ -424,7 +547,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                 {STATUS_TEXT[mission.status] || mission.status}
               </Text>
             </View>
-            <Text style={styles.missionCode}>#{String(mission.id).slice(-4).toUpperCase()}</Text>
+            {/* <Text style={styles.missionCode}>#{String(mission.id).slice(-4).toUpperCase()}</Text> */}
           </View>
 
           <Text style={styles.zoneHeading} numberOfLines={2}>{zoneName}</Text>
@@ -505,6 +628,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
           ['ON_MY_WAY', 'ACTIVE'].includes(mission.status) && (
             <TouchableOpacity
               style={styles.panicTriggerBtn}
+              disabled={busy}
               onPress={() => handleOpenNoteModal('needs_help', null, 'Báo động cần chi viện khẩn cấp')}
             >
               <MaterialCommunityIcons name="alert-octagon-outline" size={22} color={RCOLORS.primary} />
@@ -545,10 +669,15 @@ const ActiveMissionScreen = ({ navigation, route }) => {
 
           {/* Danh sách từng SOS trong vùng */}
           {sosSignals.length > 0 ? (
-            sosSignals.map((sos, index) => {
+            <PaginatedSosList key={mission.id} items={sosSignals} renderItem={(sos, index) => {
               const isResolved = ['RESOLVED', 'COMPLETED'].includes(sos.status);
               const draft = deliveryDrafts[sos.id] || {};
               const parsed = parseSosDetails(sos);
+              const supplyNeeds = getSosSupplyNeeds(sos).map(([item, quantity]) => {
+                const delivered = Number(sos.supplies_delivered?.[item] || 0);
+                const remaining = quantity === null ? null : Math.max(0, quantity - delivered);
+                return { item, quantity, delivered, remaining };
+              });
 
               return (
                 <View
@@ -558,36 +687,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                     isResolved ? styles.sosCardResolved : styles.sosCardActive,
                   ]}
                 >
-                  <View style={styles.sosCardTop}>
-                    <View style={styles.sosTagRow}>
-                      <View style={[styles.sosTypeBadge, isResolved && styles.sosTypeBadgeResolved]}>
-                        <Text style={[styles.sosTypeBadgeText, isResolved && styles.sosTypeBadgeTextResolved]}>
-                          #{index + 1} · {sos.emergency_type || 'SOS'}
-                        </Text>
-                      </View>
-                      <View style={styles.peopleBadge}>
-                        <MaterialCommunityIcons name="account-group" size={14} color="#0F172A" />
-                        <Text style={styles.peopleBadgeText}>{sos.people_count || 1} người</Text>
-                      </View>
-                      {sos.verification_status === 'VERIFIED' && (
-                        <View style={styles.verifiedBadge}>
-                          <MaterialCommunityIcons name="check-decagram" size={13} color={RCOLORS.statusGreen} />
-                          <Text style={styles.verifiedBadgeText}>Đã xác minh</Text>
-                        </View>
-                      )}
-                    </View>
-
-                    {isResolved ? (
-                      <View style={styles.resolvedPill}>
-                        <MaterialCommunityIcons name="check-circle" size={16} color={RCOLORS.statusGreen} />
-                        <Text style={styles.resolvedPillText}>Đã cứu xong</Text>
-                      </View>
-                    ) : (
-                      <View style={styles.pendingPill}>
-                        <Text style={styles.pendingPillText}>Chưa xong</Text>
-                      </View>
-                    )}
-                  </View>
+                  <SosCardSummary sos={sos} number={index + 1} isResolved={isResolved} />
 
                   {/* Địa chỉ & mô tả (đã parse sạch) */}
                   {parsed.name && parsed.name !== 'Người dân cầu cứu' && (
@@ -636,81 +736,42 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                   </View>
 
                   {/* TIẾP TẾ VẬT PHẨM (NẾU CÓ) */}
-                  {sos.supplies_needed && Object.keys(sos.supplies_needed).length > 0 && (
+                  {supplyNeeds.length > 0 && (
                     <View style={styles.supplyPanel}>
                       <Text style={styles.supplyPanelTitle}>📦 NHU CẦU TIẾP TẾ TẠI ĐIỂM NÀY</Text>
-                      {Object.entries(sos.supplies_needed).map(([item, needed]) => {
-                        const neededNum = Number(needed || 0);
-                        const deliveredNum = Number(sos.supplies_delivered?.[item] || 0);
-                        const remaining = Math.max(0, neededNum - deliveredNum);
-                        const currentDraft = Number(draft[item] || 0);
+                      {supplyNeeds.map(({ item }) => {
 
                         return (
                           <View key={item} style={styles.supplyItemRow}>
                             <View style={{ flex: 1 }}>
                               <Text style={styles.supplyItemName}>{SUPPLY_LABELS[item] || item}</Text>
-                              <Text style={styles.supplyItemMeta}>
-                                Cần: {neededNum} · Đã nhận: {deliveredNum} · Còn: <Text style={{ color: remaining > 0 ? RCOLORS.primary : RCOLORS.statusGreen, fontWeight: '700' }}>{remaining}</Text>
-                              </Text>
                             </View>
-
-                            {/* Stepper điều chỉnh số lượng */}
-                            {!isResolved && remaining > 0 && (
-                              <View style={styles.stepperBox}>
-                                <TouchableOpacity
-                                  style={styles.stepBtn}
-                                  onPress={() => changeDeliveryQty(sos.id, item, -1, remaining)}
-                                >
-                                  <MaterialCommunityIcons name="minus" size={16} color={RCOLORS.textPrimary} />
-                                </TouchableOpacity>
-                                <View style={styles.stepValBox}>
-                                  <Text style={styles.stepValText}>{currentDraft}</Text>
-                                </View>
-                                <TouchableOpacity
-                                  style={styles.stepBtn}
-                                  onPress={() => changeDeliveryQty(sos.id, item, 1, remaining)}
-                                >
-                                  <MaterialCommunityIcons name="plus" size={16} color={RCOLORS.textPrimary} />
-                                </TouchableOpacity>
-                              </View>
-                            )}
                           </View>
                         );
                       })}
-
-                      {!isResolved && Object.entries(sos.supplies_needed).some(([item, needed]) => Number(needed) > Number(sos.supplies_delivered?.[item] || 0)) && (
-                        <TouchableOpacity
-                          style={styles.confirmDeliveryBtn}
-                          disabled={busy}
-                          onPress={() => deliverSupplies(sos)}
-                        >
-                          <MaterialCommunityIcons name="package-variant-closed" size={18} color="#FFF" />
-                          <Text style={styles.confirmDeliveryBtnText}>GHI NHẬN HÀNG ĐÃ GIAO</Text>
-                        </TouchableOpacity>
-                      )}
                     </View>
                   )}
 
-                  {/* Nút hoàn tất điểm SOS */}
-                  {!isResolved && (
+                  {isMissionOpen && OPEN_SOS_STATUSES.includes(sos.status) && (
                     <TouchableOpacity
-                      style={styles.resolveSosBtn}
-                      onPress={() => handleOpenNoteModal('resolve_sos', sos.id, `Xác nhận cứu xong #${index + 1}`)}
+                      style={styles.sosOptionsBtn}
+                      disabled={busy}
+                      onPress={() => handleOpenNoteModal('sos_options', sos.id, `Xử lý SOS #${index + 1}`)}
                     >
-                      <MaterialCommunityIcons name="check-bold" size={18} color="#FFF" />
-                      <Text style={styles.resolveSosBtnText}>XÁC NHẬN ĐÃ CỨU HỘ XONG ĐIỂM NÀY</Text>
+                      <MaterialCommunityIcons name="dots-horizontal" size={18} color="#FFF" />
+                      <Text style={styles.sosOptionsBtnText}>Xử lý SOS</Text>
                     </TouchableOpacity>
                   )}
                 </View>
               );
-            })
+            }} />
           ) : (
             <Text style={styles.emptyNote}>Chưa có điểm SOS nào được gán vào nhiệm vụ này.</Text>
           )}
         </View>
 
         {/* ─── 5. ĐIỂM SOS CHƯA CÓ ĐỘI PHỤ TRÁCH (CÓ THỂ NHẬN THÊM) ──────── */}
-        {availableSos.length > 0 && !['COMPLETED', 'CANCELLED'].includes(mission.status) && (
+        {availableSos.length > 0 && isMissionOpen && (
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <View>
@@ -722,29 +783,20 @@ const ActiveMissionScreen = ({ navigation, route }) => {
               </View>
             </View>
 
-            {availableSos.map(sos => {
+            <PaginatedSosList key={mission.id} items={availableSos} renderItem={sos => {
               const parsedAvail = parseSosDetails(sos);
               const timeAgo = formatTimeAgo(sos.created_at);
               return (
                 <View key={sos.id} style={styles.availableSosRow}>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <Text style={styles.availableSosTitle}>
-                        {getEmergencyTypeLabel(sos.emergency_type)} · {sos.people_count || 1} người
-                      </Text>
-                      {timeAgo ? (
-                        <Text style={styles.availableSosTime}>· {timeAgo}</Text>
-                      ) : null}
-                    </View>
-                    <Text style={styles.availableSosAddress} numberOfLines={2}>
-                      📍 {parsedAvail.address}
+                  <SosCardSummary sos={sos} timeAgo={timeAgo} />
+                  <Text style={styles.availableSosAddress} numberOfLines={2}>
+                    📍 {parsedAvail.address}
+                  </Text>
+                  {!!parsedAvail.cleanNote && (
+                    <Text style={styles.availableSosNote} numberOfLines={2}>
+                      💬 {parsedAvail.cleanNote}
                     </Text>
-                    {!!parsedAvail.cleanNote && (
-                      <Text style={styles.availableSosNote} numberOfLines={2}>
-                        💬 {parsedAvail.cleanNote}
-                      </Text>
-                    )}
-                  </View>
+                  )}
                   <TouchableOpacity
                     style={styles.claimSosBtn}
                     disabled={busy}
@@ -755,7 +807,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                   </TouchableOpacity>
                 </View>
               );
-            })}
+            }} />
           </View>
         )}
 
@@ -843,10 +895,10 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                       visible: true,
                       type: 'warning',
                       title: 'Còn điểm chưa hoàn thành',
-                      message: `Còn ${pendingSosCount} điểm SOS chưa xử lý xong. Bạn có chắc muốn hoàn thành nhiệm vụ này không?`,
+                      message: `Còn ${pendingSosCount} điểm SOS chưa xử lý. Hãy xử lý hoặc bàn giao trước khi báo hoàn thành.`,
                     });
                   } else {
-                    act('complete');
+                    handleOpenNoteModal('complete', null, 'Báo cáo hoàn thành nhiệm vụ');
                   }
                 }}
               >
@@ -875,42 +927,81 @@ const ActiveMissionScreen = ({ navigation, route }) => {
         animationType="fade"
         onRequestClose={() => setShowNoteModal(false)}
       >
-        <Pressable style={styles.modalOverlay} onPress={() => setShowNoteModal(false)}>
-          <Pressable style={styles.modalContent} onPress={e => e.stopPropagation()}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{noteTarget?.title || 'Nhập nội dung báo cáo'}</Text>
-              <TouchableOpacity onPress={() => setShowNoteModal(false)}>
-                <MaterialCommunityIcons name="close" size={22} color={RCOLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
-
-            <TextInput
-              style={styles.modalInput}
-              value={note}
-              onChangeText={setNote}
-              placeholder="Nhập nội dung chi tiết (kết quả cứu hộ, lý do...)"
-              placeholderTextColor={RCOLORS.textHint}
-              multiline
-              autoFocus
+        <KeyboardAvoidingView style={styles.modalKeyboardArea} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.modalOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              accessible={false}
+              onPress={() => setShowNoteModal(false)}
             />
+            <ScrollView
+              style={styles.modalCard}
+              contentContainerStyle={styles.modalContent}
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+            >
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>{noteTarget?.title || 'Nhập nội dung báo cáo'}</Text>
+                <TouchableOpacity onPress={() => setShowNoteModal(false)}>
+                  <MaterialCommunityIcons name="close" size={22} color={RCOLORS.textSecondary} />
+                </TouchableOpacity>
+              </View>
 
-            <View style={styles.modalActionRow}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setShowNoteModal(false)}
-              >
-                <Text style={styles.modalCancelBtnText}>Hủy bỏ</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalSubmitBtn}
-                disabled={busy}
-                onPress={handleSubmitNoteModal}
-              >
-                <Text style={styles.modalSubmitBtnText}>Xác nhận</Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Pressable>
+              {showSosOptions ? (
+                <>
+                  <Text style={styles.subText}>Hủy nhận sẽ đưa SOS về danh sách chờ để đội khác có thể nhận.</Text>
+                  {!canResolveSos && (
+                    <Text style={styles.subText}>Chọn Đã đến hiện trường để xác nhận hoàn thành.</Text>
+                  )}
+                  <View style={styles.modalActionRow}>
+                    <TouchableOpacity
+                      style={styles.modalCancelBtn}
+                      disabled={busy}
+                      onPress={handleReleaseSos}
+                    >
+                      <Text style={[styles.modalCancelBtnText, styles.releaseSosBtnText]}>Hủy nhận SOS</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.modalSubmitBtn, styles.modalResolveBtn, !canResolveSos && styles.modalSubmitDisabled]}
+                      disabled={busy || !canResolveSos}
+                      onPress={() => handleOpenNoteModal('resolve_sos', noteTarget.id, 'Xác nhận hoàn thành SOS')}
+                    >
+                      <Text style={styles.modalSubmitBtnText}>Xác nhận hoàn thành</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <TextInput
+                    style={styles.modalInput}
+                    value={note}
+                    onChangeText={setNote}
+                    placeholder={isCompletionReport ? 'Nhập kết quả cứu hộ của toàn bộ nhiệm vụ' : 'Nhập nội dung chi tiết (kết quả cứu hộ, lý do...)'}
+                    placeholderTextColor={RCOLORS.textHint}
+                    multiline
+                    autoFocus
+                  />
+
+                  <View style={styles.modalActionRow}>
+                    <TouchableOpacity
+                      style={styles.modalCancelBtn}
+                      onPress={() => setShowNoteModal(false)}
+                    >
+                      <Text style={styles.modalCancelBtnText}>Hủy bỏ</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.modalSubmitBtn, needsReportText && styles.modalSubmitDisabled]}
+                      disabled={busy || needsReportText}
+                      onPress={handleSubmitNoteModal}
+                    >
+                      <Text style={styles.modalSubmitBtnText}>{isCompletionReport ? 'Gửi báo cáo' : 'Xác nhận'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ─── CUSTOM ALERT / FEEDBACK MODAL ────────────────────────────── */}
@@ -922,13 +1013,13 @@ const ActiveMissionScreen = ({ navigation, route }) => {
         onConfirm={() => setModalConfig(prev => ({ ...prev, visible: false }))}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: RCOLORS.bgApp },
-  content: { padding: RLAYOUT.screenPadding, paddingBottom: 40, gap: RSPACING.md },
+  content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: RLAYOUT.screenPadding, paddingBottom: 40, gap: RSPACING.md },
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: RSPACING.xl, gap: RSPACING.md },
   loadingText: { fontSize: RFONTS.base, color: RCOLORS.textSecondary, fontWeight: '500' },
   noMissionTitle: { fontSize: RFONTS.xl, fontWeight: '800', color: RCOLORS.textPrimary, marginTop: 8 },
@@ -939,11 +1030,11 @@ const styles = StyleSheet.create({
   // Stepper 4 bước
   stepperCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingVertical: 12, paddingHorizontal: 10, ...RSHADOWS.card },
   stepperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  stepItem: { alignItems: 'center', width: 68, gap: 4 },
+  stepItem: { flex: 1, minWidth: 0, alignItems: 'center', gap: 4 },
   stepCircle: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   stepLabel: { fontSize: 10, color: RCOLORS.textSecondary, fontWeight: '500' },
   stepLabelActive: { color: RCOLORS.primary, fontWeight: '700' },
-  stepLine: { flex: 1, height: 2, marginBottom: 16 },
+  stepLine: { width: 12, flexShrink: 1, height: 2, marginBottom: 16 },
 
   // Hero Command Card
   heroCard: { backgroundColor: '#0F172A', borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: RSPACING.md, ...RSHADOWS.card },
@@ -990,24 +1081,41 @@ const styles = StyleSheet.create({
   statBoxVal: { fontSize: RFONTS.lg, fontWeight: '800', color: RCOLORS.textPrimary },
   statBoxLabel: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, marginTop: 2 },
 
+  pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: RSPACING.md },
+  pageButton: { minHeight: 44, minWidth: 64, paddingHorizontal: RSPACING.sm, borderRadius: RRADIUS.sm, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
+  pageButtonDisabled: { opacity: 0.45 },
+  pageButtonText: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
+  pageIndicator: { fontSize: RFONTS.sm, fontWeight: '600', color: RCOLORS.textSecondary },
+
   // SOS Individual Card
   sosCard: { borderRadius: RRADIUS.md, padding: RSPACING.base, gap: 10, borderWidth: 1.5 },
   sosCardActive: { borderColor: '#FCA5A5', backgroundColor: '#FFF' },
   sosCardResolved: { borderColor: '#E2E8F0', backgroundColor: '#F8FAFC', opacity: 0.8 },
-  sosCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sosTagRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1 },
-  sosTypeBadge: { backgroundColor: '#FDEAEA', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
+  sosSummary: { gap: 6 },
+  sosTagRow: { flexDirection: 'row', flexWrap: 'nowrap', gap: 4 },
+  sosBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+    minWidth: 0,
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: RRADIUS.sm,
+  },
+  sosBadgeText: { flexShrink: 1, minWidth: 0, fontSize: RFONTS.xs, fontWeight: '700' },
+  sosTypeBadge: { backgroundColor: '#FDEAEA' },
   sosTypeBadgeResolved: { backgroundColor: '#E2E8F0' },
-  sosTypeBadgeText: { color: RCOLORS.primary, fontSize: RFONTS.xs, fontWeight: '700' },
+  sosTypeBadgeText: { color: RCOLORS.primary },
   sosTypeBadgeTextResolved: { color: RCOLORS.textSecondary },
+  rescueStateBadge: { flexShrink: 0 },
+  resolvedPill: { backgroundColor: '#DCFCE7' },
+  resolvedPillText: { color: '#166534' },
+  pendingPill: { backgroundColor: '#FEF3C7' },
+  pendingPillText: { color: '#92400E' },
+  sosPeopleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   peopleBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F1F5F9', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
   peopleBadgeText: { fontSize: RFONTS.xs, fontWeight: '700', color: '#0F172A' },
-  verifiedBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#DCFCE7', paddingHorizontal: 6, paddingVertical: 3, borderRadius: RRADIUS.sm },
-  verifiedBadgeText: { fontSize: 10, fontWeight: '700', color: '#166534' },
-  resolvedPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: RRADIUS.sm },
-  resolvedPillText: { fontSize: RFONTS.xs, fontWeight: '700', color: '#166534' },
-  pendingPill: { backgroundColor: '#FEF3C7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: RRADIUS.sm },
-  pendingPillText: { fontSize: RFONTS.xs, fontWeight: '700', color: '#92400E' },
 
   sosVictimName: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.bgNavy },
   sosAddress: { fontSize: RFONTS.base, fontWeight: '600', color: RCOLORS.textPrimary, lineHeight: 20 },
@@ -1034,18 +1142,17 @@ const styles = StyleSheet.create({
   confirmDeliveryBtn: { backgroundColor: '#0D9488', borderRadius: RRADIUS.sm, height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4 },
   confirmDeliveryBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '800' },
 
-  resolveSosBtn: { backgroundColor: RCOLORS.statusGreen, borderRadius: RRADIUS.md, height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4 },
-  resolveSosBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '800' },
+  sosOptionsBtn: { backgroundColor: RCOLORS.bgNavy, borderRadius: RRADIUS.md, height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4 },
+  sosOptionsBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '800' },
 
   emptyNote: { textAlign: 'center', color: RCOLORS.textHint, fontSize: RFONTS.sm, marginVertical: 10 },
 
   // Available SOS
-  availableSosRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, borderRadius: RRADIUS.md, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', gap: 10 },
-  availableSosTitle: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
+  availableSosRow: { padding: 12, borderRadius: RRADIUS.md, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', gap: 8 },
   availableSosTime: { fontSize: RFONTS.xs, fontWeight: '600', color: RCOLORS.textHint },
   availableSosAddress: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary },
   availableSosNote: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
-  claimSosBtn: { backgroundColor: RCOLORS.bgNavy, paddingHorizontal: 12, height: 38, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  claimSosBtn: { alignSelf: 'flex-end', backgroundColor: RCOLORS.bgNavy, paddingHorizontal: 12, height: 38, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', gap: 6 },
   claimSosBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '700' },
 
   // Collapsible section
@@ -1073,15 +1180,20 @@ const styles = StyleSheet.create({
   leaveMissionBtnText: { color: RCOLORS.textSecondary, fontSize: RFONTS.sm, fontWeight: '600' },
 
   // Modal
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalContent: { width: '100%', maxWidth: 400, backgroundColor: '#FFF', borderRadius: RRADIUS.lg, padding: 20, gap: 14, ...RSHADOWS.elevated },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  modalTitle: { fontSize: RFONTS.md, fontWeight: '800', color: RCOLORS.textPrimary },
+  modalKeyboardArea: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
+  modalOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: RSPACING.md },
+  modalCard: { width: '100%', maxWidth: 400, flexGrow: 0, flexShrink: 1, backgroundColor: '#FFF', borderRadius: RRADIUS.lg },
+  modalContent: { padding: RSPACING.base, gap: 14 },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  modalTitle: { flex: 1, fontSize: RFONTS.md, fontWeight: '800', color: RCOLORS.textPrimary },
   modalInput: { height: 100, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: RRADIUS.md, padding: 12, textAlignVertical: 'top', fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
-  modalActionRow: { flexDirection: 'row', gap: 10, justifyContent: 'flex-end' },
+  modalActionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end' },
   modalCancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: RRADIUS.sm, backgroundColor: '#F1F5F9' },
   modalCancelBtnText: { fontSize: RFONTS.sm, fontWeight: '600', color: RCOLORS.textSecondary },
   modalSubmitBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: RRADIUS.sm, backgroundColor: RCOLORS.primary },
+  releaseSosBtnText: { color: RCOLORS.primary },
+  modalResolveBtn: { backgroundColor: RCOLORS.statusGreen },
+  modalSubmitDisabled: { opacity: 0.5 },
   modalSubmitBtnText: { fontSize: RFONTS.sm, fontWeight: '700', color: '#FFF' },
 });
 

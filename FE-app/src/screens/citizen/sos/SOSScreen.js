@@ -10,12 +10,14 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, SafeAreaView, ActivityIndicator, Platform,
+  TextInput, ActivityIndicator, Platform,
   Image, Modal, KeyboardAvoidingView,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 
 import MapView, { Marker, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
@@ -27,7 +29,7 @@ import CustomModal from '../../../components/common/CustomModal';
 import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
 import { useAuth } from '../../../context/AuthContext';
 import API from '../../../services/api';
-import { getDraft, setDraft, remember, clearDraft } from '../../../services/sosStorage';
+import { getDraft, setDraft, remember, clearDraft, records, trackingKey } from '../../../services/sosStorage';
 import { requestSinglePermission } from '../../../services/permissionService';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
 
@@ -35,7 +37,6 @@ const EMERGENCY_TYPES = [
   { id: 'RESCUE', label: 'Cứu người', icon: '🚨', color: COLORS.primary },
   { id: 'MEDICAL', label: 'Y tế', icon: '🏥', color: '#1565C0' },
   { id: 'FOOD', label: 'Thực phẩm', icon: '🍽️', color: '#2E7D32' },
-  { id: 'FIRE', label: 'Hỏa hoạn', icon: '🔥', color: '#F57C00' },
   { id: 'OTHER', label: 'Khác', icon: '…', color: '#546E7A' },
 ];
 
@@ -44,6 +45,7 @@ const SOSScreen = ({ navigation }) => {
   const [selectedType, setSelectedType] = useState('RESCUE');
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(false);
+  const sending = useRef(false);
   const [detectingGps, setDetectingGps] = useState(false);
   const [location, setLocation] = useState(null);
   const [address, setAddress] = useState('');
@@ -64,12 +66,13 @@ const SOSScreen = ({ navigation }) => {
     onConfirm: null,
   });
 
-  const showModal = (type, title, message, onConfirm = null) => {
+  const showModal = (type, title, message, onConfirm = null, confirmText = 'Đồng ý') => {
     setModalConfig({
       visible: true,
       type,
       title,
       message,
+      confirmText,
       onConfirm: () => {
         setModalConfig(prev => ({ ...prev, visible: false }));
         if (onConfirm) onConfirm();
@@ -175,8 +178,9 @@ const SOSScreen = ({ navigation }) => {
   };
 
   const handleSend = async () => {
-    if (!validateForm()) return;
+    if (sending.current || !validateForm()) return;
 
+    sending.current = true;
     setLoading(true);
     let result;
     try {
@@ -207,6 +211,13 @@ const SOSScreen = ({ navigation }) => {
       formData.append('emergency_type', selectedType);
       formData.append('people_count', String(people));
       formData.append('note', description.trim());
+
+      if (!userInfo?.id) {
+        const savedKeys = await Promise.all((await records()).map(({ id }) => trackingKey(id)));
+        for (const savedKey of savedKeys) {
+          if (savedKey) formData.append('previous_sos_keys', savedKey);
+        }
+      }
 
       if (images && images.length > 0) {
         for (let i = 0; i < images.length; i++) {
@@ -239,8 +250,19 @@ const SOSScreen = ({ navigation }) => {
 
       navigation.navigate('SOSConfirmScreen', { sosId: result.id, coords: location });
     } catch (error) {
-      showModal('error', 'Chưa gửi được SOS', error.message || 'Không thể kết nối máy chủ. Vui lòng thử lại.');
+      if (error.status === 409 && error.data?.code === 'active_sos_exists' && error.data.sos_id) {
+        showModal(
+          'warning',
+          'Bạn đang có SOS chưa kết thúc',
+          error.message,
+          () => navigation.navigate('SOSTrackingScreen', { sosId: error.data.sos_id }),
+          'Xem SOS đang xử lý',
+        );
+      } else {
+        showModal('error', 'Chưa gửi được SOS', error.message || 'Không thể kết nối máy chủ. Vui lòng thử lại.');
+      }
     } finally {
+      sending.current = false;
       setLoading(false);
     }
   };
@@ -342,7 +364,7 @@ const SOSScreen = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader showBack onBack={() => navigation.goBack()} />
 
       <KeyboardAvoidingView
@@ -351,7 +373,7 @@ const SOSScreen = ({ navigation }) => {
       >
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, readableContent]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -628,6 +650,7 @@ const SOSScreen = ({ navigation }) => {
         type={modalConfig.type}
         title={modalConfig.title}
         message={modalConfig.message}
+        confirmText={modalConfig.confirmText}
         onConfirm={modalConfig.onConfirm}
       />
 
@@ -640,7 +663,7 @@ const SOSScreen = ({ navigation }) => {
         onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
         onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

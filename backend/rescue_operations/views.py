@@ -3,8 +3,10 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from django.db import transaction
 from django.db.models import Count
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from .models import Zone, SOSSignal, SOSImage, CrowdReport, CrowdReportVote
 from .serializers import (
     ZoneSerializer, ZoneListSerializer,
@@ -46,7 +48,8 @@ def zone_create(request):
     """Tạo vùng sự cố mới."""
     serializer = ZoneSerializer(data=request.data)
     if serializer.is_valid():
-        serializer.save()
+        with transaction.atomic():
+            serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -95,6 +98,25 @@ def zone_detail(request, pk):
             }, status=status.HTTP_400_BAD_REQUEST)
         zone.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(['GET'])
+def zone_unread_count(request):
+    from .flow import admin
+    if not admin(request.user):
+        return Response({'error': 'Chỉ admin được xem số khu vực chưa đọc.'}, status=403)
+    return Response({'count': Zone.objects.filter(is_seen_by_admin=False).count()})
+
+
+@api_view(['POST'])
+def mark_zone_seen(request, pk):
+    from .flow import admin
+    if not admin(request.user):
+        return Response({'error': 'Chỉ admin được đánh dấu khu vực đã đọc.'}, status=403)
+    zones = Zone.objects.filter(pk=pk)
+    if not zones.filter(is_seen_by_admin=False).update(is_seen_by_admin=True):
+        get_object_or_404(zones.only('pk'))
+    return Response({'is_seen_by_admin': True})
 
 
 # ─── DASHBOARD STATS ─────────────────────────────────────────
@@ -938,6 +960,38 @@ def field_report_list(request):
     return Response({'count': len(items), 'results': serializer.data})
 
 
+def _create_road_report_notification(vote, *, title, actor_label, address='', description=''):
+    from communications.models import Notification
+
+    report = vote.report
+    location = address or report.address or f'{report.location_lat}, {report.location_lng}'
+    details = [f'Vị trí: {location}', f'{actor_label}: {vote.voter_name}']
+    if report.hazard_type == 'FLOOD' and vote.water_level_cm is not None:
+        details.append(f'Mực nước ước tính: {vote.water_level_cm} cm')
+    if description:
+        details.append(description)
+
+    Notification.objects.create(
+        title=title,
+        message='\n'.join(details),
+        crowd_report=report,
+        crowd_report_vote=vote,
+    )
+
+
+def _notify_admin_of_road_report(vote, submitted_address, submitted_description):
+    if vote.user_id and vote.user.role != 'CITIZEN':
+        return
+
+    _create_road_report_notification(
+        vote,
+        title=f'Báo cáo đường sá: {vote.report.get_hazard_type_display()}',
+        actor_label='Người báo',
+        address=submitted_address,
+        description=submitted_description,
+    )
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def field_report_create(request):
@@ -1108,7 +1162,7 @@ def field_report_create(request):
                     filter(None, [nearby_report.description, f"[Đợt #{nearby_report.incident_wave} - {reporter_name}]: {description}"])
                 )[:2000]
 
-            _record_vote_with_dedup(
+            report_vote = _record_vote_with_dedup(
                 report=nearby_report,
                 user=user,
                 voter_identifier=voter_identifier,
@@ -1130,6 +1184,7 @@ def field_report_create(request):
                 latest_water_level_cm=water_level_cm if water_level_cm > 0 else None,
             )
             nearby_report.save()
+            _notify_admin_of_road_report(report_vote, address, description)
 
             result_data = CrowdReportSerializer(nearby_report, context={'request': request}).data
             result_data['corroborated'] = not reopened
@@ -1164,7 +1219,7 @@ def field_report_create(request):
             wave_started_at=now,
         )
 
-        _record_vote_with_dedup(
+        report_vote = _record_vote_with_dedup(
             report=new_report,
             user=user,
             voter_identifier=voter_identifier,
@@ -1176,6 +1231,7 @@ def field_report_create(request):
             image_file=image_file,
         )
 
+        _notify_admin_of_road_report(report_vote, address, description)
         result_data = CrowdReportSerializer(new_report, context={'request': request}).data
         result_data['corroborated'] = False
         result_data['reopened'] = False
@@ -1245,6 +1301,7 @@ def field_report_vote(request, pk):
     from django.db import transaction
     from django.shortcuts import get_object_or_404
     from django.utils import timezone
+    from .flow import admin
 
     raw_verdict = str(request.data.get('verdict', '') or '').upper()
     if raw_verdict == 'RESCUED':
@@ -1348,6 +1405,13 @@ def field_report_vote(request, pk):
             latest_water_level_cm=water_level_cm,
         )
         report.save()
+        if not admin(request.user):
+            _create_road_report_notification(
+                vote_obj,
+                title=f'Bình chọn đường sá: {vote_obj.get_verdict_display()}',
+                actor_label='Người bình chọn',
+                description=f'Ghi chú: {vote_obj.note}' if vote_obj.note else '',
+            )
 
     data = CrowdReportSerializer(report, context={'request': request}).data
     data['latest_vote'] = CrowdReportVoteSerializer(vote_obj, context={'request': request}).data
@@ -1625,7 +1689,10 @@ def bulk_offline_sync(request):
                         sos_signal.location_lat = packet['lat']
                         sos_signal.location_lng = packet['lng']
                         sos_signal.people_count = packet['people_count']
-                        sos_signal.supplies_needed = {**(sos_signal.supplies_needed or {}), **ble_meta}
+                        needs = sos_signal.supplies_needed or {}
+                        if isinstance(needs, list):
+                            needs = {'supply_types': needs}
+                        sos_signal.supplies_needed = {**needs, **ble_meta}
                         if matched_user and not sos_signal.citizen:
                             sos_signal.citizen = matched_user
                         if contact_name and not sos_signal.contact_name:
