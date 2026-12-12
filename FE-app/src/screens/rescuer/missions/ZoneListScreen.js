@@ -13,9 +13,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput,
+  ActivityIndicator, RefreshControl, TextInput, Modal,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -56,6 +57,26 @@ const getSeverityInfo = (severity) => {
   }
 };
 
+const SEVERITY_FILTERS = [
+  { id: 'CRITICAL', label: 'Nguy cấp' },
+  { id: 'HIGH', label: 'Cực kỳ cao' },
+  { id: 'MEDIUM', label: 'Trung bình' },
+  { id: 'LOW', label: 'Thấp' },
+];
+
+const DISTANCE_FILTERS = [
+  { id: 2, label: '≤ 2 km' },
+  { id: 5, label: '≤ 5 km' },
+  { id: 10, label: '≤ 10 km' },
+  { id: 20, label: '≤ 20 km' },
+];
+
+const SPECIALTY_FILTERS = [
+  { id: 'RESCUE', label: 'Cứu hộ / Sơ tán' },
+  { id: 'MEDICAL', label: 'Y tế / Cấp cứu' },
+  { id: 'FOOD', label: 'Thực phẩm / Tiếp tế' },
+];
+
 const ZoneListScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
   const [zones, setZones] = useState([]);
@@ -63,9 +84,14 @@ const ZoneListScreen = ({ navigation }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
-  // Bộ lọc & tìm kiếm
+  // Bộ lọc & tìm kiếm (hỗ trợ chọn nhiều filter cùng lúc)
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState('ALL'); // 'ALL' | 'CRITICAL' | 'SHORTAGE' | 'NEAREST'
+  const [showFilterModal, setShowFilterModal] = useState(false);
+  const [selectedSeverities, setSelectedSeverities] = useState([]);
+  const [maxDistanceKm, setMaxDistanceKm] = useState(null);
+  const [selectedSpecialties, setSelectedSpecialties] = useState([]);
+  const [onlyUnassigned, setOnlyUnassigned] = useState(false);
+  const [onlyShortage, setOnlyShortage] = useState(false);
 
   const fetchZones = async () => {
     try {
@@ -131,6 +157,10 @@ const ZoneListScreen = ({ navigation }) => {
         }).length;
         const rescuersNeeded = Number(z.rescuers_needed || 1);
         const isShortage = rescuersNeeded > rescuersAssigned;
+        const zoneSpecialties = [...new Set([
+          ...zoneSosList.map(s => (s.emergency_type || '').toUpperCase()).filter(Boolean),
+          ...(z.incident_type ? [String(z.incident_type).toUpperCase()] : []),
+        ])];
 
         return {
           ...z,
@@ -140,6 +170,7 @@ const ZoneListScreen = ({ navigation }) => {
           rescuers_count: rescuersAssigned,
           isShortage,
           shortageCount: Math.max(0, rescuersNeeded - rescuersAssigned),
+          zoneSpecialties,
         };
       });
 
@@ -170,27 +201,59 @@ const ZoneListScreen = ({ navigation }) => {
     fetchZones();
   }, []);
 
-  // Áp dụng bộ lọc và tìm kiếm
+  const toggleArrayFilter = (setter, value) => {
+    setter(prev => (prev.includes(value) ? prev.filter(item => item !== value) : [...prev, value]));
+  };
+
+  const resetAllFilters = () => {
+    setSelectedSeverities([]);
+    setMaxDistanceKm(null);
+    setSelectedSpecialties([]);
+    setOnlyUnassigned(false);
+    setOnlyShortage(false);
+  };
+
+  const activeFilterCount =
+    selectedSeverities.length +
+    (maxDistanceKm !== null ? 1 : 0) +
+    selectedSpecialties.length +
+    (onlyUnassigned ? 1 : 0) +
+    (onlyShortage ? 1 : 0);
+
+  // Áp dụng bộ lọc nhiều tiêu chí và tìm kiếm
   const filteredZones = useMemo(() => {
     return zones.filter(zone => {
-      // Tìm kiếm từ khóa
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const matchName = zone.name?.toLowerCase().includes(q);
-        const matchDesc = zone.description?.toLowerCase().includes(q);
+        const matchName = (zone.displayName || zone.name || '').toLowerCase().includes(q);
+        const matchDesc = (zone.description || '').toLowerCase().includes(q);
         if (!matchName && !matchDesc) return false;
       }
 
-      // Bộ lọc danh mục
-      if (activeFilter === 'CRITICAL') {
-        return ['CRITICAL', 'HIGH'].includes(zone.severity);
+      if (selectedSeverities.length > 0 && !selectedSeverities.includes(zone.severity)) {
+        return false;
       }
-      if (activeFilter === 'SHORTAGE') {
-        return zone.isShortage;
+
+      if (maxDistanceKm !== null) {
+        if (zone.distance === null || zone.distance > maxDistanceKm) return false;
       }
+
+      if (selectedSpecialties.length > 0) {
+        const specs = zone.zoneSpecialties || [];
+        if (!selectedSpecialties.some(sp => specs.includes(sp))) return false;
+      }
+
+      if (onlyUnassigned && (zone.rescuers_count || 0) > 0) {
+        return false;
+      }
+
+      if (onlyShortage && !zone.isShortage) {
+        return false;
+      }
+
       return true;
     });
-  }, [zones, searchQuery, activeFilter]);
+  }, [zones, searchQuery, selectedSeverities, maxDistanceKm, selectedSpecialties, onlyUnassigned, onlyShortage]);
 
   const navigateToMap = (lat, lng, name) => {
     if (!lat || !lng) return;
@@ -236,52 +299,92 @@ const ZoneListScreen = ({ navigation }) => {
           </Text>
         </View>
 
-        {/* ─── 2. TÌM KIẾM & BỘ LỌC TÁC CHIẾN ────────────────────────── */}
-        <View style={styles.searchBar}>
-          <MaterialCommunityIcons name="magnify" size={20} color={RCOLORS.textSecondary} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Tìm theo tên vùng, địa bàn, sự cố..."
-            placeholderTextColor={RCOLORS.textHint}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-          {!!searchQuery && (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <MaterialCommunityIcons name="close-circle" size={18} color={RCOLORS.textSecondary} />
+        {/* ─── 2. TÌM KIẾM & NÚT LỌC ĐA TIÊU CHÍ ────────────────────── */}
+        <View style={styles.searchRow}>
+          <View style={styles.searchBar}>
+            <MaterialCommunityIcons name="magnify" size={20} color={RCOLORS.textSecondary} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Tìm theo tên vùng, địa bàn, sự cố..."
+              placeholderTextColor={RCOLORS.textHint}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+            {!!searchQuery && (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <MaterialCommunityIcons name="close-circle" size={18} color={RCOLORS.textSecondary} />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <TouchableOpacity
+            style={[styles.filterBtn, activeFilterCount > 0 && styles.filterBtnActive]}
+            activeOpacity={0.85}
+            onPress={() => setShowFilterModal(true)}
+          >
+            <MaterialCommunityIcons
+              name="filter-variant"
+              size={20}
+              color={activeFilterCount > 0 ? '#FFF' : RCOLORS.textPrimary}
+            />
+            <Text style={[styles.filterBtnText, activeFilterCount > 0 && styles.filterBtnTextActive]}>
+              Lọc
+            </Text>
+            {activeFilterCount > 0 && (
+              <View style={styles.filterCountBadge}>
+                <Text style={styles.filterCountBadgeText}>{activeFilterCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {/* Active Filter Chips */}
+        {activeFilterCount > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activeChipsRow}>
+            {selectedSeverities.map(sev => {
+              const item = SEVERITY_FILTERS.find(s => s.id === sev);
+              return (
+                <TouchableOpacity
+                  key={`sev-${sev}`}
+                  style={styles.activeChip}
+                  onPress={() => toggleArrayFilter(setSelectedSeverities, sev)}
+                >
+                  <Text style={styles.activeChipText}>{item?.label || sev} ✕</Text>
+                </TouchableOpacity>
+              );
+            })}
+            {maxDistanceKm !== null && (
+              <TouchableOpacity style={styles.activeChip} onPress={() => setMaxDistanceKm(null)}>
+                <Text style={styles.activeChipText}>≤ {maxDistanceKm} km ✕</Text>
+              </TouchableOpacity>
+            )}
+            {selectedSpecialties.map(sp => {
+              const item = SPECIALTY_FILTERS.find(s => s.id === sp);
+              return (
+                <TouchableOpacity
+                  key={`sp-${sp}`}
+                  style={styles.activeChip}
+                  onPress={() => toggleArrayFilter(setSelectedSpecialties, sp)}
+                >
+                  <Text style={styles.activeChipText}>{item?.label || sp} ✕</Text>
+                </TouchableOpacity>
+              );
+            })}
+            {onlyUnassigned && (
+              <TouchableOpacity style={styles.activeChip} onPress={() => setOnlyUnassigned(false)}>
+                <Text style={styles.activeChipText}>Chưa có đội nào ✕</Text>
+              </TouchableOpacity>
+            )}
+            {onlyShortage && (
+              <TouchableOpacity style={styles.activeChip} onPress={() => setOnlyShortage(false)}>
+                <Text style={styles.activeChipText}>Chưa đủ đội ✕</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={styles.clearAllChip} onPress={resetAllFilters}>
+              <Text style={styles.clearAllChipText}>Xóa hết</Text>
             </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Filter Segmented Bar */}
-        <View style={styles.filterSegmented}>
-          <TouchableOpacity
-            style={[styles.filterSegmentBtn, activeFilter === 'ALL' && styles.filterSegmentBtnActive]}
-            onPress={() => setActiveFilter('ALL')}
-          >
-            <Text style={[styles.filterSegmentText, activeFilter === 'ALL' && styles.filterSegmentTextActive]} numberOfLines={1}>
-              Tất cả ({zones.length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterSegmentBtn, activeFilter === 'CRITICAL' && styles.filterSegmentBtnActiveRed]}
-            onPress={() => setActiveFilter('CRITICAL')}
-          >
-            <Text style={[styles.filterSegmentText, activeFilter === 'CRITICAL' && styles.filterSegmentTextActive]} numberOfLines={1}>
-              Nguy cấp ({zones.filter(z => ['CRITICAL', 'HIGH'].includes(z.severity)).length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterSegmentBtn, activeFilter === 'SHORTAGE' && styles.filterSegmentBtnActiveAmber]}
-            onPress={() => setActiveFilter('SHORTAGE')}
-          >
-            <Text style={[styles.filterSegmentText, activeFilter === 'SHORTAGE' && styles.filterSegmentTextActive]} numberOfLines={1}>
-              Cần chi viện ({zones.filter(z => z.isShortage).length})
-            </Text>
-          </TouchableOpacity>
-        </View>
+          </ScrollView>
+        )}
 
         {error && (
           <View style={styles.errorCard}>
@@ -389,6 +492,109 @@ const ZoneListScreen = ({ navigation }) => {
         })}
 
       </ScrollView>
+
+      <Modal
+        visible={showFilterModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowFilterModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFillObject}
+            activeOpacity={1}
+            onPress={() => setShowFilterModal(false)}
+          />
+          <SafeAreaView edges={['bottom']} style={styles.filterModalSheet}>
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Lọc vùng cứu hộ</Text>
+              <TouchableOpacity onPress={() => setShowFilterModal(false)} style={styles.modalCloseBtn}>
+                <MaterialCommunityIcons name="close" size={20} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalBody} contentContainerStyle={styles.modalBodyContent}>
+              <Text style={styles.filterSectionLabel}>MỨC ĐỘ KHẨN CẤP (CHỌN NHIỀU)</Text>
+              <View style={styles.modalChipWrap}>
+                {SEVERITY_FILTERS.map(opt => {
+                  const selected = selectedSeverities.includes(opt.id);
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      style={[styles.modalChip, selected && styles.modalChipActive]}
+                      onPress={() => toggleArrayFilter(setSelectedSeverities, opt.id)}
+                    >
+                      <Text style={[styles.modalChipText, selected && styles.modalChipTextActive]}>{opt.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.filterSectionLabel}>KHOẢNG CÁCH TỐI ĐA</Text>
+              <View style={styles.modalChipWrap}>
+                {DISTANCE_FILTERS.map(opt => {
+                  const selected = maxDistanceKm === opt.id;
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      style={[styles.modalChip, selected && styles.modalChipActive]}
+                      onPress={() => setMaxDistanceKm(selected ? null : opt.id)}
+                    >
+                      <Text style={[styles.modalChipText, selected && styles.modalChipTextActive]}>{opt.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.filterSectionLabel}>CHUYÊN MÔN CẦN HỖ TRỢ (CHỌN NHIỀU)</Text>
+              <View style={styles.modalChipWrap}>
+                {SPECIALTY_FILTERS.map(opt => {
+                  const selected = selectedSpecialties.includes(opt.id);
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      style={[styles.modalChip, selected && styles.modalChipActive]}
+                      onPress={() => toggleArrayFilter(setSelectedSpecialties, opt.id)}
+                    >
+                      <Text style={[styles.modalChipText, selected && styles.modalChipTextActive]}>{opt.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.filterSectionLabel}>TÌNH TRẠNG LỰC LƯỢNG</Text>
+              <View style={styles.modalChipWrap}>
+                <TouchableOpacity
+                  style={[styles.modalChip, onlyUnassigned && styles.modalChipActive]}
+                  onPress={() => setOnlyUnassigned(v => !v)}
+                >
+                  <Text style={[styles.modalChipText, onlyUnassigned && styles.modalChipTextActive]}>
+                    Chưa có đội nào (0 đội)
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modalChip, onlyShortage && styles.modalChipActive]}
+                  onPress={() => setOnlyShortage(v => !v)}
+                >
+                  <Text style={[styles.modalChipText, onlyShortage && styles.modalChipTextActive]}>
+                    Chưa đủ đội yêu cầu
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity style={styles.modalResetBtn} onPress={resetAllFilters}>
+                <Text style={styles.modalResetText}>Đặt lại</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalApplyBtn} onPress={() => setShowFilterModal(false)}>
+                <Text style={styles.modalApplyText}>Xem {filteredZones.length} vùng</Text>
+              </TouchableOpacity>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>
     </ScreenSafeArea>
   );
 };
@@ -406,29 +612,52 @@ const styles = StyleSheet.create({
   pageTitle: { fontSize: RFONTS.xl, fontWeight: '800', color: RCOLORS.textPrimary },
   pageDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 20 },
 
-  searchBar: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingHorizontal: 14, height: 46, borderWidth: 1, borderColor: '#E2E8F0', ...RSHADOWS.card },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  searchBar: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingHorizontal: 14, height: 46, borderWidth: 1, borderColor: '#E2E8F0', ...RSHADOWS.card },
   searchInput: { flex: 1, fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
-
-  filterSegmented: {
-    flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
+  filterBtn: {
+    height: 46,
+    paddingHorizontal: 14,
     borderRadius: RRADIUS.md,
-    padding: 3,
-    gap: 4,
-  },
-  filterSegmentBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    paddingHorizontal: 6,
-    borderRadius: RRADIUS.sm,
+    backgroundColor: RCOLORS.bgWhite,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
+    ...RSHADOWS.card,
   },
-  filterSegmentBtnActive: { backgroundColor: RCOLORS.bgNavy },
-  filterSegmentBtnActiveRed: { backgroundColor: RCOLORS.primary },
-  filterSegmentBtnActiveAmber: { backgroundColor: '#D97706' },
-  filterSegmentText: { fontSize: 12, fontWeight: '700', color: RCOLORS.textSecondary },
-  filterSegmentTextActive: { color: '#FFF', fontWeight: '800' },
+  filterBtnActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
+  filterBtnText: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
+  filterBtnTextActive: { color: '#FFF' },
+  filterCountBadge: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  filterCountBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '800' },
+
+  activeChipsRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  activeChip: { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: RRADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
+  activeChipText: { fontSize: 12, fontWeight: '700', color: RCOLORS.bgBlue },
+  clearAllChip: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: RRADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
+  clearAllChipText: { fontSize: 12, fontWeight: '700', color: RCOLORS.primary },
+
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'flex-end' },
+  filterModalSheet: { maxHeight: '82%', backgroundColor: '#FFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 8, overflow: 'hidden' },
+  modalHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 6 },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
+  modalTitle: { fontSize: 16, fontWeight: '800', color: RCOLORS.textPrimary },
+  modalCloseBtn: { padding: 6, borderRadius: 999, backgroundColor: '#F1F5F9' },
+  modalBody: { flexGrow: 0 },
+  modalBodyContent: { padding: 16, gap: 12 },
+  filterSectionLabel: { fontSize: 11, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5, marginTop: 4 },
+  modalChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  modalChip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: RRADIUS.full, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CBD5E1' },
+  modalChipActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
+  modalChipText: { fontSize: 13, fontWeight: '600', color: RCOLORS.textPrimary },
+  modalChipTextActive: { color: '#FFF', fontWeight: '700' },
+  modalFooter: { flexDirection: 'row', gap: 10, padding: 16, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#FFF' },
+  modalResetBtn: { height: 46, paddingHorizontal: 18, borderRadius: RRADIUS.md, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' },
+  modalResetText: { fontSize: 14, fontWeight: '700', color: RCOLORS.textSecondary },
+  modalApplyBtn: { flex: 1, height: 46, borderRadius: RRADIUS.md, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center' },
+  modalApplyText: { fontSize: 14, fontWeight: '800', color: '#FFF' },
 
   zoneCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 14, ...RSHADOWS.card, borderWidth: 1, borderColor: '#E2E8F0' },
   zoneTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
