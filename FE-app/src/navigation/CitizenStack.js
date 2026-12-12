@@ -191,9 +191,9 @@ const CitizenTabs = () => (
       options={{
         unmountOnBlur: true,
         tabBarIcon: ({ focused }) => (
-          <TabIcon name="alert-circle-outline" label="Cảnh báo" focused={focused} />
+          <TabIcon name="alert-circle-outline" label="Thông báo" focused={focused} />
         ),
-        tabBarAccessibilityLabel: 'Cảnh báo',
+        tabBarAccessibilityLabel: 'Thông báo',
       }}
     />
     <Tab.Screen

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
@@ -39,15 +40,16 @@ const STATUS_CONFIG: Record<string, { label: string; dot: string; text: string }
 };
 
 const EMERGENCY_MAP: Record<string, { label: string; icon: string }> = {
-  RESCUE: { label: "Cứu hộ khẩn cấp", icon: "🚨" },
-  MEDICAL: { label: "Cấp cứu y tế", icon: "🏥" },
-  FOOD: { label: "Lương thực", icon: "📦" },
-  FIRE: { label: "Hỏa hoạn", icon: "🔥" },
+  RESCUE: { label: "Cứu hộ / Sơ tán", icon: "🚨" },
+  EVACUATION: { label: "Cứu hộ / Sơ tán", icon: "🚨" },
+  MEDICAL: { label: "Y tế / Cấp cứu", icon: "🏥" },
+  FOOD: { label: "Lương thực / Tiếp tế", icon: "🍽️" },
+  SUPPLY: { label: "Lương thực / Tiếp tế", icon: "🍽️" },
+  FIRE: { label: "Hỏa hoạn (cũ)", icon: "🔥" },
   FLOOD: { label: "Lũ lụt", icon: "🌊" },
   ACCIDENT: { label: "Tai nạn", icon: "⚠️" },
   OTHER: { label: "Khác", icon: "ℹ️" },
   BLE: { label: 'Cứu nạn Ngoại tuyến BLE', icon: '⚠️' },
-
 };
 
 const SEVERITY_CONFIG: Record<string, { label: string; bg: string }> = {
@@ -67,10 +69,17 @@ export default function SOSAll() {
   const [errorMsg, setErrorMsg] = useState("");
   const [lastUpdated, setLastUpdated] = useState("");
 
+  const [searchParams] = useSearchParams();
+  const initialVerify = searchParams.get("verify") || "ALL";
+
   // Filters
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [verifyFilter, setVerifyFilter] = useState("ALL");
+  const [verifyFilter, setVerifyFilter] = useState(initialVerify);
+
+  useEffect(() => {
+    setVerifyFilter(searchParams.get("verify") || "ALL");
+  }, [searchParams]);
   const [emergencyFilter, setEmergencyFilter] = useState("ALL");
   const [severityFilter, setSeverityFilter] = useState("ALL");
   const [originFilter, setOriginFilter] = useState("ALL");
@@ -118,12 +127,15 @@ export default function SOSAll() {
     return sosList.filter((item) => {
       // Search
       if (searchTerm.trim()) {
-        const query = searchTerm.toLowerCase();
+        const query = searchTerm.trim().toLowerCase();
+        const cleanIdQuery = query.replace(/^#/, "");
+        const sosId = String(item.id || "").toLowerCase();
         const contactName = (item.contact_name || item.user_full_name || item.citizen_name || "").toLowerCase();
         const phone = (item.contact_phone || item.phone || "").toLowerCase();
         const address = (item.address || "").toLowerCase();
         const note = (item.note || item.description || "").toLowerCase();
         const matchesSearch =
+          (cleanIdQuery.length > 0 && sosId.includes(cleanIdQuery)) ||
           contactName.includes(query) ||
           phone.includes(query) ||
           address.includes(query) ||
@@ -139,7 +151,14 @@ export default function SOSAll() {
       // Verification
       if (verifyFilter !== "ALL") {
         const vStatus = item.verification_status || "UNVERIFIED";
-        if (vStatus !== verifyFilter) return false;
+        if (verifyFilter === "NEED_REVIEW") {
+          const byHuman = item.verification_method === "ADMIN" || item.verification_method === "RESCUER";
+          if (byHuman || !["UNVERIFIED", "CHECKING"].includes(vStatus) || ["RESOLVED", "CANCELLED"].includes(item.status)) {
+            return false;
+          }
+        } else if (vStatus !== verifyFilter) {
+          return false;
+        }
       }
 
       // Emergency type
@@ -289,7 +308,7 @@ export default function SOSAll() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Tìm theo tên người dân, SĐT, địa chỉ, ghi chú..."
+                placeholder="Tìm theo mã SOS, tên người dân, SĐT, địa chỉ, ghi chú..."
                 className="input-field w-full pl-10 text-sm"
               />
               {searchTerm && (
@@ -323,6 +342,7 @@ export default function SOSAll() {
               className="input-field text-sm md:w-44"
             >
               <option value="ALL">Mọi trạng thái xác minh</option>
+              <option value="NEED_REVIEW">🧐 Cần Admin xem</option>
               <option value="UNVERIFIED">⚠️ Chưa xác minh</option>
               <option value="CHECKING">📞 Đang kiểm tra</option>
               <option value="VERIFIED">✓ Đã xác minh đúng</option>
@@ -336,10 +356,9 @@ export default function SOSAll() {
               className="input-field text-sm md:w-40"
             >
               <option value="ALL">Mọi loại khẩn cấp</option>
-              <option value="RESCUE">Cứu người</option>
-              <option value="MEDICAL">Y tế</option>
-              <option value="FOOD">Thực phẩm</option>
-              <option value="FIRE">Hỏa hoạn</option>
+              <option value="RESCUE">Cứu hộ / Sơ tán</option>
+              <option value="MEDICAL">Y tế / Cấp cứu</option>
+              <option value="FOOD">Lương thực / Tiếp tế</option>
               <option value="OTHER">Khác</option>
             </select>
 
@@ -412,9 +431,25 @@ export default function SOSAll() {
                     {/* Header Badges */}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="badge border text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border-slate-300">
+                          #{String(item.id || "").slice(0, 8).toUpperCase()}
+                        </span>
                         <span className={`badge border text-[11px] ${vConfig.bg}`}>
                           {vConfig.label}
+                          {item.verification_method === "AUTO" && item.verification_status === "VERIFIED" ? " (Tự động)" : ""}
                         </span>
+                        {item.trust_tier && (() => {
+                          const tierMeta = item.trust_tier === "AUTO_VERIFIED"
+                            ? { label: "Tự động duyệt", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+                            : item.trust_tier === "AUTO_REJECTED"
+                            ? { label: "Tự động loại", cls: "bg-rose-50 text-rose-700 border-rose-200" }
+                            : { label: "Cần Admin xem", cls: "bg-amber-50 text-amber-700 border-amber-200" };
+                          return (
+                            <span className={`badge border text-[10px] font-bold ${tierMeta.cls}`}>
+                              {tierMeta.label}
+                            </span>
+                          );
+                        })()}
                         <span className="badge border text-[11px] bg-slate-50 text-slate-700 border-slate-200">
                           {eType.icon} {eType.label}
                         </span>

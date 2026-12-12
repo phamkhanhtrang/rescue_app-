@@ -49,8 +49,9 @@ def extract_note_text(note: str) -> str:
 
 
 def needs_of_type(emergency_type: str) -> list:
-    value = (emergency_type or '').casefold()
-    return [need for need, words in TYPE_KEYWORDS.items() if any(w in value for w in words)]
+    from .taxonomy import normalize_need
+    canon = normalize_need(emergency_type)
+    return [canon] if canon else []
 
 
 def people_count_in(entities: list):
@@ -75,11 +76,13 @@ def build_analysis(text: str, prediction: dict, emergency_type: str = None, peop
 
     # Chỉ dùng nhu cầu khi model coi ghi chú là lời nhờ giúp. `candidate_needs`
     # giữ lại để admin tham khảo khi ghi chú chỉ là câu mô tả.
+    from .taxonomy import model_needs_to_canonical
     needs = list(prediction.get('needs') or [])
+    canonical_needs = model_needs_to_canonical(needs)
     chosen = needs_of_type(emergency_type)
     flags, messages = [], []
 
-    suggested = [n for n in needs if n not in chosen] if chosen else []
+    suggested = [n for n in canonical_needs if n not in chosen] if chosen else []
     if suggested:
         flags.append('TYPE_MISMATCH')
         messages.append('Ghi chú cho thấy thêm nhu cầu khác với loại đã chọn.')
@@ -153,6 +156,9 @@ def analyze_sos_note(sos_id) -> dict:
         return sos.ai_analysis
 
     result = analyze_note(sos.note, sos.emergency_type, sos.people_count)
+    existing_ai = dict(sos.ai_analysis or {})
+    if 'verification' in existing_ai:
+        result['verification'] = existing_ai['verification']
     # update() chỉ ghi đúng một cột, không đè lên thay đổi khác xảy ra trong lúc model chạy.
     SOSSignal.objects.filter(pk=sos_id).update(ai_analysis=result)
     return result

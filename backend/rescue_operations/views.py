@@ -153,6 +153,8 @@ def sos_list(request):
     t = request.query_params.get('signal_type')
     z = request.query_params.get('zone') or request.query_params.get('zone_id')
     c = request.query_params.get('citizen')
+    tier = request.query_params.get('trust_tier')
+    need_review = request.query_params.get('need_review')
     if s:
         queryset = queryset.filter(status=s.upper())
     if t:
@@ -161,6 +163,14 @@ def sos_list(request):
         queryset = queryset.filter(zone_id=z)
     if c:
         queryset = queryset.filter(citizen_id=c)
+    if tier:
+        queryset = queryset.filter(trust_tier=tier.upper())
+    if need_review in ('1', 'true', 'True'):
+        queryset = queryset.filter(
+            Q(verification_method__in=['', 'AUTO']) | Q(verification_method__isnull=True),
+            verification_status__in=['UNVERIFIED', 'CHECKING'],
+            status__in=['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'],
+        )
     total = queryset.count()
     try:
         limit = min(max(int(request.query_params.get('limit', 0)), 0), 1000)
@@ -584,13 +594,16 @@ def calculate_severity(note):
 # BÁO CÁO HIỆN TRƯỜNG TỪ NGƯỜI DÂN & VOTE XÁC THỰC (T2 + T3 + T4 + S2 + S4 + 6 QUY TẮC)
 # ============================================================
 
-VOTE_TTL_HOURS = 6           # Quy tắc 2: Phiếu xác nhận có hiệu lực 6 giờ trong cùng đợt sự cố
+VOTE_TTL_HOURS = 12          # Quy tắc 2: Phiếu xác nhận có hiệu lực 12 giờ trong cùng đợt sự cố
 PENDING_TTL_HOURS = 3        # Điểm PENDING mới chỉ có 1 người báo, nếu sau 3 giờ không ai vote thêm sẽ tự ẩn (EXPIRED)
-VERIFIED_TTL_HOURS = 6       # Điểm đã xác thực có thời hạn 6 giờ kể từ phiếu xác nhận cuối cùng
+VERIFIED_TTL_HOURS = 12      # Điểm đã xác thực có thời hạn 12 giờ kể từ phiếu xác nhận cuối cùng
 RECEDING_TTL_HOURS = 4       # Điểm nước đang rút tự hết hạn sau 4 giờ nếu không có báo cáo mới
 CLEARED_VISIBLE_MINUTES = 60 # Điểm ĐÃ THÔNG ĐƯỜNG chỉ hiển thị màu xanh trên bản đồ 60 phút rồi tự ẩn
 MERGE_ACTIVE_HOURS = 6       # Quy tắc 5: Chỉ gộp báo cáo đang mở trong cùng khung 6 giờ
 REOPEN_CLEARED_HOURS = 12    # Quy tắc 3: Mở lại điểm đã thông đường nếu tái ngập trong 12 giờ
+MAX_VOTE_CHANGES_PER_WAVE = 2    # Chống spam đổi qua lại: tối đa 2 lần đổi / tài khoản / đợt sự cố
+VOTE_CHANGE_COOLDOWN_MINUTES = 5 # Phải đợi 5 phút giữa các lần đổi (trừ 2 phút đầu sửa bấm nhầm)
+GRACE_FIX_MINUTES = 2            # 2 phút đầu được phép sửa nếu lỡ bấm nhầm
 
 
 def _auto_expire_stale_reports():
@@ -764,6 +777,7 @@ def _recalculate_report_state(
     latest_verdict: str,
     latest_voter_role: str,
     latest_water_level_cm=None,
+    allow_ttl_extend: bool = True,
 ):
     """
     Tính toán lại trạng thái & thời hạn tự ẩn (expires_at) của CrowdReport dựa trên:
@@ -853,48 +867,72 @@ def _recalculate_report_state(
         report.status = 'RECEDING'
         report.cleared_at = None
         report.is_hidden = False
-        report.expires_at = now + timedelta(hours=RECEDING_TTL_HOURS)
+        if allow_ttl_extend or not report.expires_at:
+            report.expires_at = now + timedelta(hours=RECEDING_TTL_HOURS)
     elif danger_count >= 2 or has_trusted_danger:
         report.is_verified = True
         report.status = 'VERIFIED'
         report.cleared_at = None
         report.is_hidden = False
-        report.expires_at = now + timedelta(hours=VERIFIED_TTL_HOURS)
+        if allow_ttl_extend or not report.expires_at:
+            report.expires_at = now + timedelta(hours=VERIFIED_TTL_HOURS)
     else:
         report.status = 'PENDING'
         report.is_verified = False
         report.cleared_at = None
         report.is_hidden = False
-        report.expires_at = now + timedelta(hours=PENDING_TTL_HOURS)
+        if allow_ttl_extend or not report.expires_at:
+            report.expires_at = now + timedelta(hours=PENDING_TTL_HOURS)
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def preview_road_segment(request):
     """
-    Xem trước (Preview) đoạn đường sẽ được tô màu trên bản đồ chỉ từ:
-    - Tên đường do người dân nhập (`road_query` / `address`), HOẶC
-    - Tọa độ 1 điểm chạm / GPS (`lat`, `lng`).
-    Trả về `road_geometry` (Polyline), `road_name`, `center_lat`, `center_lng`, `segment_length_m`.
+    Xem trước (Preview) vị trí trên bản đồ:
+    - Nếu scope=POINT: chỉ bắt điểm (lat, lng) vào đúng tim đường gần nhất, không trả Polyline đoạn đường.
+    - Nếu scope=SEGMENT (mặc định khi tìm đoạn đường): trả về `road_geometry` (Polyline), `road_name`, `center_lat`, `center_lng`, `segment_length_m`.
     """
-    from .pathfinding import extract_road_segment
+    from .pathfinding import extract_road_segment, snap_point_to_nearest_road
 
+    scope = str(request.query_params.get('scope', '') or '').strip().upper()
     road_query = str(request.query_params.get('road_query') or request.query_params.get('address') or '').strip()
     raw_lat = request.query_params.get('lat')
     raw_lng = request.query_params.get('lng')
+    raw_end_lat = request.query_params.get('end_lat')
+    raw_end_lng = request.query_params.get('end_lng')
 
-    lat, lng = None, None
-    if raw_lat not in (None, '') and raw_lng not in (None, ''):
-        try:
-            lat = float(raw_lat)
-            lng = float(raw_lng)
-        except (TypeError, ValueError):
-            lat, lng = None, None
+    def _parse_coord(raw_a, raw_b):
+        if raw_a not in (None, '') and raw_b not in (None, ''):
+            try:
+                return float(raw_a), float(raw_b)
+            except (TypeError, ValueError):
+                return None, None
+        return None, None
+
+    lat, lng = _parse_coord(raw_lat, raw_lng)
+    end_lat, end_lng = _parse_coord(raw_end_lat, raw_end_lng)
 
     if not road_query and (lat is None or lng is None):
         return Response({'error': 'Vui lòng nhập tên đoạn đường hoặc cung cấp tọa độ GPS.'}, status=400)
 
-    info = extract_road_segment(start_lat=lat, start_lng=lng, road_query=road_query)
+    if scope == 'POINT' and lat is not None and lng is not None:
+        snapped = snap_point_to_nearest_road(lat, lng)
+        return Response({
+            'center_lat': snapped['lat'],
+            'center_lng': snapped['lng'],
+            'road_name': snapped.get('road_name', ''),
+            'road_geometry': [],
+            'segment_length_m': 0,
+        })
+
+    info = extract_road_segment(
+        start_lat=lat,
+        start_lng=lng,
+        end_lat=end_lat,
+        end_lng=end_lng,
+        road_query=road_query if end_lat is None else None,
+    )
     if not info.get('road_geometry'):
         return Response({'error': 'Không tìm thấy đoạn đường phù hợp. Hãy thử nhập rõ tên đường + quận/thành phố.'}, status=404)
 
@@ -942,13 +980,17 @@ def field_report_list(request):
 @permission_classes([AllowAny])
 def field_report_create(request):
     """
-    Người dân gửi báo cáo hiện trường chỉ cần Tên đoạn đường hoặc 1 vị trí GPS (T2) +
-    Tự động tô màu đoạn đường + Đính kèm ảnh hiện trường + Gộp thông minh dọc theo toàn bộ thân đường.
+    Người dân (đã đăng nhập) gửi báo cáo hiện trường:
+    - Chế độ POINT: Chỉ chấm 1 điểm icon tại vị trí hiện tại hoặc 1 điểm chạm trên bản đồ.
+    - Chế độ SEGMENT: Chọn điểm đầu - cuối (hoặc tên đường) để tô màu đoạn đường kèm icon.
     """
     from datetime import timedelta
     from django.db import transaction
     from django.utils import timezone
-    from .pathfinding import extract_road_segment, min_distance_to_road_segment
+    from .pathfinding import extract_road_segment, min_distance_to_road_segment, snap_point_to_nearest_road
+
+    if not request.user or not request.user.is_authenticated:
+        return Response({'error': 'Vui lòng đăng nhập tài khoản để gửi báo cáo tình hình.'}, status=401)
 
     _auto_expire_stale_reports()
     data = request.data
@@ -993,19 +1035,50 @@ def field_report_create(request):
     except (TypeError, ValueError):
         water_level_cm = 0
 
-    # Trích xuất hình học đoạn đường thực tế (tự động từ tên đường hoặc 1 điểm GPS)
-    segment_info = extract_road_segment(
-        start_lat=lat,
-        start_lng=lng,
-        end_lat=end_lat,
-        end_lng=end_lng,
-        road_query=address if end_lat is None else None,
-    )
+    passability = str(data.get('passability', '') or '').strip().upper()[:25]
+    raw_scope = str(data.get('report_scope', '') or '').strip().upper()
+    if raw_scope in ('POINT', 'SEGMENT'):
+        report_scope = raw_scope
+    elif (end_lat is not None and end_lng is not None) or (lat is None or lng is None):
+        report_scope = 'SEGMENT'
+    else:
+        report_scope = 'POINT'
+
+    if report_scope == 'SEGMENT':
+        # Trích xuất hình học đoạn đường thực tế (từ 2 điểm A-B hoặc tên đường)
+        segment_info = extract_road_segment(
+            start_lat=lat,
+            start_lng=lng,
+            end_lat=end_lat,
+            end_lng=end_lng,
+            road_query=address if end_lat is None else None,
+        )
+    else:
+        # Chế độ 1 điểm: bắt tọa độ vào đúng tim đường gần nhất (tránh icon rơi vào nhà dân), không tô cả đoạn đường
+        if lat is None or lng is None:
+            geo_info = extract_road_segment(road_query=address)
+            lat = geo_info.get('center_lat')
+            lng = geo_info.get('center_lng')
+            road_name_hint = geo_info.get('road_name', '')
+        else:
+            snapped = snap_point_to_nearest_road(lat, lng)
+            lat = snapped['lat']
+            lng = snapped['lng']
+            road_name_hint = snapped.get('road_name', '')
+        segment_info = {
+            'center_lat': lat,
+            'center_lng': lng,
+            'end_lat': None,
+            'end_lng': None,
+            'road_geometry': [],
+            'segment_length_m': 0,
+            'road_name': road_name_hint,
+        }
 
     center_lat = segment_info.get('center_lat') or lat
     center_lng = segment_info.get('center_lng') or lng
     if center_lat is None or center_lng is None:
-        return Response({'error': 'Không xác định được vị trí đoạn đường này. Hãy thử nhập rõ tên đường hơn.'}, status=400)
+        return Response({'error': 'Không xác định được vị trí sự cố này. Hãy thử chạm trực tiếp lên bản đồ hoặc nhập rõ tên đường hơn.'}, status=400)
 
     lat = float(center_lat)
     lng = float(center_lng)
@@ -1096,9 +1169,12 @@ def field_report_create(request):
 
             if address and not nearby_report.address:
                 nearby_report.address = address
+            if passability:
+                nearby_report.passability = passability
             if image_file:
                 nearby_report.image = image_file
-            if not nearby_report.road_geometry or (end_lat is not None and end_lng is not None):
+            if report_scope == 'SEGMENT' and (not nearby_report.road_geometry or (end_lat is not None and end_lng is not None)):
+                nearby_report.report_scope = 'SEGMENT'
                 nearby_report.end_lat = segment_info['end_lat']
                 nearby_report.end_lng = segment_info['end_lng']
                 nearby_report.road_geometry = segment_info['road_geometry']
@@ -1137,7 +1213,7 @@ def field_report_create(request):
             result_data['distance_merged_m'] = round(min_dist)
             return Response(result_data, status=200)
 
-        # Tạo điểm báo cáo hiện trường mới (gắn kèm hình học đoạn đường Polyline & thời hạn tự ẩn)
+        # Tạo điểm báo cáo hiện trường mới
         is_trusted = voter_role in ('RESCUER', 'ADMIN')
         initial_ttl_hours = VERIFIED_TTL_HOURS if is_trusted else PENDING_TTL_HOURS
         new_report = CrowdReport.objects.create(
@@ -1146,6 +1222,8 @@ def field_report_create(request):
             hazard_type=hazard_type,
             water_level_cm=water_level_cm,
             severity=severity,
+            report_scope=report_scope,
+            passability=passability,
             location_lat=lat,
             location_lng=lng,
             end_lat=segment_info['end_lat'],
@@ -1238,13 +1316,17 @@ def field_report_detail(request, pk):
 @permission_classes([AllowAny])
 def field_report_vote(request, pk):
     """
-    Người dân / Đội cứu hộ / Admin gửi Vote xác nhận tình hình thực tế + kèm ghi chú + kèm ảnh hiện trường.
-    Hỗ trợ thêm lệnh Admin: 'HIDE' (Ẩn ngay đoạn đường) và 'UNHIDE' (Hiện lại đoạn đường).
+    Người dân / Đội cứu hộ / Admin (bắt buộc đăng nhập) gửi Vote xác nhận tình hình thực tế.
+    Mỗi tài khoản giữ 1 phiếu hiện hành duy nhất mỗi chỗ, nhưng được phép đổi trạng thái khi tình hình thay đổi.
+    Hỗ trợ thêm lệnh Admin/Cứu hộ: 'HIDE' (Ẩn ngay) và 'UNHIDE' (Hiện lại).
     """
     from datetime import timedelta
     from django.db import transaction
     from django.shortcuts import get_object_or_404
     from django.utils import timezone
+
+    if not request.user or not request.user.is_authenticated:
+        return Response({'error': 'Vui lòng đăng nhập tài khoản để vote xác nhận tình hình.'}, status=401)
 
     raw_verdict = str(request.data.get('verdict', '') or '').upper()
     if raw_verdict == 'RESCUED':
@@ -1254,6 +1336,8 @@ def field_report_vote(request, pk):
 
     # Quyền Admin / Cứu hộ ẩn hoặc hiện lại đoạn đường ngay lập tức
     if raw_verdict in ('HIDE', 'UNHIDE'):
+        if getattr(request.user, 'role', 'CITIZEN') not in ('ADMIN', 'RESCUER'):
+            return Response({'error': 'Chỉ Quản trị viên hoặc Đội cứu hộ mới có quyền ẩn/hiện báo cáo.'}, status=403)
         with transaction.atomic():
             report = get_object_or_404(CrowdReport.objects.select_for_update(), pk=pk)
             now = timezone.now()
@@ -1297,13 +1381,14 @@ def field_report_vote(request, pk):
 
     image_file = request.FILES.get('image')
 
-    user = request.user if request.user and request.user.is_authenticated else None
+    user = request.user
     voter_name = (
-        getattr(user, 'full_name', '') or str(request.data.get('voter_name', '') or '').strip() or 'Người dân địa phương'
+        getattr(user, 'full_name', '') or getattr(user, 'username', '') or str(request.data.get('voter_name', '') or '').strip() or 'Người dân địa phương'
     )[:150]
     voter_role = _resolve_voter_role(user, request.data)
-    voter_identifier = _build_voter_identifier(user, request.data, voter_name, request=request)
+    voter_identifier = f"user:{user.id}"
 
+    updated_vote = False
     with transaction.atomic():
         report = get_object_or_404(CrowdReport.objects.select_for_update(), pk=pk)
         reopened = False
@@ -1324,10 +1409,56 @@ def field_report_vote(request, pk):
                 report.water_level_cm = water_level_cm
                 report.severity = _map_report_severity(report.hazard_type, report.water_level_cm)
 
+        if not reopened:
+            existing_vote = CrowdReportVote.objects.filter(
+                report=report,
+                voter_identifier=voter_identifier,
+                incident_wave=report.incident_wave,
+                is_active_vote=True,
+            ).first()
+            if existing_vote:
+                same_wl = (water_level_cm is None or water_level_cm == existing_vote.water_level_cm)
+                if existing_vote.verdict == verdict and not note and not image_file and same_wl:
+                    return Response({
+                        'error': 'Bạn đã vote trạng thái này cho vị trí hiện tại rồi. Hãy chọn trạng thái khác nếu tình hình thay đổi.'
+                    }, status=409)
+
+                if voter_role not in ('ADMIN', 'RESCUER'):
+                    total_user_votes_in_wave = CrowdReportVote.objects.filter(
+                        report=report,
+                        voter_identifier=voter_identifier,
+                        incident_wave=report.incident_wave,
+                    ).count()
+                    if total_user_votes_in_wave >= 1 + MAX_VOTE_CHANGES_PER_WAVE:
+                        return Response({
+                            'error': f'Bạn đã hết lượt đổi trạng thái cho điểm này (tối đa {MAX_VOTE_CHANGES_PER_WAVE} lần đổi).'
+                        }, status=429)
+
+                    elapsed_sec = (timezone.now() - existing_vote.voted_at).total_seconds()
+                    if elapsed_sec > GRACE_FIX_MINUTES * 60:
+                        # Sau 2 phút đầu: khóa đổi ngược giữa Vote Đúng và Vote Sai
+                        if existing_vote.verdict == 'FALSE_REPORT' and verdict != 'FALSE_REPORT':
+                            return Response({
+                                'error': 'Bạn đã Vote Sai cho điểm này rồi, không thể đổi sang trạng thái xác nhận.'
+                            }, status=400)
+                        if existing_vote.verdict != 'FALSE_REPORT' and verdict == 'FALSE_REPORT':
+                            return Response({
+                                'error': 'Không thể chuyển sang Vote Sai sau 2 phút đã xác nhận. Bạn chỉ có thể cập nhật Nước đang rút / Đường đã thông.'
+                            }, status=400)
+
+                        cooldown_sec = VOTE_CHANGE_COOLDOWN_MINUTES * 60
+                        if elapsed_sec < cooldown_sec:
+                            wait_mins = max(1, int((cooldown_sec - elapsed_sec + 59) // 60))
+                            return Response({
+                                'error': f'Vui lòng đợi khoảng {wait_mins} phút nữa trước khi cập nhật lại trạng thái.'
+                            }, status=429)
+
+                updated_vote = True
+
         if image_file and not report.image:
             report.image = image_file
 
-        # Quy tắc 1: Chống vote trùng (vô hiệu hóa phiếu cũ của cùng tài khoản, lưu phiếu mới vào lịch sử)
+        # Quy tắc 1: Mỗi tài khoản giữ 1 phiếu hiện hành (is_active_vote=True), cho phép đổi trạng thái
         vote_obj = _record_vote_with_dedup(
             report=report,
             user=user,
@@ -1341,18 +1472,59 @@ def field_report_vote(request, pk):
         )
 
         # Tính toán lại trạng thái báo cáo theo Quy tắc 1, 2, 3, 4 và gia hạn expires_at
+        was_verified = (report.status == 'VERIFIED')
         _recalculate_report_state(
             report=report,
             latest_verdict=verdict,
             latest_voter_role=voter_role,
             latest_water_level_cm=water_level_cm,
+            allow_ttl_extend=not updated_vote,
         )
         report.save()
+
+    if (not updated_vote or reopened) and user.is_authenticated:
+        VERDICT_LABELS = {
+            'CONFIRM_DANGER': 'Còn nguy hiểm',
+            'WORSENED': 'Nghiêm trọng hơn',
+            'RECEDING': 'Nước đang rút',
+            'CLEARED': 'Đường đã thông',
+            'FALSE_REPORT': 'Báo cáo sai',
+        }
+        recipients = []
+        if report.reporter_id and report.reporter_id != user.id:
+            recipients.append(report.reporter)
+        other_voters = CrowdReportVote.objects.filter(
+            report=report,
+            incident_wave=report.incident_wave,
+            is_active_vote=True,
+            user_id__isnull=False,
+        ).exclude(user_id=user.id).select_related('user')
+        recipients.extend(v.user for v in other_voters if v.user)
+        if recipients:
+            from communications.notify import notify_users
+            place = report.address or 'địa điểm bạn quan tâm'
+            verdict_text = VERDICT_LABELS.get(verdict, verdict)
+            notify_users(
+                recipients,
+                'Có cập nhật mới tại điểm hiện trường',
+                f'{voter_name} vừa xác nhận "{verdict_text}" tại {place}.',
+                category='vote_update',
+                severity='LOW',
+            )
+
+    if not was_verified and report.status == 'VERIFIED':
+        try:
+            from ai import background
+            from ai.sos_verification import rescore_around
+            background.submit(rescore_around, float(report.location_lat), float(report.location_lng), 1000)
+        except Exception:
+            logger.warning('[CrowdReport] Không xếp được lịch chấm lại SOS xung quanh.')
 
     data = CrowdReportSerializer(report, context={'request': request}).data
     data['latest_vote'] = CrowdReportVoteSerializer(vote_obj, context={'request': request}).data
     data['reopened'] = reopened
-    return Response(data, status=201)
+    data['updated_vote'] = updated_vote
+    return Response(data, status=200 if updated_vote else 201)
 
 
 @api_view(['GET'])

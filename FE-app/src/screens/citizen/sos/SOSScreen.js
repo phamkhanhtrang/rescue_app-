@@ -32,10 +32,9 @@ import { requestSinglePermission } from '../../../services/permissionService';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
 
 const EMERGENCY_TYPES = [
-  { id: 'RESCUE', label: 'Cứu người', icon: '🚨', color: COLORS.primary },
-  { id: 'MEDICAL', label: 'Y tế', icon: '🏥', color: '#1565C0' },
-  { id: 'FOOD', label: 'Thực phẩm', icon: '🍽️', color: '#2E7D32' },
-  { id: 'FIRE', label: 'Hỏa hoạn', icon: '🔥', color: '#F57C00' },
+  { id: 'RESCUE', label: 'Cứu hộ / Sơ tán', icon: '🚨', color: COLORS.primary },
+  { id: 'MEDICAL', label: 'Y tế / Cấp cứu', icon: '🏥', color: '#1565C0' },
+  { id: 'FOOD', label: 'Lương thực / Tiếp tế', icon: '🍽️', color: '#2E7D32' },
   { id: 'OTHER', label: 'Khác', icon: '…', color: '#546E7A' },
 ];
 
@@ -147,14 +146,18 @@ const SOSScreen = ({ navigation }) => {
       showModal('error', 'Thiếu người liên hệ', 'Vui lòng nhập họ tên người liên hệ để đội cứu hộ có thể liên lạc.');
       return false;
     }
-    const cleanPhone = contactPhone.trim();
-    if (!cleanPhone || !/^[0-9]{9,11}$/.test(cleanPhone)) {
-      showModal('error', 'SĐT không hợp lệ', 'Vui lòng nhập đúng số điện thoại (từ 9 đến 11 chữ số).');
+    const cleanPhone = contactPhone.trim().replace(/[\s.\-()]/g, '');
+    if (!cleanPhone || !/^(0|\+?84)(3|5|7|8|9)\d{8}$/.test(cleanPhone)) {
+      showModal('error', 'SĐT không hợp lệ', 'Vui lòng nhập đúng số điện thoại Việt Nam (ví dụ: 0912345678).');
       return false;
     }
     const numPeople = Number(people);
     if (!people || !Number.isInteger(numPeople) || numPeople < 1 || numPeople > 10000) {
       showModal('error', 'Số người không hợp lệ', 'Vui lòng nhập số lượng người cần hỗ trợ (từ 1 đến 10,000).');
+      return false;
+    }
+    if (description.trim().length < 10) {
+      showModal('error', 'Thiếu ghi chú mô tả', 'Vui lòng nhập ghi chú mô tả tình huống tối thiểu 10 ký tự.');
       return false;
     }
     return true;
@@ -237,7 +240,7 @@ const SOSScreen = ({ navigation }) => {
       await remember(result, key);
       await clearDraft();
 
-      navigation.navigate('SOSConfirmScreen', { sosId: result.id, coords: location });
+      navigation.replace('SOSConfirmScreen', { sosId: result.id, coords: location });
     } catch (error) {
       showModal('error', 'Chưa gửi được SOS', error.message || 'Không thể kết nối máy chủ. Vui lòng thử lại.');
     } finally {
@@ -510,7 +513,7 @@ const SOSScreen = ({ navigation }) => {
 
           {/* ─── 5. Mô tả ngắn ──────────────────────────────────────────────── */}
           <Text style={[styles.sectionTitle, { marginTop: SPACING.md }]}>
-            GHI CHÚ / MÔ TẢ NGẮN (TÙY CHỌN)
+            GHI CHÚ / MÔ TẢ TÌNH HUỐNG * (TỐI THIỂU 10 KÝ TỰ)
           </Text>
 
           <TextInput

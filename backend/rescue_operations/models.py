@@ -124,6 +124,32 @@ class SOSSignal(models.Model):
     verification_status = models.CharField(max_length=20, default='UNVERIFIED', choices=[
         ('UNVERIFIED', 'Chưa xác minh'), ('CHECKING', 'Đang xác minh'),
         ('VERIFIED', 'Đã xác minh'), ('INCORRECT', 'Thông tin không chính xác')])
+    trust_score = models.SmallIntegerField(null=True, blank=True, verbose_name='Điểm tin cậy (0-100)')
+    trust_tier = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        default='',
+        choices=[
+            ('AUTO_VERIFIED', 'Tự động duyệt'),
+            ('NEED_REVIEW', 'Cần Admin xem'),
+            ('AUTO_REJECTED', 'Tự động loại'),
+        ],
+        verbose_name='Phân nhóm tin cậy',
+    )
+    verification_method = models.CharField(
+        max_length=10,
+        null=True,
+        blank=True,
+        default='',
+        choices=[
+            ('', 'Chưa xác định'),
+            ('AUTO', 'Tự động'),
+            ('ADMIN', 'Admin'),
+            ('RESCUER', 'Đội cứu hộ'),
+        ],
+        verbose_name='Phương thức xác minh',
+    )
     assigned_mission = models.ForeignKey('reporting.Mission', null=True, blank=True,
         on_delete=models.SET_NULL, related_name='assigned_sos')
     supplies_needed = models.JSONField(default=dict, blank=True, verbose_name='Nhu cầu cứu trợ')
@@ -142,6 +168,7 @@ class SOSSignal(models.Model):
             models.Index(fields=['zone', 'status'], name='idx_sos_zone_status'),
             models.Index(fields=['status', '-sent_at'], name='idx_sos_status_sent'),
             models.Index(fields=['verification_status', 'status'], name='idx_sos_verify_status'),
+            models.Index(fields=['trust_tier', 'status'], name='idx_sos_tier_status'),
         ]
 
     def __str__(self):
@@ -215,6 +242,10 @@ class CrowdReport(models.Model):
         ('REJECTED', 'Báo cáo sai'),
         ('EXPIRED', 'Đã hết hạn tự động'),
     )
+    REPORT_SCOPE_CHOICES = (
+        ('POINT', 'Điểm sự cố'),
+        ('SEGMENT', 'Đoạn đường (Đầu - Cuối)'),
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     reporter = models.ForeignKey(
@@ -228,6 +259,18 @@ class CrowdReport(models.Model):
     hazard_type = models.CharField(max_length=30, choices=HAZARD_CHOICES, default='FLOOD', verbose_name='Loại sự cố')
     water_level_cm = models.IntegerField(default=0, verbose_name='Mức nước ước tính (cm)')
     severity = models.CharField(max_length=15, choices=SEVERITY_CHOICES, default='MEDIUM', verbose_name='Mức độ')
+    report_scope = models.CharField(
+        max_length=15,
+        choices=REPORT_SCOPE_CHOICES,
+        default='POINT',
+        verbose_name='Phạm vi sự cố'
+    )
+    passability = models.CharField(
+        max_length=25,
+        blank=True,
+        default='',
+        verbose_name='Khả năng di chuyển'
+    )
 
     location_lat = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Vĩ độ (Điểm đầu / Tâm)')
     location_lng = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Kinh độ (Điểm đầu / Tâm)')

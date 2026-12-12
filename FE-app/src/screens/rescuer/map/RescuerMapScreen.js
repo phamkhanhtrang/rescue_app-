@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import MapView, { Marker, Circle, PROVIDER_GOOGLE, Polyline } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
@@ -142,8 +142,29 @@ const RescuerMapScreen = ({ navigation }) => {
   };
 
   const handleRescuerHazardVote = async (reportId, verdict, defaultNote) => {
+    if (verdict !== 'HIDE' && selectedItem?.item?.id === reportId && selectedItem?.item?.my_active_vote === verdict) {
+      setModalConfig({
+        visible: true,
+        type: 'info',
+        title: 'Đã chọn trạng thái này',
+        message: 'Đội của bạn đã vote trạng thái này rồi. Hãy chọn trạng thái khác nếu tình hình thay đổi.',
+      });
+      return;
+    }
     try {
       setVotingHazard(true);
+      if (verdict === 'HIDE') {
+        await API.fieldReports.vote(reportId, { verdict: 'HIDE', mark_rejected: true });
+        setSelectedItem(null);
+        await fetchData();
+        setModalConfig({
+          visible: true,
+          type: 'success',
+          title: '✓ Đã ẩn điểm báo cáo',
+          message: 'Điểm ngập/chặn đã được ẩn khỏi bản đồ chung.',
+        });
+        return;
+      }
       const rescuerName = userInfo?.rescuer_profile?.unit_name || userInfo?.full_name || 'Đội Cứu Hộ';
       const updated = await API.fieldReports.vote(reportId, {
         verdict,
@@ -153,6 +174,7 @@ const RescuerMapScreen = ({ navigation }) => {
         voter_id: userInfo?.id ? `rescuer_${userInfo.id}` : `rescuer_${rescuerName}`,
       });
       setSelectedItem({ type: 'hazard', item: updated });
+      setFieldReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       await fetchData();
       setModalConfig({
         visible: true,
@@ -199,7 +221,13 @@ const RescuerMapScreen = ({ navigation }) => {
 
     initMap();
     const timer = setInterval(fetchData, 25000);
-    return () => clearInterval(timer);
+    const unsubscribeFocus = navigation?.addListener?.('focus', () => {
+      fetchData();
+    });
+    return () => {
+      clearInterval(timer);
+      if (typeof unsubscribeFocus === 'function') unsubscribeFocus();
+    };
   }, []);
 
   const getSeverityColor = (severity) => {
@@ -486,8 +514,8 @@ const RescuerMapScreen = ({ navigation }) => {
                 });
               })()}
 
-              {/* Đoạn đường ngập / Chướng ngại vật do người dân báo (Polyline bám mặt đường + Pin tròn 28px) */}
-              {filteredFieldReports.map((rep, idx) => {
+              {/* Điểm / Đoạn đường ngập / Chướng ngại vật do người dân báo */}
+              {filteredFieldReports.map((rep) => {
                 const rLat = parseFloat(rep.location_lat);
                 const rLng = parseFloat(rep.location_lng);
                 const isReceding = rep.status === 'RECEDING';
@@ -496,60 +524,92 @@ const RescuerMapScreen = ({ navigation }) => {
                 const col = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
                 const roadCoords =
                   Array.isArray(rep.road_geometry) && rep.road_geometry.length >= 2
-                    ? rep.road_geometry.map((pt) => ({
-                        latitude: parseFloat(pt[0]),
-                        longitude: parseFloat(pt[1]),
-                      }))
-                    : [
-                      { latitude: rLat - 0.00055, longitude: rLng - 0.00055 },
-                      { latitude: rLat, longitude: rLng },
-                      { latitude: rLat + 0.00055, longitude: rLng + 0.00055 },
-                    ];
-                const midPt = roadCoords[Math.floor(roadCoords.length / 2)] || { latitude: rLat, longitude: rLng };
-                const iconMap = {
-                  FLOOD: '🌊',
-                  FALLEN_TREE: '🌲',
-                  LANDSLIDE: '⛰️',
-                  POWER_LINE: '⚡',
-                  ROAD_BLOCKED: '🚧',
-                };
+                    ? rep.road_geometry
+                        .map((pt) => ({
+                          latitude: parseFloat(Array.isArray(pt) ? pt[0] : pt.lat),
+                          longitude: parseFloat(Array.isArray(pt) ? pt[1] : pt.lng),
+                        }))
+                        .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
+                    : [];
+                const hasSegment = roadCoords.length >= 2;
+                const markerPt = hasSegment
+                  ? roadCoords[Math.floor(roadCoords.length / 2)]
+                  : { latitude: rLat, longitude: rLng };
+                const voteCount = rep.total_votes || rep.report_count || 1;
                 return (
                   <React.Fragment key={`hazard-${rep.id}`}>
-                    <Polyline
-                      coordinates={roadCoords}
-                      strokeColor="#FFFFFF"
-                      strokeWidth={9}
-                      zIndex={2}
-                    />
-                    <Polyline
-                      coordinates={roadCoords}
-                      strokeColor={col}
-                      strokeWidth={6}
-                      lineDashPattern={isReceding ? [8, 6] : isVer || isCleared ? undefined : [6, 6]}
-                      tappable
-                      onPress={() => openItem('hazard', rep)}
-                      zIndex={3}
-                    />
+                    {hasSegment && (
+                      <>
+                        <Polyline
+                          coordinates={roadCoords}
+                          strokeColor="#FFFFFF"
+                          strokeWidth={9}
+                          zIndex={2}
+                        />
+                        <Polyline
+                          coordinates={roadCoords}
+                          strokeColor={col}
+                          strokeWidth={6}
+                          lineDashPattern={isReceding ? [8, 6] : isVer || isCleared ? undefined : [6, 6]}
+                          tappable
+                          onPress={() => openItem('hazard', rep)}
+                          zIndex={3}
+                        />
+                      </>
+                    )}
                     <Marker
-                      coordinate={{ latitude: midPt.latitude, longitude: midPt.longitude }}
+                      key={`field-rep-marker-${rep.id}-${voteCount}-${rep.status}`}
+                      coordinate={markerPt}
                       anchor={{ x: 0.5, y: 0.5 }}
                       onPress={() => openItem('hazard', rep)}
                       zIndex={4}
                     >
                       <View
+                        collapsable={false}
+                        pointerEvents="none"
                         style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 15,
-                          backgroundColor: col,
-                          borderWidth: 2,
-                          borderColor: '#FFF',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          elevation: 4,
+                          flexDirection: 'row',
+                          alignItems: 'flex-start',
+                          padding: 4,
                         }}
                       >
-                        <Text style={{ fontSize: 13 }}>{isCleared ? '✅' : iconMap[rep.hazard_type] || '⚠️'}</Text>
+                        <View
+                          collapsable={false}
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: 13,
+                            marginTop: 6,
+                            backgroundColor: col,
+                            borderWidth: 2,
+                            borderColor: '#FFF',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Ionicons
+                            name={isCleared ? 'checkmark' : 'warning'}
+                            size={13}
+                            color="#FFFFFF"
+                          />
+                        </View>
+                        <View
+                          collapsable={false}
+                          style={{
+                            marginLeft: -9,
+                            minWidth: 16,
+                            height: 16,
+                            borderRadius: 8,
+                            backgroundColor: '#0F172A',
+                            borderWidth: 1.5,
+                            borderColor: '#FFF',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            paddingHorizontal: 3,
+                          }}
+                        >
+                          <Text style={{ color: '#FFF', fontSize: 9, fontWeight: '800', includeFontPadding: false }}>{voteCount}</Text>
+                        </View>
                       </View>
                     </Marker>
                   </React.Fragment>
@@ -600,6 +660,20 @@ const RescuerMapScreen = ({ navigation }) => {
                 />
                 <Text style={[styles.mapPillText, showLegend && { color: '#FFF' }]}>Chú giải</Text>
               </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.mapPillBtn, { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' }]}
+                onPress={() =>
+                  navigation.navigate('FieldReportScreen', {
+                    initialCoords: currentLocation
+                      ? { latitude: currentLocation.latitude, longitude: currentLocation.longitude }
+                      : null,
+                  })
+                }
+              >
+                <MaterialCommunityIcons name="alert-plus-outline" size={16} color="#DC2626" />
+                <Text style={[styles.mapPillText, { color: '#DC2626' }]}>Báo ngập/chặn</Text>
+              </TouchableOpacity>
             </View>
 
             {/* Cụm Nút Điều Khiển Tác Chiến Bên Phải (Tinh gọn 3 nút cốt lõi) */}
@@ -647,19 +721,33 @@ const RescuerMapScreen = ({ navigation }) => {
               <View style={styles.legendPanel}>
                 <Text style={styles.legendTitle}>KÝ HIỆU TÁC CHIẾN</Text>
                 <View style={styles.legendRow}>
-                  <View style={[styles.legendDot, { backgroundColor: RCOLORS.primary }]} />
+                  <View style={[styles.legendMiniPin, { backgroundColor: RCOLORS.primary }]}>
+                    <MaterialCommunityIcons name="alert-decagram" size={10} color="#FFFFFF" />
+                  </View>
                   <Text style={styles.legendLabel}>Điểm SOS người dân</Text>
                 </View>
                 <View style={styles.legendRow}>
-                  <View style={[styles.legendDot, { backgroundColor: '#DC2626' }]} />
-                  <Text style={styles.legendLabel}>🌊 Điểm ngập / Chặn đường (150m)</Text>
+                  <View style={styles.legendMiniPin}>
+                    <Ionicons name="warning" size={10} color="#FFFFFF" />
+                  </View>
+                  <Text style={styles.legendLabel}>Báo cáo tình hình (kèm số vote)</Text>
                 </View>
                 <View style={styles.legendRow}>
-                  <View style={[styles.legendDot, { backgroundColor: '#EA580C' }]} />
+                  <View style={[styles.legendMiniPin, { backgroundColor: '#16A34A' }]}>
+                    <Ionicons name="checkmark" size={10} color="#FFFFFF" />
+                  </View>
+                  <Text style={styles.legendLabel}>Đường đã thông</Text>
+                </View>
+                <View style={styles.legendRow}>
+                  <View style={[styles.legendMiniPin, { backgroundColor: '#EA580C' }]}>
+                    <MaterialCommunityIcons name="map-marker-alert" size={10} color="#FFFFFF" />
+                  </View>
                   <Text style={styles.legendLabel}>Tâm vùng sự cố</Text>
                 </View>
                 <View style={styles.legendRow}>
-                  <View style={[styles.legendDot, { backgroundColor: RCOLORS.bgBlue }]} />
+                  <View style={[styles.legendMiniPin, { backgroundColor: RCOLORS.bgBlue }]}>
+                    <MaterialCommunityIcons name="account-group" size={10} color="#FFFFFF" />
+                  </View>
                   <Text style={styles.legendLabel}>Vị trí đồng đội cứu hộ</Text>
                 </View>
                 <View style={styles.legendRow}>
@@ -820,45 +908,155 @@ const RescuerMapScreen = ({ navigation }) => {
                       </View>
                     )}
 
-                    {type === 'hazard' && (
-                      <View style={styles.detailDataBox}>
-                        <Text style={styles.detailItemText}>
-                          📍 Vị trí: {item.address || `${Number(item.location_lat).toFixed(5)}, ${Number(item.location_lng).toFixed(5)}`}
-                        </Text>
-                        {!!item.description && (
-                          <Text style={styles.detailItemText}>📝 Mô tả: {item.description}</Text>
-                        )}
-                        {item.votes && item.votes.length > 0 && item.votes[0].note ? (
-                          <Text style={styles.detailItemText}>
-                            💬 Ghi chú mới nhất ({item.votes[0].voter_name}): "{item.votes[0].note}"
-                          </Text>
-                        ) : null}
+                    {type === 'hazard' && (() => {
+                      const summary = item.vote_summary || {};
+                      const confirmCnt = summary.confirm_count || 0;
+                      const recedingCnt = summary.receding_count || 0;
+                      const clearedCnt = summary.cleared_count || 0;
+                      const falseCnt = summary.false_count || 0;
+                      const sumTotal = Math.max(1, confirmCnt + recedingCnt + clearedCnt + falseCnt);
+                      const voteCount = item.total_votes || item.report_count || 1;
+                      const myVote = item.my_active_vote;
 
-                        <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                          <TouchableOpacity
-                            disabled={votingHazard}
-                            style={{ flex: 1, backgroundColor: '#DC2626', paddingVertical: 10, borderRadius: 8, alignItems: 'center' }}
-                            onPress={() => handleRescuerHazardVote(item.id, 'CONFIRM_DANGER', 'Đội cứu hộ xác nhận tại hiện trường: Đường đang ngập sâu / không thể đi qua.')}
-                          >
-                            <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>🔴 Đang ngập/Chặn</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            disabled={votingHazard}
-                            style={{ flex: 1, backgroundColor: '#D97706', paddingVertical: 10, borderRadius: 8, alignItems: 'center' }}
-                            onPress={() => handleRescuerHazardVote(item.id, 'RECEDING', 'Đội cứu hộ cập nhật: Nước đang rút nhưng mặt đường vẫn còn ngập nhẹ.')}
-                          >
-                            <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>🟡 Nước đang rút</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            disabled={votingHazard}
-                            style={{ flex: 1, backgroundColor: '#16A34A', paddingVertical: 10, borderRadius: 8, alignItems: 'center' }}
-                            onPress={() => handleRescuerHazardVote(item.id, 'CLEARED', 'Đội cứu hộ xác nhận: Đường đã thông hoàn toàn, mở khóa dẫn đường.')}
-                          >
-                            <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>🟢 Đường đã thông</Text>
-                          </TouchableOpacity>
+                      return (
+                        <View style={styles.detailDataBox}>
+                          <Text style={styles.detailItemText}>
+                            📍 Vị trí: {item.address || `${Number(item.location_lat).toFixed(5)}, ${Number(item.location_lng).toFixed(5)}`}
+                          </Text>
+                          {!!item.description && (
+                            <Text style={styles.detailItemText}>📝 Mô tả: {item.description}</Text>
+                          )}
+
+                          {/* Tổng hợp vote cộng đồng & cứu hộ */}
+                          <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#E2E8F0', gap: 5 }}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <Text style={{ fontSize: 11, fontWeight: '800', color: '#0F172A' }}>
+                                Tổng hợp xác nhận ({voteCount} lượt)
+                              </Text>
+                              {!!myVote && (
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: '#0369A1' }}>
+                                  Đội đã chọn: {myVote === 'CONFIRM_DANGER' ? 'Đang ngập' : myVote === 'RECEDING' ? 'Nước rút' : myVote === 'CLEARED' ? 'Đã thông' : myVote}
+                                </Text>
+                              )}
+                            </View>
+                            <View style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: '#E2E8F0' }}>
+                              {confirmCnt > 0 && <View style={{ flex: confirmCnt / sumTotal, backgroundColor: '#DC2626' }} />}
+                              {recedingCnt > 0 && <View style={{ flex: recedingCnt / sumTotal, backgroundColor: '#D97706' }} />}
+                              {clearedCnt > 0 && <View style={{ flex: clearedCnt / sumTotal, backgroundColor: '#16A34A' }} />}
+                              {falseCnt > 0 && <View style={{ flex: falseCnt / sumTotal, backgroundColor: '#64748B' }} />}
+                            </View>
+                            <Text style={{ fontSize: 11, color: '#475569' }}>
+                              Ngập/Chặn: {confirmCnt} · Nước rút: {recedingCnt} · Đã thông: {clearedCnt} · Báo sai: {falseCnt}
+                            </Text>
+                          </View>
+
+                          {item.votes && item.votes.length > 0 && item.votes[0].note ? (
+                            <Text style={styles.detailItemText}>
+                              💬 Ghi chú mới nhất ({item.votes[0].voter_name}): "{item.votes[0].note}"
+                            </Text>
+                          ) : null}
+
+                          <View style={{ flexDirection: 'row', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                            <TouchableOpacity
+                              disabled={votingHazard}
+                              style={{
+                                flex: 1,
+                                backgroundColor: '#DC2626',
+                                paddingVertical: 10,
+                                borderRadius: 8,
+                                alignItems: 'center',
+                                borderWidth: myVote === 'CONFIRM_DANGER' ? 2 : 0,
+                                borderColor: '#0F172A',
+                              }}
+                              onPress={() => handleRescuerHazardVote(item.id, 'CONFIRM_DANGER', 'Đội cứu hộ xác nhận tại hiện trường: Đường đang ngập sâu / không thể đi qua.')}
+                            >
+                              <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
+                                {myVote === 'CONFIRM_DANGER' ? '✓ ' : ''}🔴 Đang ngập/Chặn
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              disabled={votingHazard}
+                              style={{
+                                flex: 1,
+                                backgroundColor: '#D97706',
+                                paddingVertical: 10,
+                                borderRadius: 8,
+                                alignItems: 'center',
+                                borderWidth: myVote === 'RECEDING' ? 2 : 0,
+                                borderColor: '#0F172A',
+                              }}
+                              onPress={() => handleRescuerHazardVote(item.id, 'RECEDING', 'Đội cứu hộ cập nhật: Nước đang rút nhưng mặt đường vẫn còn ngập nhẹ.')}
+                            >
+                              <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
+                                {myVote === 'RECEDING' ? '✓ ' : ''}🟡 Nước đang rút
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              disabled={votingHazard}
+                              style={{
+                                flex: 1,
+                                backgroundColor: '#16A34A',
+                                paddingVertical: 10,
+                                borderRadius: 8,
+                                alignItems: 'center',
+                                borderWidth: myVote === 'CLEARED' ? 2 : 0,
+                                borderColor: '#0F172A',
+                              }}
+                              onPress={() => handleRescuerHazardVote(item.id, 'CLEARED', 'Đội cứu hộ xác nhận: Đường đã thông hoàn toàn, mở khóa dẫn đường.')}
+                            >
+                              <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
+                                {myVote === 'CLEARED' ? '✓ ' : ''}🟢 Đường đã thông
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
+
+                          <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                            <TouchableOpacity
+                              style={{
+                                flex: 1,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 5,
+                                paddingVertical: 9,
+                                borderRadius: 8,
+                                backgroundColor: '#EFF6FF',
+                                borderWidth: 1,
+                                borderColor: '#BFDBFE',
+                              }}
+                              onPress={() => {
+                                const reportId = item.id;
+                                setSelectedItem(null);
+                                navigation.navigate('CommunityVerifyScreen', { reportId });
+                              }}
+                            >
+                              <Ionicons name="images-outline" size={14} color="#1D4ED8" />
+                              <Text style={{ fontSize: 12, fontWeight: '700', color: '#1D4ED8' }}>Chi tiết & Ảnh</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              disabled={votingHazard}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 4,
+                                paddingHorizontal: 12,
+                                paddingVertical: 9,
+                                borderRadius: 8,
+                                backgroundColor: '#F1F5F9',
+                                borderWidth: 1,
+                                borderColor: '#CBD5E1',
+                              }}
+                              onPress={() => handleRescuerHazardVote(item.id, 'HIDE')}
+                            >
+                              <Ionicons name="eye-off-outline" size={14} color="#475569" />
+                              <Text style={{ fontSize: 12, fontWeight: '700', color: '#475569' }}>Ẩn điểm</Text>
+                            </TouchableOpacity>
+                          </View>
                         </View>
-                      </View>
-                    )}
+                      );
+                    })()}
 
                     {type === 'zone' && (
                       <View style={styles.detailDataBox}>
@@ -1024,7 +1222,7 @@ const styles = StyleSheet.create({
   rescuerPin: { width: 32, height: 32, borderRadius: 16, backgroundColor: RCOLORS.bgBlue, borderWidth: 2, borderColor: '#FFF', alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
 
   // Top-left map pills
-  topLeftPills: { position: 'absolute', top: 12, left: 12, flexDirection: 'row', gap: 8, zIndex: 10 },
+  topLeftPills: { position: 'absolute', top: 12, left: 12, right: 12, flexDirection: 'row', flexWrap: 'wrap', gap: 8, zIndex: 10 },
   mapPillBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.94)', paddingHorizontal: 11, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: '#E2E8F0', ...RSHADOWS.card },
   mapPillBtnActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
   mapPillText: { fontSize: 12, fontWeight: '700', color: RCOLORS.bgNavy },
@@ -1039,6 +1237,7 @@ const styles = StyleSheet.create({
   legendTitle: { fontSize: 10, fontWeight: '800', color: '#CBD5E1', letterSpacing: 0.5 },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   legendDot: { width: 10, height: 10, borderRadius: 5 },
+  legendMiniPin: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#DC2626', alignItems: 'center', justifyContent: 'center' },
   legendLabel: { fontSize: 11, color: '#E2E8F0', fontWeight: '500' },
 
   // Bottom Command Bar

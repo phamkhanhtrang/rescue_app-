@@ -59,6 +59,8 @@ import ResourceDeclareScreen from '../screens/rescuer/resources/ResourceDeclareS
 import RescuerOfflineScreen from '../screens/rescuer/offline/RescuerOfflineScreen';
 import RescuerProfileScreen from '../screens/rescuer/profile/RescuerProfileScreen';
 import RescuerProfileEdit from '../screens/rescuer/profile/RescuerProfileEdit';
+import CommunityVerifyScreen from '../screens/citizen/alerts/CommunityVerifyScreen';
+import FieldReportScreen from '../screens/citizen/alerts/FieldReportScreen';
 
 // ── Theme ─────────────────────────────────────────────────────────────────
 import { RCOLORS, RFONTS, RSPACING } from '../constants/rescuer/theme';
@@ -302,6 +304,21 @@ const RescuerStack = () => (
       component={RescuerProfileEdit}
       options={{
         animation: 'slide_from_right',
+      }}
+    />
+    <RootStack.Screen
+      name="CommunityVerifyScreen"
+      component={CommunityVerifyScreen}
+      options={{
+        animation: 'slide_from_right',
+      }}
+    />
+    <RootStack.Screen
+      name="FieldReportScreen"
+      component={FieldReportScreen}
+      options={{
+        animation: 'slide_from_bottom',
+        presentation: 'modal',
       }}
     />
 

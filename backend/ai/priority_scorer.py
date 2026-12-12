@@ -102,9 +102,10 @@ def _f_rescuer_deficit(needed: int, assigned: int) -> float:
 
 
 def _is_medical(sos) -> bool:
-    kind = (sos.emergency_type or '').casefold()
-    return ('medical' in kind or 'y tế' in kind
-            or 'MEDICAL' in ((sos.ai_analysis or {}).get('needs') or []))
+    from .taxonomy import model_needs_to_canonical, normalize_need
+    if normalize_need(sos.emergency_type) == 'MEDICAL':
+        return True
+    return 'MEDICAL' in model_needs_to_canonical((sos.ai_analysis or {}).get('needs') or [])
 
 
 def _f_vulnerable(sos_list) -> float:

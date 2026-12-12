@@ -610,6 +610,34 @@ def min_distance_to_road_segment(lat, lng, road_geometry=None, fallback_lat=None
     return min(haversine_distance(t_lat, t_lng, p[0], p[1]) for p in pts)
 
 
+def snap_point_to_nearest_road(lat, lng, max_snap_meters=250):
+    """
+    Bắt tọa độ 1 điểm (GPS trong nhà / chạm lệch) vào đúng tim đường gần nhất qua OSRM /nearest.
+    """
+    if lat is None or lng is None:
+        return {"lat": lat, "lng": lng, "road_name": ""}
+    s_lat, s_lng = float(lat), float(lng)
+    for base_url in OSRM_SERVERS:
+        url = f"{base_url.rstrip('/')}/nearest/v1/driving/{s_lng:.6f},{s_lat:.6f}?number=1"
+        try:
+            resp = requests.get(url, timeout=2.5)
+            if resp.status_code == 200:
+                wps = resp.json().get("waypoints", [])
+                if wps:
+                    loc0 = wps[0].get("location", [s_lng, s_lat])
+                    cand_lng, cand_lat = float(loc0[0]), float(loc0[1])
+                    if haversine_distance(s_lat, s_lng, cand_lat, cand_lng) <= max_snap_meters:
+                        return {
+                            "lat": round(cand_lat, 6),
+                            "lng": round(cand_lng, 6),
+                            "road_name": (wps[0].get("name") or "").strip(),
+                        }
+                    break
+        except Exception:
+            continue
+    return {"lat": s_lat, "lng": s_lng, "road_name": ""}
+
+
 def extract_road_segment(start_lat=None, start_lng=None, end_lat=None, end_lng=None, road_query=None):
     """
     Trích xuất hình học đoạn đường thực tế (Polyline [[lat, lng], ...]) tự động:

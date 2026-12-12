@@ -21,13 +21,6 @@ import { useAuth } from '../../../context/AuthContext';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 const VEHICLES = ['Xe tải', 'Thuyền', 'Cano', 'Khác'];
-const TYPES = [
-  { code: 'RESCUE', label: 'Cứu hộ' },
-  { code: 'FOOD', label: 'Thực phẩm' },
-  { code: 'MEDICAL', label: 'Y tế' },
-  { code: 'LOGISTICS', label: 'Hậu cần' },
-  { code: 'COMMAND', label: 'Chỉ huy' },
-];
 const SUPPLIES = [
   { id: 'water', label: 'Nước uống', unit: 'thùng', initial: 0 },
   { id: 'medicine', label: 'Thuốc men', unit: 'hộp', initial: 0 },
@@ -38,7 +31,6 @@ const SUPPLIES = [
 
 const ResourceDeclareScreen = ({ navigation }) => {
   const [selectedVehicle, setSelectedVehicle] = useState('Xe tải');
-  const [selectedTypes, setSelectedTypes] = useState([]);
   const [supplies, setSupplies] = useState(
     SUPPLIES.reduce((acc, s) => ({ ...acc, [s.id]: s.initial }), {})
   );
@@ -70,7 +62,6 @@ const ResourceDeclareScreen = ({ navigation }) => {
           setSelectedVehicle(r.vehicle_type || 'Xe tải');
           setVehicleCount(r.vehicle_count || 0);
           setNumberStaff(r.number_staff || 1);
-          setSelectedTypes(r.specialties || []);
           setSupplies((prev) => ({ ...prev, ...r.supplies }));
           setAvailable(r.is_available);
         }
@@ -99,11 +90,6 @@ const ResourceDeclareScreen = ({ navigation }) => {
     })();
   }, []);
 
-  const toggleType = (t) =>
-    setSelectedTypes(prev =>
-      prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]
-    );
-
   const adjustQty = (id, delta) =>
     setSupplies(prev => ({ ...prev, [id]: Math.max(0, (prev[id] || 0) + delta) }));
 
@@ -124,7 +110,6 @@ const ResourceDeclareScreen = ({ navigation }) => {
         vehicle_type: selectedVehicle,
         vehicle_count: vehicleCount,
         number_staff: numberStaff,
-        specialties: selectedTypes,
         supplies,
         is_available: available,
       };
@@ -200,27 +185,8 @@ const ResourceDeclareScreen = ({ navigation }) => {
           </View>
         </View>
 
-        {/* ── 02. Chuyên môn ─────────────────────────────────────────── */}
-        <SectionLabel index="02" label="CHUYÊN MÔN CỦA ĐỘI" />
-        <View style={styles.typeList}>
-          {TYPES.map(t => {
-            const sel = selectedTypes.includes(t.code);
-            return (
-              <TouchableOpacity
-                disabled={resourceState?.reserved}
-                key={t.code}
-                style={[styles.typeRow, sel && styles.typeRowActive]}
-                onPress={() => toggleType(t.code)}
-              >
-                <Text style={[styles.typeText, sel && styles.typeTextActive]}>{t.label}</Text>
-                {sel && <Text style={styles.typeCheck}>✓</Text>}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* ── 03. Thành viên ─────────────────────────────────────────────────── */}
-        <SectionLabel index="03" label="SỐ LƯỢNG THÀNH VIÊN TRONG NHÓM" />
+        {/* ── 02. Thành viên ─────────────────────────────────────────────────── */}
+        <SectionLabel index="02" label="SỐ LƯỢNG THÀNH VIÊN TRONG NHÓM" />
         <View style={styles.staffCard}>
           <View style={styles.staffInfo}>
             <MaterialCommunityIcons name="account-group-outline" size={24} color="#666" />
@@ -248,8 +214,8 @@ const ResourceDeclareScreen = ({ navigation }) => {
           </View>
         </View>
 
-        {/* ── 04. Hàng hóa ─────────────────────────────────────────────────── */}
-        <SectionLabel index="04" label="HÀNG HÓA VÀ TIẾP TẾ" />
+        {/* ── 03. Hàng hóa ─────────────────────────────────────────────────── */}
+        <SectionLabel index="03" label="HÀNG HÓA VÀ TIẾP TẾ" />
         <View style={styles.supplyList}>
           {SUPPLIES.map(item => (
             <View style={styles.supplyRow} key={item.id}>

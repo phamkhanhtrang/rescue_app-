@@ -25,7 +25,7 @@ import {
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import useLiveRefresh from '../../../hooks/useLiveRefresh';
-import { activeAlerts, isEmergencyAlert } from '../../../services/alertPolicy';
+import { activeAlerts, isEmergencyAlert, isSystemNotification } from '../../../services/alertPolicy';
 import { useAuth } from '../../../context/AuthContext';
 
 const timeAgo = (dateStr) => {
@@ -40,7 +40,7 @@ const timeAgo = (dateStr) => {
 const RescuerAlertsScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
 
-  const [urgentAlerts, setUrgentAlerts] = useState([]);
+  const [officialAlerts, setOfficialAlerts] = useState([]);
   const [systemAlerts, setSystemAlerts] = useState([]);
   const [teamRequests, setTeamRequests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -57,8 +57,8 @@ const RescuerAlertsScreen = ({ navigation }) => {
       ]);
       if (!isCurrent()) return;
       const filteredAlerts = activeAlerts(alertResult.status === 'fulfilled' ? alertResult.value.results || [] : []);
-      setUrgentAlerts(filteredAlerts.filter(isEmergencyAlert));
-      setSystemAlerts(filteredAlerts.filter(a => !isEmergencyAlert(a)));
+      setOfficialAlerts(filteredAlerts.filter(a => !isSystemNotification(a)));
+      setSystemAlerts(filteredAlerts.filter(isSystemNotification));
       const allRequests = missionResult.status === 'fulfilled' ? missionResult.value.results || [] : [];
       setTeamRequests(allRequests.filter(r => r.status === 'OPEN' && r.rescuer !== userInfo?.id));
       setError([alertResult, missionResult].filter(r => r.status === 'rejected').map(r => r.reason?.message || 'Không tải được dữ liệu.').join('\n'));
@@ -135,8 +135,8 @@ const RescuerAlertsScreen = ({ navigation }) => {
               size={16}
               color={activeTab === 'URGENT' ? '#FFF' : RCOLORS.primary}
             />
-            <Text style={[styles.segmentText, activeTab === 'URGENT' && styles.segmentTextActive]}>
-              Khẩn cấp ({urgentAlerts.length})
+            <Text style={[styles.segmentText, activeTab === 'URGENT' && styles.segmentTextActive]} numberOfLines={1}>
+              Cảnh báo ({officialAlerts.length})
             </Text>
           </TouchableOpacity>
 
@@ -203,28 +203,32 @@ const RescuerAlertsScreen = ({ navigation }) => {
           </TouchableOpacity>
         )}
 
-        {/* ─── 2. TAB: CẢNH BÁO KHẨN CẤP ──────────────────────────────── */}
+        {/* ─── 2. TAB: CẢNH BÁO & CHỈ ĐẠO ──────────────────────────────── */}
         {activeTab === 'URGENT' && (
           <>
             <View style={styles.sectionHeader}>
               <MaterialCommunityIcons name="alert-octagon-outline" size={20} color={RCOLORS.primary} />
-              <Text style={styles.sectionTitle}>TIN BÁO KHẨN TỪ BAN CHỈ HUY</Text>
+              <Text style={styles.sectionTitle}>CẢNH BÁO & CHỈ ĐẠO TỪ BAN CHỈ HUY</Text>
             </View>
 
-            {urgentAlerts.length === 0 ? (
+            {officialAlerts.length === 0 ? (
               <View style={styles.emptyCard}>
                 <MaterialCommunityIcons name="shield-check" size={48} color={RCOLORS.statusGreen} />
-                <Text style={styles.emptyTitle}>Tất cả khu vực an toàn</Text>
-                <Text style={styles.emptyText}>Hiện không có cảnh báo khẩn cấp nào từ Ban Chỉ Huy.</Text>
+                <Text style={styles.emptyTitle}>Chưa có cảnh báo & chỉ đạo</Text>
+                <Text style={styles.emptyText}>Hiện không có cảnh báo khẩn cấp hay thông báo chỉ đạo nào từ Ban Chỉ Huy.</Text>
               </View>
-            ) : urgentAlerts
+            ) : officialAlerts
               .filter(a => !a.title?.includes('1112122323') && !a.title?.includes('OANTOAN'))
-              .map(alertItem => (
-                <View key={alertItem.id} style={styles.urgentCard}>
+              .map(alertItem => {
+                const emergency = isEmergencyAlert(alertItem);
+                return (
+                <View key={alertItem.id} style={[styles.urgentCard, !emergency && styles.directiveCard]}>
                   <View style={styles.urgentHeader}>
                     <View style={styles.badgeRow}>
-                      <View style={styles.alertTag}>
-                        <Text style={styles.alertTagText}>KHẨN CẤP</Text>
+                      <View style={[styles.alertTag, !emergency && styles.directiveTag]}>
+                        <Text style={[styles.alertTagText, !emergency && styles.directiveTagText]}>
+                          {emergency ? 'KHẨN CẤP' : 'CHỈ ĐẠO'}
+                        </Text>
                       </View>
                       <View style={styles.zoneTag}>
                         <Text style={styles.zoneTagText}>{alertItem.zone_name || 'Toàn địa bàn'}</Text>
@@ -241,7 +245,7 @@ const RescuerAlertsScreen = ({ navigation }) => {
                       {alertItem.is_read ? '✓ Đã ghi nhận' : '● Tin mới chưa xem'}
                     </Text>
                     <TouchableOpacity
-                      style={styles.urgentAction}
+                      style={[styles.urgentAction, !emergency && styles.directiveAction]}
                       onPress={() => navigation.navigate('AlertDetail', { alertId: alertItem.id })}
                     >
                       <Text style={styles.urgentActionText}>XEM CHI TIẾT</Text>
@@ -249,7 +253,8 @@ const RescuerAlertsScreen = ({ navigation }) => {
                     </TouchableOpacity>
                   </View>
                 </View>
-              ))}
+                );
+              })}
           </>
         )}
 
@@ -326,14 +331,14 @@ const RescuerAlertsScreen = ({ navigation }) => {
           <>
             <View style={styles.sectionHeader}>
               <MaterialCommunityIcons name="information-outline" size={20} color={RCOLORS.textSecondary} />
-              <Text style={styles.sectionTitle}>THÔNG BÁO TỪ HỆ THỐNG</Text>
+              <Text style={styles.sectionTitle}>THÔNG BÁO HỆ THỐNG & HOẠT ĐỘNG</Text>
             </View>
 
             {systemAlerts.length === 0 ? (
               <View style={styles.emptyCard}>
                 <MaterialCommunityIcons name="bell-sleep-outline" size={48} color={RCOLORS.textHint} />
                 <Text style={styles.emptyTitle}>Không có tin mới</Text>
-                <Text style={styles.emptyText}>Hiện chưa có thông báo kỹ thuật hoặc điều phối từ hệ thống.</Text>
+                <Text style={styles.emptyText}>Hiện chưa có thông báo tự động về phân công vùng, nhiệm vụ hay hệ thống.</Text>
               </View>
             ) : systemAlerts.map(sa => (
               <TouchableOpacity
@@ -392,12 +397,15 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
   sectionTitle: { fontSize: 11, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5 },
 
-  // Urgent Card
+  // Urgent / Directive Card
   urgentCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 10, borderLeftWidth: 4, borderLeftColor: RCOLORS.primary, ...RSHADOWS.card },
+  directiveCard: { borderLeftColor: RCOLORS.bgBlue },
   urgentHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   badgeRow: { flexDirection: 'row', gap: 6, alignItems: 'center' },
   alertTag: { backgroundColor: '#FDEAEA', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
   alertTagText: { color: RCOLORS.primary, fontSize: 10, fontWeight: '800' },
+  directiveTag: { backgroundColor: '#E0F2FE' },
+  directiveTagText: { color: RCOLORS.bgBlue },
   zoneTag: { backgroundColor: '#F1F5F9', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
   zoneTagText: { color: RCOLORS.textSecondary, fontSize: 10, fontWeight: '600' },
   urgentTime: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
@@ -406,6 +414,7 @@ const styles = StyleSheet.create({
   urgentFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   readStatusText: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
   urgentAction: { backgroundColor: RCOLORS.primary, paddingHorizontal: 12, paddingVertical: 7, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  directiveAction: { backgroundColor: RCOLORS.bgBlue },
   urgentActionText: { color: '#FFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
 
   // Request Card

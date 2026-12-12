@@ -80,18 +80,58 @@ def _f_distance(rescuer_lat: float, rescuer_lng: float,
     return score, f"Khoảng cách {km} km"
 
 
-def _f_specialty(specialty: str, incident_type: str) -> tuple[float, str]:
-    """Điểm khớp chuyên môn [0, 1] và chuỗi mô tả."""
+def _zone_canonical_needs(zone) -> list[str]:
+    """Tổng hợp nhu cầu chuẩn từ incident_type và các SOS đang mở trong Zone (bao gồm Model A)."""
+    from .taxonomy import model_needs_to_canonical, normalize_need
+
+    needs = []
+    cached = getattr(zone, '_cached_canonical_needs', None)
+    if cached is not None:
+        return cached
+
+    inc = normalize_need(getattr(zone, 'incident_type', '') or '')
+    if inc:
+        needs.append(inc)
+
+    try:
+        open_sos = zone.sos_signals.filter(
+            status__in=['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS']
+        ).exclude(verification_status='INCORRECT').only('emergency_type', 'ai_analysis')
+        for s in open_sos:
+            e = normalize_need(s.emergency_type)
+            if e and e not in needs:
+                needs.append(e)
+            for ai_need in model_needs_to_canonical((s.ai_analysis or {}).get('needs') or []):
+                if ai_need not in needs:
+                    needs.append(ai_need)
+    except Exception:
+        pass
+
+    zone._cached_canonical_needs = needs
+    return needs
+
+
+def _f_specialty(specialty: str, incident_type: str, zone=None) -> tuple[float, str]:
+    """Điểm khớp chuyên môn [0, 1] và chuỗi mô tả (hỗ trợ cả mã chuẩn lẫn từ khóa cũ)."""
     if not specialty:
         return 0.3, "Chưa có thông tin chuyên môn"
 
-    mapping = SPECIALTY_MATCH.get(specialty, {})
-    incident_lower = (incident_type or '').lower()
+    from .taxonomy import normalize_need, score_specialty_for_needs
 
-    best_score = mapping.get('mặc định', 0.3)
-    for keyword, score in mapping.items():
-        if keyword != 'mặc định' and keyword in incident_lower:
-            if score > best_score:
+    canonical_needs = _zone_canonical_needs(zone) if zone is not None else []
+    if not canonical_needs and incident_type:
+        inc = normalize_need(incident_type)
+        if inc:
+            canonical_needs = [inc]
+
+    if canonical_needs:
+        best_score = score_specialty_for_needs(specialty, canonical_needs)
+    else:
+        mapping = SPECIALTY_MATCH.get(specialty, {})
+        incident_lower = (incident_type or '').lower()
+        best_score = mapping.get('mặc định', 0.3)
+        for keyword, score in mapping.items():
+            if keyword != 'mặc định' and keyword in incident_lower and score > best_score:
                 best_score = score
 
     specialty_label = {
@@ -151,7 +191,7 @@ def _compute_match_score(rescuer, zone, active_missions: int) -> tuple[float, li
 
     # 2. Chuyên môn
     specialty = profile.specialty if profile else None
-    s_score, s_reason = _f_specialty(specialty, zone.incident_type)
+    s_score, s_reason = _f_specialty(specialty, zone.incident_type, zone=zone)
     reasons.append(s_reason)
 
     # 3. Ưu tiên Zone

@@ -52,7 +52,7 @@ const C = {
   greenGlow:    'rgba(67,160,71,0.2)',
 };
 
-const SPECIALTY_LABELS = { SEARCH_RESCUE: 'Tìm kiếm & cứu nạn', MEDICAL: 'Y tế', LOGISTICS: 'Hậu cần', COMMAND: 'Chỉ huy' };
+const SPECIALTY_LABELS = { SEARCH_RESCUE: 'Tìm kiếm & cứu nạn', MEDICAL: 'Y tế & Sơ cứu', LOGISTICS: 'Hậu cần & Tiếp tế' };
 const SPECIALTIES = Object.keys(SPECIALTY_LABELS);
 const PROVINCES   = ['Hà Nội', 'TP. Hồ Chí Minh', 'Đà Nẵng', 'Cần Thơ', 'Quảng Ngãi', 'Khác'];
 const TOTAL_STEPS = 3;

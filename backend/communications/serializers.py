@@ -21,6 +21,7 @@ class AlertSerializer(serializers.ModelSerializer):
     location_lat = serializers.SerializerMethodField()
     location_lng = serializers.SerializerMethodField()
     is_read = serializers.BooleanField(read_only=True, default=False)
+    is_personal = serializers.SerializerMethodField()
     delivery_status = serializers.SerializerMethodField()
     source_article = serializers.SerializerMethodField()
 
@@ -33,7 +34,7 @@ class AlertSerializer(serializers.ModelSerializer):
             'is_active', 'created_at',
             'vote_count', 'votes',
             'source_article',
-            'message_type', 'audience', 'expires_at', 'publication', 'published_at', 'is_read', 'delivery_status',
+            'message_type', 'audience', 'expires_at', 'publication', 'published_at', 'is_read', 'is_personal', 'delivery_status',
         ]
         read_only_fields = ['id', 'created_at', 'publication', 'published_at']
 
@@ -85,6 +86,9 @@ class AlertSerializer(serializers.ModelSerializer):
             'unknown': sum(d.status == 'UNKNOWN' for d in deliveries),
         }
 
+    def get_is_personal(self, obj):
+        return obj.recipient_user_id is not None
+
     def get_vote_count(self, obj):
         return obj.votes.count()
 
@@ -120,8 +124,11 @@ class AlertListSerializer(AlertSerializer):
             'id', 'zone_name', 'title', 'category','description',
             'severity', 'source', 'is_active', 'created_at', 'vote_count',
             'location_lat', 'location_lng',
-            'zone', 'message_type', 'audience', 'expires_at', 'publication', 'published_at', 'is_read', 'delivery_status',
+            'zone', 'message_type', 'audience', 'expires_at', 'publication', 'published_at', 'is_read', 'is_personal', 'delivery_status',
         ]
+
+    def get_is_personal(self, obj):
+        return obj.recipient_user_id is not None
 
     def get_vote_count(self, obj):
         return obj.votes.count()

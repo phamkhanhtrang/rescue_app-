@@ -205,7 +205,6 @@ const RescuerProfileEdit = ({ navigation }) => {
               SEARCH_RESCUE: 'Tìm kiếm & cứu nạn',
               MEDICAL: 'Y tế & Sơ cứu',
               LOGISTICS: 'Hậu cần & Tiếp tế',
-              COMMAND: 'Chỉ huy & Điều phối',
             }).map(([key, label]) => {
               const active = specialty === key;
               return (

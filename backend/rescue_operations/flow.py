@@ -1,5 +1,6 @@
 """SOS intake and tracking. A signed, unlisted capability protects guest requests."""
 import math
+import re
 import uuid
 from decimal import Decimal
 from django.core import signing
@@ -240,8 +241,9 @@ def serialize(sos, viewer=None, show_fake_warning=None):
     can_see_warning = bool(show_fake_warning) if show_fake_warning is not None else bool(viewer and operator(viewer))
     result = dict(SOSSignalSerializer(sos, context={'show_fake_warning': can_see_warning}).data)
     result.update({k: getattr(sos, k) for k in [
-        'contact_name', 'contact_phone', 'address', 'location_source', 'verification_status', 'updated_at',
-        'supplies_needed', 'supplies_delivered', 'ai_analysis']})
+        'contact_name', 'contact_phone', 'address', 'location_source',
+        'verification_status', 'trust_score', 'trust_tier', 'verification_method',
+        'updated_at', 'supplies_needed', 'supplies_delivered', 'ai_analysis']})
     result['events'] = list(sos.events.values('id', 'kind', 'message', 'created_at'))
     m = sos.assigned_mission
     result['mission_status'] = m.status if m else None
@@ -374,16 +376,48 @@ class IntakeThrottle(AnonRateThrottle):
     rate = '20/hour'
 
 
+VN_PHONE_RE = re.compile(r'^(0|\+?84)(3|5|7|8|9)\d{8}$')
+
+
 class Intake(serializers.Serializer):
     contact_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
-    phone = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
+    phone = serializers.CharField(
+        max_length=30,
+        required=True,
+        allow_blank=False,
+        error_messages={'required': 'Vui lòng nhập số điện thoại liên hệ.', 'blank': 'Vui lòng nhập số điện thoại liên hệ.'},
+    )
     address = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
     location_lat = serializers.DecimalField(max_digits=10, decimal_places=7, min_value=-90, max_value=90)
     location_lng = serializers.DecimalField(max_digits=10, decimal_places=7, min_value=-180, max_value=180)
     location_source = serializers.ChoiceField(choices=['GPS', 'MAP', 'ADDRESS'], default='GPS')
-    emergency_type = serializers.ChoiceField(choices=['RESCUE', 'MEDICAL', 'FOOD', 'FIRE', 'OTHER'])
+    emergency_type = serializers.ChoiceField(choices=['RESCUE', 'MEDICAL', 'FOOD', 'SUPPLY', 'OTHER'])
     people_count = serializers.IntegerField(min_value=1, max_value=10000)
-    note = serializers.CharField(max_length=4000, required=False, allow_blank=True, default='')
+    note = serializers.CharField(
+        max_length=4000,
+        required=True,
+        allow_blank=False,
+        error_messages={
+            'required': 'Vui lòng nhập ghi chú mô tả tình huống.',
+            'blank': 'Vui lòng nhập ghi chú mô tả tình huống.',
+        },
+    )
+
+    def validate_note(self, value):
+        cleaned = str(value or '').strip()
+        if len(cleaned) < 10:
+            raise serializers.ValidationError('Ghi chú mô tả tình huống phải có tối thiểu 10 ký tự.')
+        return cleaned
+
+    def validate_phone(self, value):
+        cleaned = re.sub(r'[\s.\-()]', '', str(value or ''))
+        if not VN_PHONE_RE.match(cleaned):
+            raise serializers.ValidationError('Số điện thoại không đúng định dạng Việt Nam (ví dụ: 0912345678).')
+        if cleaned.startswith('+84'):
+            return '0' + cleaned[3:]
+        if cleaned.startswith('84') and len(cleaned) == 11:
+            return '0' + cleaned[2:]
+        return cleaned
 
 
 @api_view(['GET'])
@@ -492,6 +526,7 @@ def detail(request, pk):
                     raise ValidationError('Trạng thái xác minh không hợp lệ.')
                 previous = sos.verification_status
                 sos.verification_status = target
+                sos.verification_method = 'ADMIN'
                 if target == 'INCORRECT':
                     marked_fake_now = previous != 'INCORRECT'
                     mission = sos.assigned_mission
@@ -528,6 +563,24 @@ def detail(request, pk):
         else:
             raise ValidationError('Hành động không hợp lệ.')
         sos.save()
+        if action == 'request_info' and sos.citizen_id:
+            from communications.notify import notify_user
+            notify_user(
+                sos.citizen,
+                'Yêu cầu bổ sung thông tin SOS',
+                f'Điều phối viên cần thêm thông tin cho yêu cầu SOS của bạn: {note}',
+                category='sos_status',
+                severity='WARNING',
+            )
+        elif action == 'verify' and target == 'VERIFIED' and sos.citizen_id:
+            from communications.notify import notify_user
+            notify_user(
+                sos.citizen,
+                'Yêu cầu SOS đã được xác minh',
+                f'Yêu cầu SOS của bạn đã được điều phối viên xác minh. {note}'.strip(),
+                category='sos_status',
+                severity='LOW',
+            )
         enforcement = _handle_fake_sos_escalation(sos, request.user, note) if action == 'verify' and locals().get('marked_fake_now') else None
         recount(recount_zone_id or sos.zone_id)
         if action == 'update':

@@ -7,7 +7,14 @@ from .views import _auto_expire_stale_reports
 
 class RoadVoteUpgradeTests(TestCase):
     def setUp(self):
-        self.client = Client()
+        from rest_framework.test import APIClient
+        from accounts.models import User
+        self.client = APIClient()
+        self.citizen = User.objects.create_user(username='vote-citizen-1', phone='0900000101', role='CITIZEN', full_name='Nguyễn Văn A')
+        self.citizen2 = User.objects.create_user(username='vote-citizen-2', phone='0900000102', role='CITIZEN', full_name='Trần Thị B')
+        self.citizen3 = User.objects.create_user(username='vote-citizen-3', phone='0900000103', role='CITIZEN', full_name='Lê Văn C')
+        self.citizen4 = User.objects.create_user(username='vote-citizen-4', phone='0900000104', role='CITIZEN', full_name='Phạm Thị D')
+        self.admin = User.objects.create_user(username='vote-admin', phone='0900000199', role='ADMIN', full_name='Admin Test')
 
     def test_preview_road_segment_api(self):
         # Test preview road endpoint with lat/lng
@@ -19,27 +26,71 @@ class RoadVoteUpgradeTests(TestCase):
         self.assertIn('center_lat', data)
         self.assertIn('center_lng', data)
 
-    def test_field_report_create_auto_road_and_ttl(self):
-        # Create a report with single GPS coordinate and address
-        payload = {
-            'reporter_name': 'Nguyễn Văn A',
-            'voter_id': 'dev_test_citizen_1',
+        # Test preview road with start and end coordinates
+        resp2 = self.client.get('/rescue_operations/field-reports/preview-road/?lat=16.0678&lng=108.2208&end_lat=16.0695&end_lng=108.2225')
+        self.assertEqual(resp2.status_code, 200)
+        self.assertGreaterEqual(len(resp2.json()['road_geometry']), 2)
+
+    def test_create_and_vote_require_authentication(self):
+        rep = CrowdReport.objects.create(
+            reporter_name='Dân',
+            hazard_type='FLOOD',
+            location_lat=16.0678,
+            location_lng=108.2208,
+        )
+        resp_create = self.client.post('/rescue_operations/field-reports/create/', data={
+            'hazard_type': 'FLOOD',
+            'location_lat': 16.0678,
+            'location_lng': 108.2208,
+        })
+        self.assertEqual(resp_create.status_code, 401)
+
+        resp_vote = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
+            'verdict': 'CONFIRM_DANGER',
+        })
+        self.assertEqual(resp_vote.status_code, 401)
+
+    def test_field_report_create_point_vs_segment_and_ttl(self):
+        self.client.force_authenticate(user=self.citizen)
+        # 1. POINT mode: only 1 marker point, no road_geometry
+        payload_point = {
+            'report_scope': 'POINT',
             'hazard_type': 'FLOOD',
             'water_level_cm': 50,
+            'passability': 'HIGH_CLEARANCE_ONLY',
             'location_lat': 16.0678,
             'location_lng': 108.2208,
             'address': 'Đường Hàm Nghi, Đà Nẵng',
             'description': 'Đoạn ngập sâu ngang gối',
         }
-        resp = self.client.post('/rescue_operations/field-reports/create/', data=payload)
+        resp = self.client.post('/rescue_operations/field-reports/create/', data=payload_point)
         self.assertEqual(resp.status_code, 201)
         data = resp.json()
         self.assertEqual(data['status'], 'PENDING')
+        self.assertEqual(data['report_scope'], 'POINT')
+        self.assertEqual(data['passability'], 'HIGH_CLEARANCE_ONLY')
+        self.assertEqual(data['road_geometry'], [])
+        self.assertIsNone(data['end_lat'])
         self.assertFalse(data['is_hidden'])
         self.assertIsNotNone(data['expires_at'])
-        self.assertIsNotNone(data['remaining_minutes'])
         self.assertGreater(data['remaining_minutes'], 0)
-        self.assertGreaterEqual(len(data['road_geometry']), 2)
+
+        # 2. SEGMENT mode: start and end coordinates -> road_geometry populated
+        self.client.force_authenticate(user=self.citizen2)
+        payload_seg = {
+            'report_scope': 'SEGMENT',
+            'hazard_type': 'ROAD_BLOCKED',
+            'location_lat': 16.0544,
+            'location_lng': 108.2022,
+            'end_lat': 16.0560,
+            'end_lng': 108.2040,
+            'address': 'Đường Nguyễn Văn Linh, Đà Nẵng',
+        }
+        resp_seg = self.client.post('/rescue_operations/field-reports/create/', data=payload_seg)
+        self.assertEqual(resp_seg.status_code, 201)
+        seg_data = resp_seg.json()
+        self.assertEqual(seg_data['report_scope'], 'SEGMENT')
+        self.assertGreaterEqual(len(seg_data['road_geometry']), 2)
 
     def test_auto_expire_stale_reports(self):
         # Create a PENDING report that expired 4 hours ago
@@ -72,10 +123,10 @@ class RoadVoteUpgradeTests(TestCase):
             expires_at=timezone.now() + timedelta(hours=5),
         )
 
+        self.client.force_authenticate(user=self.admin)
         # Admin sends HIDE
         resp_hide = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
             'verdict': 'HIDE',
-            'voter_role': 'ADMIN',
         })
         self.assertEqual(resp_hide.status_code, 200)
         rep.refresh_from_db()
@@ -90,14 +141,12 @@ class RoadVoteUpgradeTests(TestCase):
         # Admin sends UNHIDE
         resp_unhide = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
             'verdict': 'UNHIDE',
-            'voter_role': 'ADMIN',
         })
         self.assertEqual(resp_unhide.status_code, 200)
         rep.refresh_from_db()
         self.assertFalse(rep.is_hidden)
 
-    def test_vote_deduplication_and_majority_logic(self):
-        # Create a report with 3 danger votes
+    def test_single_vote_per_account_with_status_change_and_majority(self):
         rep = CrowdReport.objects.create(
             reporter_name='Dân 1',
             hazard_type='FLOOD',
@@ -108,25 +157,81 @@ class RoadVoteUpgradeTests(TestCase):
             is_hidden=False,
             expires_at=timezone.now() + timedelta(hours=6),
         )
-        # 3 different citizens vote danger
-        for i in range(1, 4):
-            self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
+        # 3 different citizens vote CONFIRM_DANGER
+        for u in (self.citizen, self.citizen2, self.citizen3):
+            self.client.force_authenticate(user=u)
+            r = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
                 'verdict': 'CONFIRM_DANGER',
-                'voter_name': f'Dân {i}',
-                'voter_id': f'dev_citizen_{i}',
             })
-        rep.refresh_from_db()
-        self.assertEqual(rep.status, 'VERIFIED')
+            self.assertEqual(r.status_code, 201)
 
-        # 1 single citizen voting CLEARED should NOT flip 3 danger votes to CLEARED
+        # Duplicate same verdict by citizen -> 409 Conflict
+        self.client.force_authenticate(user=self.citizen)
+        dup_resp = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
+            'verdict': 'CONFIRM_DANGER',
+        })
+        self.assertEqual(dup_resp.status_code, 409)
+
+        # Changing verdict by citizen (CONFIRM_DANGER -> RECEDING) -> 200 OK, still 1 active vote for citizen
+        chg_resp = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
+            'verdict': 'RECEDING',
+        })
+        self.assertEqual(chg_resp.status_code, 200)
+        self.assertTrue(chg_resp.json()['updated_vote'])
+        self.assertEqual(chg_resp.json()['total_votes'], 3)
+        self.assertEqual(chg_resp.json()['my_active_vote'], 'RECEDING')
+
+        # 1 single citizen4 voting CLEARED should NOT flip majority danger votes to CLEARED
+        self.client.force_authenticate(user=self.citizen4)
         self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={
             'verdict': 'CLEARED',
-            'voter_name': 'Dân 99',
-            'voter_id': 'dev_citizen_99',
         })
         rep.refresh_from_db()
-        # 3 danger votes > 1 cleared vote -> should remain VERIFIED or not abruptly CLEARED
         self.assertNotEqual(rep.status, 'CLEARED')
+
+    def test_vote_anti_spam_cooldown_direction_lock_and_max_changes(self):
+        rep = CrowdReport.objects.create(
+            reporter_name='Dân 1',
+            hazard_type='FLOOD',
+            location_lat=16.0678,
+            location_lng=108.2208,
+            status='VERIFIED',
+            is_verified=True,
+            is_hidden=False,
+            expires_at=timezone.now() + timedelta(hours=6),
+        )
+        self.client.force_authenticate(user=self.citizen)
+        r1 = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={'verdict': 'CONFIRM_DANGER'})
+        self.assertEqual(r1.status_code, 201)
+
+        # Backdate vote by 3 minutes (past 2-min grace window, inside 5-min cooldown)
+        v1 = CrowdReportVote.objects.get(report=rep, user=self.citizen, is_active_vote=True)
+        CrowdReportVote.objects.filter(pk=v1.pk).update(voted_at=timezone.now() - timedelta(minutes=3))
+
+        # Direction lock: cannot flip CONFIRM_DANGER -> FALSE_REPORT after 2 min -> 400
+        r_flip = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={'verdict': 'FALSE_REPORT'})
+        self.assertEqual(r_flip.status_code, 400)
+
+        # Cooldown: cannot change CONFIRM_DANGER -> RECEDING at 3 min -> 429
+        r_cool = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={'verdict': 'RECEDING'})
+        self.assertEqual(r_cool.status_code, 429)
+
+        # Backdate vote by 6 minutes (past 5-min cooldown) -> 1st change allowed
+        CrowdReportVote.objects.filter(pk=v1.pk).update(voted_at=timezone.now() - timedelta(minutes=6))
+        r_chg1 = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={'verdict': 'RECEDING'})
+        self.assertEqual(r_chg1.status_code, 200)
+
+        # Backdate 2nd vote by 6 minutes -> 2nd change allowed
+        v2 = CrowdReportVote.objects.get(report=rep, user=self.citizen, is_active_vote=True)
+        CrowdReportVote.objects.filter(pk=v2.pk).update(voted_at=timezone.now() - timedelta(minutes=6))
+        r_chg2 = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={'verdict': 'CLEARED'})
+        self.assertEqual(r_chg2.status_code, 200)
+
+        # 3rd change -> blocked with 429 (max 2 changes per wave)
+        v3 = CrowdReportVote.objects.get(report=rep, user=self.citizen, is_active_vote=True)
+        CrowdReportVote.objects.filter(pk=v3.pk).update(voted_at=timezone.now() - timedelta(minutes=6))
+        r_chg3 = self.client.post(f'/rescue_operations/field-reports/{rep.id}/vote/', data={'verdict': 'RECEDING'})
+        self.assertEqual(r_chg3.status_code, 429)
 
 
 def _ble_sos_hex(sos_id, people=4, elderly=True, injury=True, severity=3, lat=16.0544, lng=108.2022, minutes=0):

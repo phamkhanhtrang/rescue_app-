@@ -38,7 +38,7 @@ def build(task):
     cells = [markdown(f'''
     # Model {name}: {'nhận diện yêu cầu và phân loại nhu cầu' if task == 'a' else 'trích xuất thông tin tiếng Việt'}
 
-    **Chỉ cần notebook này và `data_model_{task}.xlsx`.** Toàn bộ code nằm trong các ô bên dưới.
+    **Chỉ cần notebook này và `data_model_{task}.csv` (hoặc `.xlsx`).** Toàn bộ code nằm trong các ô bên dưới.
     Không chạy file 00, không upload ZIP code, không cần notebook xuất model riêng.
 
     {'Đầu vào: câu tiếng Việt. Đầu ra: `is_request`, điểm yêu cầu và nhiều nhãn `RESCUE`, `MEDICAL`, `EVACUATION`, `SUPPLY`. Kiến trúc: PhoBERT + hai đầu sigmoid; fine-tune cả encoder và hai đầu.' if task == 'a' else 'Đầu vào: câu tiếng Việt. Đầu ra: các cụm `LOCATION`, `PEOPLE_COUNT`, `VULNERABLE_GROUP`, `RESOURCE`, cùng vị trí ký tự trong câu. Kiến trúc: PhoBERT + đầu phân loại 9 nhãn BIO; fine-tune cả encoder và đầu BIO.'}
@@ -89,7 +89,7 @@ def build(task):
     Các ô số chỉ nhận số, không nhập biểu thức `if ... else ...`. Notebook giữ đúng giá trị bạn điền.
 
     `RUN_NAME` trống sẽ tự tạo tên mới. `PARENT_MODEL` là đường dẫn tới thư mục **model_{task}** có `metadata.json`, không phải ZIP.
-    `UPLOAD_EXCEL=True` để chọn file từ máy. Lần sau đã lưu trên Drive thì đặt False; muốn dùng Excel vừa sửa thì bật lại True.
+    `UPLOAD_DATA=True` để chọn file CSV từ máy. Lần sau đã lưu trên Drive thì đặt False; muốn dùng CSV vừa sửa thì bật lại True.
     Nếu Drive báo `mount failed`, thử `REMOUNT_DRIVE=True` và chạy lại ô này, hoàn tất hộp thoại cấp quyền.
     Nếu vẫn thất bại, lưu notebook rồi chọn Runtime → Disconnect and delete runtime, kết nối lại GPU và chạy từ bước 1.
     Thao tác xóa runtime làm mất file tạm trong /content; file đã lưu trên Google Drive vẫn được giữ.
@@ -122,9 +122,9 @@ def build(task):
     SEED = 42 #@param {{type:"integer"}}
     RUN_NAME = '' #@param {{type:"string"}}
     PARENT_MODEL = '' #@param {{type:"string"}}
-    UPLOAD_EXCEL = True #@param {{type:"boolean"}}
+    UPLOAD_DATA = True #@param {{type:"boolean"}}
     EVALUATION_DOMAIN = 'synthetic' #@param ["synthetic", "real_vietnamese"]
-    EXCEL = WORK / 'data_model_{task}.xlsx'
+    DATA_FILE = WORK / 'data_model_{task}.csv'
     resolved_name = RUN_NAME.strip() or ('model_{task}_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
     if Path(resolved_name).name != resolved_name or resolved_name in {{'.', '..'}}:
         raise ValueError('RUN_NAME chỉ là tên, không chứa đường dẫn.')
@@ -138,42 +138,47 @@ def build(task):
         PARENT = WORK / PARENT
     if TRAIN_MODE == 'new' and PARENT_MODEL.strip():
         raise ValueError('Bạn đã điền model cha. Chuyển TRAIN_MODE=continue hoặc xóa PARENT_MODEL.')
-    print('Dữ liệu:', EXCEL, '\\nRun mới:', RUN, '\\nModel cha:', PARENT)
+    print('Dữ liệu:', DATA_FILE, '\\nRun mới:', RUN, '\\nModel cha:', PARENT)
     ''', 'Cấu hình model ' + name)]
     cells += [markdown(f'''
-    ## 3. Nạp file Excel của model {name}
+    ## 3. Nạp file dữ liệu CSV của model {name}
 
-    Chọn **`data_model_{task}.xlsx`**. File được lưu trên Drive để dùng lần sau.
-    Nếu cập nhật Excel, bản cũ được giữ trong thư mục `data_history` trên Drive; bản dữ liệu của mỗi lần train cũng nằm trong run đó.
+    Chọn **`data_model_{task}.csv`** (cũng hỗ trợ `.xlsx` nếu cần). File được lưu trên Drive để dùng lần sau.
+    Nếu cập nhật dữ liệu, bản cũ được giữ trong thư mục `data_history` trên Drive; bản dữ liệu của mỗi lần train cũng nằm trong run đó.
     ''')]
     cells += [code('''
     import shutil
-    if UPLOAD_EXCEL:
+    if UPLOAD_DATA:
         uploaded = files.upload()
-        if len(uploaded) != 1 or not next(iter(uploaded)).lower().endswith('.xlsx'):
-            raise ValueError('Chọn đúng một file .xlsx của model này.')
+        if len(uploaded) != 1:
+            raise ValueError('Chọn đúng một file .csv (hoặc .xlsx) của model này.')
+        uploaded_name = next(iter(uploaded))
+        suffix = Path(uploaded_name).suffix.lower()
+        if suffix not in {'.csv', '.xlsx'}:
+            raise ValueError('Chỉ hỗ trợ file .csv hoặc .xlsx.')
+        DATA_FILE = DATA_FILE.with_suffix(suffix)
         payload = next(iter(uploaded.values()))
-        if EXCEL.exists() and EXCEL.read_bytes() != payload:
-            backup = WORK / 'data_history' / (EXCEL.stem + '_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.xlsx')
+        if DATA_FILE.exists() and DATA_FILE.read_bytes() != payload:
+            backup = WORK / 'data_history' / (DATA_FILE.stem + '_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f') + suffix)
             backup.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(EXCEL, backup)
-        EXCEL.write_bytes(payload)
-    if not EXCEL.is_file():
-        raise FileNotFoundError('Chưa có Excel trên Drive. Bật UPLOAD_EXCEL=True ở bước 2 và chạy lại bước 3.')
-    print('Đã nạp:', EXCEL)
+            shutil.copy2(DATA_FILE, backup)
+        DATA_FILE.write_bytes(payload)
+    if not DATA_FILE.is_file():
+        raise FileNotFoundError('Chưa có file dữ liệu trên Drive. Bật UPLOAD_DATA=True ở bước 2 và chạy lại bước 3.')
+    print('Đã nạp:', DATA_FILE)
     ''')]
     cells += [markdown('''
     ## 4. Đọc và kiểm tra nhãn
 
-    Ô dưới định nghĩa cách đọc Excel và chống rò rỉ dữ liệu. Bạn chỉ cần chạy, không cần chỉnh.
-    Có lỗi sẽ báo tên sheet, dòng và nguyên nhân trước khi tải model/train.
+    Ô dưới định nghĩa cách đọc CSV/Excel và chống rò rỉ dữ liệu. Bạn chỉ cần chạy, không cần chỉnh.
+    Có lỗi sẽ báo dòng và nguyên nhân trước khi tải model/train.
     ''')]
     # Include only data definitions actually consumed in this workflow.
     cells += [code(embedded('data.py', '\ndef validate_row(')), code(embedded('excel_data.py'))]
     cells += [code('''
     import pandas as pd
     from IPython.display import display
-    SPLITS = load_excel_data(EXCEL, TASK, EVALUATION_DOMAIN)
+    SPLITS = load_training_data(DATA_FILE, TASK, EVALUATION_DOMAIN)
     display(pd.DataFrame([{'Tập': k, 'Số mẫu': len(v)} for k, v in SPLITS.items()]))
     display(pd.DataFrame(SPLITS['train'][:5])[['id', 'text', 'is_request', 'needs'] if TASK == 'a' else ['id', 'text', 'entities']])
     print('Đánh giá trên:', EVALUATION_DOMAIN)
@@ -197,7 +202,7 @@ def build(task):
     Chỉ Validation được dùng để chọn checkpoint. Trong chế độ học tiếp, model cha vẫn là ứng viên nếu train thêm không cải thiện Validation.
     ''')]
     cells += [code(embedded('notebook_runtime.py')), code('''
-    session = NotebookRun(TASK, SPLITS, EXCEL, RUN, parent=PARENT,
+    session = NotebookRun(TASK, SPLITS, DATA_FILE, RUN, parent=PARENT,
         epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LEARNING_RATE, seed=SEED,
         evaluation_domain=EVALUATION_DOMAIN)
     session.prepare()
@@ -241,6 +246,58 @@ def build(task):
     plt.show()
     history = pd.DataFrame([{'Epoch': h['epoch'], 'Loss': h['loss'], 'Validation F1': h['validation']['selection_score']} for h in session.history])
     display(history)
+
+    if len(history) > 0:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.8))
+        ax1.plot(history['Epoch'], history['Loss'], marker='o', color='#d9534f', linewidth=2)
+        ax1.set_title('Training Loss theo Epoch')
+        ax1.set_xlabel('Epoch')
+        ax1.set_ylabel('Loss')
+        ax1.grid(True, linestyle='--', alpha=0.4)
+
+        ax2.plot(history['Epoch'], history['Validation F1'], marker='s', color='#0275d8', linewidth=2)
+        ax2.axvline(session.saved['best_epoch'], color='#5cb85c', linestyle='--', label=f"Best epoch = {session.saved['best_epoch']}")
+        ax2.set_title('Validation F1 theo Epoch')
+        ax2.set_xlabel('Epoch')
+        ax2.set_ylabel('F1 (0–1)')
+        ax2.set_ylim(0, 1.05)
+        ax2.legend()
+        ax2.grid(True, linestyle='--', alpha=0.4)
+        plt.tight_layout()
+        plt.savefig(RUN / 'learning_curve.png', dpi=160, bbox_inches='tight')
+        plt.show()
+
+    detail_rows = []
+    if TASK == 'a':
+        req_rep = session.after['request']
+        detail_rows.append({'Nhãn': 'Yêu cầu cứu trợ (is_request=1)', 'Precision': req_rep['1']['precision'],
+                            'Recall': req_rep['1']['recall'], 'F1': req_rep['1']['f1-score'], 'Số mẫu': int(req_rep['1']['support'])})
+        detail_rows.append({'Nhãn': 'Không phải yêu cầu (is_request=0)', 'Precision': req_rep['0']['precision'],
+                            'Recall': req_rep['0']['recall'], 'F1': req_rep['0']['f1-score'], 'Số mẫu': int(req_rep['0']['support'])})
+        for key, title in [(n, n) for n in NEEDS] + [('macro avg', 'Needs Macro Avg'), ('micro avg', 'Needs Micro Avg')]:
+            r = session.after['needs'][key]
+            detail_rows.append({'Nhãn': title, 'Precision': r['precision'], 'Recall': r['recall'],
+                                'F1': r['f1-score'], 'Số mẫu': int(r['support'])})
+        print(f"Accuracy nhận diện yêu cầu (is_request): {req_rep['accuracy']:.4f}")
+    else:
+        for key, title in [(e, e) for e in ENTITIES] + [('micro', 'Micro Avg (tất cả thực thể)')]:
+            r = session.after[key]
+            detail_rows.append({'Nhãn': title, 'Precision': r['precision'], 'Recall': r['recall'],
+                                'F1': r['f1'], 'Số mẫu': int(r['gold_count'])})
+    detail_df = pd.DataFrame(detail_rows).set_index('Nhãn')
+    detail_df.to_csv(RUN / 'detailed_metrics.csv', encoding='utf-8-sig')
+    display(detail_df.style.format({'Precision': '{:.4f}', 'Recall': '{:.4f}', 'F1': '{:.4f}', 'Số mẫu': '{:d}'}))
+
+    import time
+    sample_texts = [item['row']['text'] for item in list(session.loaders['test'].dataset)[:30]]
+    if sample_texts:
+        _ = session.predict(sample_texts[0])  # warm-up
+        t0 = time.perf_counter()
+        for sample_text in sample_texts:
+            session.predict(sample_text)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        avg_ms = elapsed_ms / len(sample_texts)
+        print(f'Tốc độ suy luận trung bình ({session.device.type}): {avg_ms:.2f} ms/câu ({1000.0 / avg_ms:.1f} câu/giây) trên {len(sample_texts)} câu Test.')
     ''')]
     cells += [markdown(f'''
     ### Ma trận nhầm lẫn và các câu dự đoán sai

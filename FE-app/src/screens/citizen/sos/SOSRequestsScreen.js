@@ -39,8 +39,25 @@ const STATUS_COLOR = {
   ACKNOWLEDGED: '#1565C0',
   IN_PROGRESS: '#0288D1',
   RESOLVED: '#43A047',
-  CANCELLED: '#757575',
+  CANCELLED: '#64748B',
+  REJECTED: '#C62828',
 };
+
+const EMERGENCY_LABEL = {
+  RESCUE: '🚨 Cứu hộ / Sơ tán',
+  EVACUATION: '🚨 Cứu hộ / Sơ tán',
+  MEDICAL: '🏥 Y tế / Cấp cứu',
+  FOOD: '🍽️ Lương thực / Tiếp tế',
+  SUPPLY: '🍽️ Lương thực / Tiếp tế',
+  FIRE: '🔥 Hỏa hoạn',
+  OTHER: '… Khác',
+};
+
+const isSystemRejected = (item) =>
+  item?.verification_status === 'INCORRECT' || item?.trust_tier === 'AUTO_REJECTED';
+
+const isCancelledOrRejected = (item) =>
+  item?.status === 'CANCELLED' || isSystemRejected(item);
 
 export default function SOSRequestsScreen({ navigation }) {
   const { userInfo } = useAuth();
@@ -48,7 +65,7 @@ export default function SOSRequestsScreen({ navigation }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filterTab, setFilterTab] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'RESOLVED'
+  const [filterTab, setFilterTab] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'RESOLVED' | 'CANCELLED'
 
   const load = useCallback(async () => {
     setError('');
@@ -131,8 +148,9 @@ export default function SOSRequestsScreen({ navigation }) {
   );
 
   const filteredItems = items.filter(item => {
-    if (filterTab === 'ACTIVE') return !['RESOLVED', 'CANCELLED'].includes(item.status);
-    if (filterTab === 'RESOLVED') return ['RESOLVED', 'CANCELLED'].includes(item.status);
+    if (filterTab === 'ACTIVE') return !isCancelledOrRejected(item) && item.status !== 'RESOLVED';
+    if (filterTab === 'RESOLVED') return item.status === 'RESOLVED' && !isSystemRejected(item);
+    if (filterTab === 'CANCELLED') return isCancelledOrRejected(item);
     return true;
   });
 
@@ -170,7 +188,11 @@ export default function SOSRequestsScreen({ navigation }) {
         </Text>
 
         {/* Filter Tabs */}
-        <View style={styles.tabRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabRow}
+        >
           <TouchableOpacity
             style={[styles.tabBtn, filterTab === 'ALL' && styles.tabBtnActive]}
             onPress={() => setFilterTab('ALL')}
@@ -185,7 +207,7 @@ export default function SOSRequestsScreen({ navigation }) {
             onPress={() => setFilterTab('ACTIVE')}
           >
             <Text style={[styles.tabText, filterTab === 'ACTIVE' && styles.tabTextActive]}>
-              Đang xử lý ({items.filter(i => !['RESOLVED', 'CANCELLED'].includes(i.status)).length})
+              Đang xử lý ({items.filter(i => !isCancelledOrRejected(i) && i.status !== 'RESOLVED').length})
             </Text>
           </TouchableOpacity>
 
@@ -194,10 +216,19 @@ export default function SOSRequestsScreen({ navigation }) {
             onPress={() => setFilterTab('RESOLVED')}
           >
             <Text style={[styles.tabText, filterTab === 'RESOLVED' && styles.tabTextActive]}>
-              Hoàn thành ({items.filter(i => ['RESOLVED', 'CANCELLED'].includes(i.status)).length})
+              Hoàn thành ({items.filter(i => i.status === 'RESOLVED' && !isSystemRejected(i)).length})
             </Text>
           </TouchableOpacity>
-        </View>
+
+          <TouchableOpacity
+            style={[styles.tabBtn, filterTab === 'CANCELLED' && styles.tabBtnActive]}
+            onPress={() => setFilterTab('CANCELLED')}
+          >
+            <Text style={[styles.tabText, filterTab === 'CANCELLED' && styles.tabTextActive]}>
+              Đã / Bị hủy ({items.filter(i => isCancelledOrRejected(i)).length})
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
 
         {!!error && (
           <TouchableOpacity style={styles.errorCard} onPress={load}>
@@ -221,7 +252,13 @@ export default function SOSRequestsScreen({ navigation }) {
         )}
 
         {filteredItems.map(item => {
-          const color = STATUS_COLOR[item.status] || STATUS_COLOR.PENDING;
+          const rejected = isSystemRejected(item);
+          const color = rejected ? STATUS_COLOR.REJECTED : (STATUS_COLOR[item.status] || STATUS_COLOR.PENDING);
+          const statusLabel = rejected
+            ? 'BỊ HỦY'
+            : (item.status === 'CANCELLED' ? 'ĐÃ HỦY' : (STATUS[item.status] || 'SOS ĐÃ GỬI'));
+          const emergencyLabel = EMERGENCY_LABEL[String(item.emergency_type || '').toUpperCase()] || item.emergency_type || 'Yêu cầu cứu trợ khẩn cấp';
+          const shortCode = item.id ? `#${String(item.id).slice(0, 8).toUpperCase()}` : '';
           return (
             <TouchableOpacity
               key={item.id}
@@ -232,16 +269,21 @@ export default function SOSRequestsScreen({ navigation }) {
               <View style={[styles.cardStripe, { backgroundColor: color }]} />
               <View style={styles.cardBody}>
                 <View style={styles.cardHeader}>
-                  <View style={[styles.statusBadge, { backgroundColor: `${color}18` }]}>
-                    <View style={[styles.badgeDot, { backgroundColor: color }]} />
-                    <Text style={[styles.badgeText, { color }]}>{STATUS[item.status] || 'SOS ĐÃ GỬI'}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <View style={[styles.statusBadge, { backgroundColor: `${color}18` }]}>
+                      <View style={[styles.badgeDot, { backgroundColor: color }]} />
+                      <Text style={[styles.badgeText, { color }]}>{statusLabel}</Text>
+                    </View>
+                    {!!shortCode && (
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569' }}>{shortCode}</Text>
+                    )}
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={COLORS.textHint} />
                 </View>
 
                 <View style={styles.titleRow}>
                   <Text style={styles.requestTitle} numberOfLines={2}>
-                    {item.emergency_type || 'Yêu cầu cứu trợ khẩn cấp'}
+                    {emergencyLabel}
                   </Text>
                   <View style={styles.timeInline}>
                     <Ionicons name="time-outline" size={13} color={COLORS.textHint} />
@@ -338,10 +380,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 4,
     gap: 4,
+    minWidth: '100%',
   },
   tabBtn: {
-    flex: 1,
     paddingVertical: 8,
+    paddingHorizontal: 12,
     alignItems: 'center',
     borderRadius: 8,
   },

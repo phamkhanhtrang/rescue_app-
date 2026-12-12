@@ -28,6 +28,14 @@ test('explicit type wins over legacy category; rescue directive is retained', ()
   assert.equal(rows[0].id, 1);
 });
 
+test('isSystemNotification separates personal/activity alerts from official broadcasts', () => {
+  const policy = loadModule('src/services/alertPolicy.js');
+  assert.equal(policy.isSystemNotification({ is_personal: true, message_type: 'EMERGENCY' }), true);
+  assert.equal(policy.isSystemNotification({ is_personal: false, category: 'sos_status' }), true);
+  assert.equal(policy.isSystemNotification({ is_personal: false, category: 'system', source: 'SYSTEM' }), false);
+  assert.equal(policy.isSystemNotification({ is_personal: false, message_type: 'EMERGENCY', category: 'emergency' }), false);
+});
+
 function setupRefresh(load) {
   let focus, onState, tick, cleared = false, removed = false;
   const AppState = { currentState: 'active', addEventListener: (_, callback) => {

@@ -37,8 +37,9 @@ def process_new_sos(sos_id=None) -> None:
 
 
 def analyze_note_and_rescore(sos_id) -> None:
-    """Đọc ghi chú bằng Model A/B rồi chấm lại Zone chứa SOS nếu có thông tin mới."""
+    """Đọc ghi chú bằng Model A/B, chấm lại Zone chứa SOS và chạy xác minh bán tự động."""
     from .sos_note_analysis import analyze_sos_note
+    from .sos_verification import evaluate_sos
     from rescue_operations.models import SOSSignal
     from . import priority_scorer
 
@@ -48,6 +49,11 @@ def analyze_note_and_rescore(sos_id) -> None:
         zone_id = SOSSignal.objects.filter(pk=sos_id).values_list('zone_id', flat=True).first()
         if zone_id:
             priority_scorer.run_priority_scoring(zone_ids=[str(zone_id)])
+
+    try:
+        evaluate_sos(sos_id)
+    except Exception:
+        logger.exception('[AI Pipeline] Lỗi khi xác minh bán tự động SOS %s', sos_id)
 
 
 def schedule_new_sos(sos_id=None) -> None:

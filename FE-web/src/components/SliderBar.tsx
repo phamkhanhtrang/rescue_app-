@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -8,15 +9,17 @@ import {
   Bell,
   FileText,
   AlertTriangle,
+  ShieldAlert,
   LogOut,
 } from "lucide-react";
 
-import { apiClient, clearSession } from "../services/api";
+import { api, apiClient, clearSession } from "../services/api";
 
 const menuItems = [
   { name: "Trang chủ", path: "/dashboard", icon: LayoutDashboard },
   { name: "Bản đồ", path: "/map", icon: Map },
   { name: "Tất cả SOS", path: "/sos", icon: AlertTriangle },
+  { name: "Cần xác minh", path: "/sos?verify=NEED_REVIEW", icon: ShieldAlert },
   { name: "Khu vực", path: "/rescue-zone-management", icon: MapPinned },
   { name: "Đội cứu hộ", path: "/follow-the-rescue-team", icon: Users },
   { name: "AI Tìm tin", path: "/ai-crawler", icon: FileText },
@@ -28,6 +31,27 @@ const menuItems = [
 export default function SliderBar() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [needReviewCount, setNeedReviewCount] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    const loadCount = async () => {
+      try {
+        const res = await api.sos.getAll({ need_review: 1, include_images: 0, limit: 1 });
+        if (active && typeof res.data?.count === "number") {
+          setNeedReviewCount(res.data.count);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    loadCount();
+    const timer = setInterval(loadCount, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [location.pathname]);
 
   const handleLogout = async () => {
     const refresh = localStorage.getItem("refresh_token");
@@ -61,9 +85,15 @@ export default function SliderBar() {
       {/* Navigation */}
       <nav className="flex flex-col gap-0.5 px-3 flex-1 overflow-y-auto">
         {menuItems.map((item) => {
-          const isActive =
-            location.pathname === item.path ||
-            (item.path !== "/" && location.pathname.startsWith(item.path + "/"));
+          const currentFull = location.pathname + location.search;
+          const isNeedReviewMenu = item.path === "/sos?verify=NEED_REVIEW";
+          const isSosAllMenu = item.path === "/sos";
+          const isActive = isNeedReviewMenu
+            ? currentFull.includes("verify=NEED_REVIEW")
+            : isSosAllMenu
+            ? location.pathname === "/sos" && !currentFull.includes("verify=NEED_REVIEW")
+            : location.pathname === item.path ||
+              (item.path !== "/" && location.pathname.startsWith(item.path + "/"));
           const Icon = item.icon;
 
           return (
@@ -77,7 +107,12 @@ export default function SliderBar() {
               }`}
             >
               <Icon size={18} className="shrink-0" />
-              <span className="text-sm font-medium truncate">{item.name}</span>
+              <span className="text-sm font-medium truncate flex-1">{item.name}</span>
+              {isNeedReviewMenu && needReviewCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500 text-white">
+                  {needReviewCount}
+                </span>
+              )}
             </button>
           );
         })}

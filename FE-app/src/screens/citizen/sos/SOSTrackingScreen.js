@@ -40,6 +40,16 @@ const VERIFY_COLOR = {
   INCORRECT: '#C62828',
 };
 
+const EMERGENCY_LABEL = {
+  RESCUE: '🚨 Cứu hộ / Sơ tán',
+  EVACUATION: '🚨 Cứu hộ / Sơ tán',
+  MEDICAL: '🏥 Y tế / Cấp cứu',
+  FOOD: '🍽️ Lương thực / Tiếp tế',
+  SUPPLY: '🍽️ Lương thực / Tiếp tế',
+  FIRE: '🔥 Hỏa hoạn',
+  OTHER: '… Khác',
+};
+
 const parseSosNote = (data) => {
   const rawNote = String(data?.note || '').trim();
   let name = data?.contact_name || data?.citizen_name || '';
@@ -212,23 +222,70 @@ export default function SOSTrackingScreen({ navigation, route }) {
                 ]}
               />
               <View style={styles.statusBody}>
-                <View
-                  style={[
-                    styles.badge,
-                    { backgroundColor: `${VERIFY_COLOR[data.verification_status] || '#FB8C00'}18` },
-                  ]}
-                >
-                  <Text
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <View
                     style={[
-                      styles.badgeText,
-                      { color: VERIFY_COLOR[data.verification_status] || '#FB8C00' },
+                      styles.badge,
+                      { backgroundColor: `${VERIFY_COLOR[data.verification_status] || '#FB8C00'}18` },
                     ]}
                   >
-                    {VERIFY[data.verification_status] || 'Chưa xác minh'}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.badgeText,
+                        { color: VERIFY_COLOR[data.verification_status] || '#FB8C00' },
+                      ]}
+                    >
+                      {VERIFY[data.verification_status] || 'Chưa xác minh'}
+                      {data.verification_method === 'AUTO' && data.verification_status === 'VERIFIED' ? ' (Tự động)' : ''}
+                    </Text>
+                  </View>
+                  {!!data.emergency_type && (
+                    <View style={[styles.badge, { backgroundColor: '#F1F5F9' }]}>
+                      <Text style={[styles.badgeText, { color: '#334155' }]}>
+                        {EMERGENCY_LABEL[String(data.emergency_type).toUpperCase()] || data.emergency_type}
+                      </Text>
+                    </View>
+                  )}
                 </View>
 
-                <Text style={styles.statusTitle}>{status}</Text>
+                {data.verification_status === 'CHECKING' && (
+                  <View style={{ marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#FFF8E1', borderWidth: 1, borderColor: '#FFE082' }}>
+                    <Text style={{ color: '#E65100', fontWeight: '700', fontSize: 13, marginBottom: 4 }}>
+                      Yêu cầu đang được kiểm tra lại
+                    </Text>
+                    <Text style={{ color: '#BF360C', fontSize: 12, lineHeight: 18 }}>
+                      Thông tin hiện tại chưa đủ rõ hoặc cần đối chiếu thêm. Nếu đây là tình huống khẩn cấp, vui lòng cập nhật mô tả chi tiết bên dưới để được hỗ trợ nhanh hơn.
+                    </Text>
+                  </View>
+                )}
+
+                {data.verification_status === 'INCORRECT' && (() => {
+                  const flags = data.ai_analysis?.verification?.flags || [];
+                  const reasonText = flags.map(f => f.text).filter(Boolean).join(' ')
+                    || 'Thông tin gửi lên có dấu hiệu chưa hợp lệ hoặc là tin thử nghiệm.';
+                  return (
+                    <View style={{ marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#FFEBEE', borderWidth: 1, borderColor: '#FFCDD2' }}>
+                      <Text style={{ color: '#C62828', fontWeight: '700', fontSize: 13, marginBottom: 4 }}>
+                        Yêu cầu SOS không được chấp nhận
+                      </Text>
+                      <Text style={{ color: '#B71C1C', fontSize: 12, lineHeight: 18 }}>
+                        {reasonText}
+                      </Text>
+                      <TouchableOpacity
+                        style={{ marginTop: 8, backgroundColor: '#C62828', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignSelf: 'flex-start' }}
+                        onPress={() => navigation.replace('SOSScreen')}
+                      >
+                        <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 12 }}>Gửi lại SOS mới</Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })()}
+
+                <Text style={styles.statusTitle}>
+                  {data.status === 'CANCELLED' && data.verification_status === 'INCORRECT'
+                    ? 'Yêu cầu bị hủy (không hợp lệ)'
+                    : status}
+                </Text>
                 <Text style={styles.mutedText}>
                   Cập nhật: {new Date(data.updated_at || data.sent_at).toLocaleString('vi-VN')}
                 </Text>
@@ -236,7 +293,9 @@ export default function SOSTrackingScreen({ navigation, route }) {
                 <View style={styles.lineDivider} />
 
                 <Text style={styles.metaLabel}>MÃ THEO DÕI SOS</Text>
-                <Text selectable style={styles.metaValue}>{data.id}</Text>
+                <Text selectable style={styles.metaValue}>
+                  #{String(data.id || '').slice(0, 8).toUpperCase()}
+                </Text>
                 <Text style={styles.infoText}>👥 Số người cần trợ giúp: {data.people_count} người</Text>
                 {!!data.note && <Text style={styles.infoText}>📝 Ghi chú:</Text>}
 
@@ -325,7 +384,9 @@ export default function SOSTrackingScreen({ navigation, route }) {
                       <Text style={styles.eventTime}>
                         {new Date(e.created_at).toLocaleString('vi-VN')}
                       </Text>
-                      <Text style={styles.eventMessage}>{e.message}</Text>
+                      <Text style={styles.eventMessage}>
+                        {String(e.message || '').replace(/\s*\(Điểm[^)]*\/100\)/gi, '')}
+                      </Text>
                     </View>
                   </View>
                 ))}

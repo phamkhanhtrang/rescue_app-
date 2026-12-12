@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 /**
  * src/screens/citizen/map/MapScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
@@ -17,13 +17,15 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
   SafeAreaView, Dimensions, ActivityIndicator, Animated, ScrollView,
-  Modal, Linking
+  Modal, Linking, Image
 } from 'react-native';
 
 import MapView, { Marker, PROVIDER_GOOGLE, Circle, Callout, Polyline } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
+import { useAuth } from '../../../context/AuthContext';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
+import CustomModal from '../../../components/common/CustomModal';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
 
@@ -126,7 +128,8 @@ const BlinkingDot = ({ color }) => {
 };
 
 // ─── Main Component ───────────────────────────────────────────────────────────
-const MapScreen = ({ navigation }) => {
+const MapScreen = ({ navigation, route }) => {
+  const { userInfo, userToken } = useAuth();
   const [location, setLocation]               = useState(null);
   const [addressName, setAddressName]         = useState('Đang xác định vị trí...');
   const [zonesList, setZonesList]             = useState([]);
@@ -138,6 +141,75 @@ const MapScreen = ({ navigation }) => {
   const [loadingData, setLoadingData]         = useState(false);
   const [showTeamModal, setShowTeamModal]     = useState(false);
   const [selectedMission, setSelectedMission] = useState(null);
+  const [selectedReport, setSelectedReport]   = useState(null);
+  const [sheetTab, setSheetTab]               = useState('INFO'); // 'INFO' | 'LOG'
+  const [quickVoting, setQuickVoting]         = useState(false);
+  const [quickVoteMsg, setQuickVoteMsg]       = useState('');
+  const [modalConfig, setModalConfig]         = useState({
+    visible: false,
+    type: 'info',
+    title: '',
+    message: '',
+  });
+
+  const focusOnReport = useCallback((rep, customCoord = null) => {
+    if (!rep) return;
+    const lat = customCoord?.latitude ?? parseFloat(rep.location_lat);
+    const lng = customCoord?.longitude ?? parseFloat(rep.location_lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && mapRef.current) {
+      // Dịch tâm xuống nhẹ để icon nằm ở nửa trên màn hình, không bị Bottom Sheet che
+      mapRef.current.animateToRegion(
+        {
+          latitude: lat - 0.0012,
+          longitude: lng,
+          latitudeDelta: 0.0045,
+          longitudeDelta: 0.0045,
+        },
+        450
+      );
+    }
+    setSheetTab('INFO');
+    setQuickVoteMsg('');
+    setSelectedReport(rep);
+  }, []);
+
+  useEffect(() => {
+    const focusId = route?.params?.focusReportId;
+    const focusCoords = route?.params?.focusCoords;
+    if (!focusId) return;
+
+    if (focusCoords?.latitude && focusCoords?.longitude && mapRef.current) {
+      mapRef.current.animateToRegion(
+        {
+          latitude: focusCoords.latitude - 0.0012,
+          longitude: focusCoords.longitude,
+          latitudeDelta: 0.0045,
+          longitudeDelta: 0.0045,
+        },
+        450
+      );
+    }
+
+    const found = fieldReportsList.find((r) => String(r.id) === String(focusId));
+    if (found) {
+      focusOnReport(found, focusCoords);
+      navigation.setParams({ focusReportId: undefined, focusCoords: undefined });
+    } else {
+      API.fieldReports.getDetails(focusId)
+        .then((detail) => {
+          if (detail) {
+            setFieldReportsList((prev) =>
+              prev.some((r) => r.id === detail.id) ? prev : [detail, ...prev]
+            );
+            focusOnReport(detail, focusCoords);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          navigation.setParams({ focusReportId: undefined, focusCoords: undefined });
+        });
+    }
+  }, [route?.params?.focusReportId, fieldReportsList, focusOnReport, navigation]);
 
   // Map view custom options
   const [mapType, setMapType]                 = useState('standard'); // 'standard' | 'satellite'
@@ -251,8 +323,12 @@ const MapScreen = ({ navigation }) => {
   useEffect(() => {
     fetchMapData();
     const interval = setInterval(fetchMapData, 30000);
-    return () => clearInterval(interval);
-  }, [fetchMapData]);
+    const unsubscribeFocus = navigation?.addListener?.('focus', fetchMapData);
+    return () => {
+      clearInterval(interval);
+      if (typeof unsubscribeFocus === 'function') unsubscribeFocus();
+    };
+  }, [fetchMapData, navigation]);
 
   const mapRef = useRef(null);
 
@@ -350,8 +426,8 @@ const MapScreen = ({ navigation }) => {
               );
             })}
 
-            {/* ── Đoạn đường sự cố từ người dân (Polyline bám mặt đường + Pin tròn 28px) ── */}
-            {(filterType === 'ALL' || filterType === 'ALERTS') && fieldReportsList.map((rep, idx) => {
+            {/* ── Điểm / Đoạn đường sự cố từ người dân (1 điểm = chỉ icon, đoạn đường = tô màu + icon, kèm số vote) ── */}
+            {(filterType === 'ALL' || filterType === 'ALERTS') && fieldReportsList.map((rep) => {
               const rLat = parseFloat(rep.location_lat);
               const rLng = parseFloat(rep.location_lng);
               if (!rLat || !rLng || isNaN(rLat) || isNaN(rLng)) return null;
@@ -361,59 +437,66 @@ const MapScreen = ({ navigation }) => {
               const strokeCol = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
               const roadCoords =
                 Array.isArray(rep.road_geometry) && rep.road_geometry.length >= 2
-                  ? rep.road_geometry.map((pt) => ({
-                      latitude: parseFloat(pt[0]),
-                      longitude: parseFloat(pt[1]),
-                    }))
-                  : [
-                      { latitude: rLat - 0.00055, longitude: rLng - 0.00055 },
-                      { latitude: rLat, longitude: rLng },
-                      { latitude: rLat + 0.00055, longitude: rLng + 0.00055 },
-                    ];
-              const midPt = roadCoords[Math.floor(roadCoords.length / 2)] || { latitude: rLat, longitude: rLng };
-              const iconMap = {
-                FLOOD: '🌊',
-                FALLEN_TREE: '🌲',
-                LANDSLIDE: '⛰️',
-                POWER_LINE: '⚡',
-                ROAD_BLOCKED: '🚧',
-              };
+                  ? rep.road_geometry
+                      .map((pt) => ({
+                        latitude: parseFloat(Array.isArray(pt) ? pt[0] : pt.lat),
+                        longitude: parseFloat(Array.isArray(pt) ? pt[1] : pt.lng),
+                      }))
+                      .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
+                  : [];
+              const hasSegment = roadCoords.length >= 2;
+              const markerPt = hasSegment
+                ? roadCoords[Math.floor(roadCoords.length / 2)]
+                : { latitude: rLat, longitude: rLng };
+              const voteCount = rep.total_votes || rep.report_count || 1;
+              const openQuickSheet = () => focusOnReport(rep, markerPt);
 
               return (
                 <React.Fragment key={`field-rep-${rep.id}`}>
-                  <Polyline
-                    coordinates={roadCoords}
-                    strokeColor="#FFFFFF"
-                    strokeWidth={9}
-                  />
-                  <Polyline
-                    coordinates={roadCoords}
-                    strokeColor={strokeCol}
-                    strokeWidth={6}
-                    lineDashPattern={isReceding ? [8, 6] : isVer || isCleared ? undefined : [6, 6]}
-                    tappable
-                    onPress={() => navigation.navigate('CommunityVerifyScreen', { reportId: rep.id })}
-                  />
+                  {hasSegment && (
+                    <>
+                      <Polyline
+                        coordinates={roadCoords}
+                        strokeColor="#FFFFFF"
+                        strokeWidth={9}
+                      />
+                      <Polyline
+                        coordinates={roadCoords}
+                        strokeColor={strokeCol}
+                        strokeWidth={6}
+                        lineDashPattern={isReceding ? [8, 6] : isVer || isCleared ? undefined : [6, 6]}
+                        tappable
+                        onPress={openQuickSheet}
+                      />
+                    </>
+                  )}
                   <Marker
-                    coordinate={{ latitude: midPt.latitude, longitude: midPt.longitude }}
+                    key={`field-rep-marker-${rep.id}-${voteCount}-${rep.status}`}
+                    coordinate={markerPt}
                     anchor={{ x: 0.5, y: 0.5 }}
                     zIndex={5}
-                    onPress={() => navigation.navigate('CommunityVerifyScreen', { reportId: rep.id })}
+                    onPress={openQuickSheet}
                   >
-                    <View
-                      style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: 15,
-                        backgroundColor: strokeCol,
-                        borderWidth: 2,
-                        borderColor: isReceding ? '#FEF08A' : '#FFF',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        elevation: 4,
-                      }}
-                    >
-                      <Text style={{ fontSize: 13 }}>{isCleared ? '✅' : iconMap[rep.hazard_type] || '⚠️'}</Text>
+                    <View collapsable={false} pointerEvents="none" style={styles.reportPinWrap}>
+                      <View
+                        collapsable={false}
+                        style={[
+                          styles.reportPinCircle,
+                          {
+                            backgroundColor: strokeCol,
+                            borderColor: isReceding ? '#FEF08A' : '#FFFFFF',
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={isCleared ? 'checkmark' : 'warning'}
+                          size={13}
+                          color="#FFFFFF"
+                        />
+                      </View>
+                      <View collapsable={false} style={styles.voteCountBadge}>
+                        <Text style={styles.voteCountBadgeText}>{voteCount}</Text>
+                      </View>
                     </View>
                   </Marker>
                 </React.Fragment>
@@ -602,19 +685,31 @@ const MapScreen = ({ navigation }) => {
               </TouchableOpacity>
             </View>
             <View style={styles.legendRow}>
-              <View style={[styles.legendDot, { backgroundColor: '#B7131A' }]} />
+              <View style={[styles.legendMiniPin, { backgroundColor: '#B7131A' }]}>
+                <Text style={{ fontSize: 10 }}>🎯</Text>
+              </View>
               <Text style={styles.legendLabel}>Vùng cần cứu hộ (chưa có đội)</Text>
             </View>
             <View style={styles.legendRow}>
-              <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
+              <View style={[styles.legendMiniPin, { backgroundColor: '#F59E0B' }]}>
+                <Text style={{ fontSize: 10 }}>🚑</Text>
+              </View>
               <Text style={styles.legendLabel}>Đội cứu hộ đang tiếp cận</Text>
             </View>
             <View style={styles.legendRow}>
-              <Text style={styles.legendEmojiIcon}>🌊</Text>
-              <Text style={styles.legendLabel}>Điểm ngập / Sự cố đường sá</Text>
+              <View style={styles.legendMiniPin}>
+                <Ionicons name="warning" size={11} color="#FFFFFF" />
+              </View>
+              <Text style={styles.legendLabel}>Báo cáo tình hình (kèm số vote)</Text>
             </View>
             <View style={styles.legendRow}>
-              <Text style={styles.legendEmojiIcon}>🚑</Text>
+              <View style={[styles.legendMiniPin, { backgroundColor: '#16A34A' }]}>
+                <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+              </View>
+              <Text style={styles.legendLabel}>Đường đã thông</Text>
+            </View>
+            <View style={styles.legendRow}>
+              <Text style={styles.legendEmojiIcon}>🛟</Text>
               <Text style={styles.legendLabel}>Vị trí đội cứu hộ trực chiến</Text>
             </View>
           </View>
@@ -835,6 +930,308 @@ const MapScreen = ({ navigation }) => {
             </View>
           </TouchableOpacity>
         </Modal>
+
+        {/* ── Bottom Sheet Chi tiết Điểm ngập/Chặn (đồng bộ giao diện đội cứu hộ) ── */}
+        <Modal
+          visible={!!selectedReport}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setSelectedReport(null)}
+        >
+          <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
+            <TouchableOpacity
+              style={StyleSheet.absoluteFillObject}
+              activeOpacity={1}
+              onPress={() => setSelectedReport(null)}
+            />
+            <SafeAreaView style={{ maxHeight: '78%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden', paddingTop: 8 }}>
+              <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 4 }} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: '#0F172A' }}>
+                  Chi tiết trên bản đồ
+                </Text>
+                <TouchableOpacity style={{ padding: 4 }} onPress={() => setSelectedReport(null)}>
+                  <MaterialCommunityIcons name="close" size={24} color="#64748B" />
+                </TouchableOpacity>
+              </View>
+              {selectedReport && (() => {
+                const rep = selectedReport;
+                const isCleared = rep.status === 'CLEARED';
+                const isReceding = rep.status === 'RECEDING';
+                const isVer = rep.status === 'VERIFIED' || rep.is_verified;
+                const statusColor = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
+                const voteCount = rep.total_votes || rep.report_count || 1;
+                const myVote = rep.my_active_vote;
+                const passMap = {
+                  MOTORBIKE_OK: 'Xe máy qua được',
+                  HIGH_CLEARANCE_ONLY: 'Chỉ ô tô gầm cao',
+                  IMPASSABLE: 'Không thể đi qua',
+                };
+                const summary = rep.vote_summary || {};
+                const sumTotal = Math.max(
+                  1,
+                  (summary.confirm_count || 0) +
+                    (summary.receding_count || 0) +
+                    (summary.cleared_count || 0) +
+                    (summary.false_count || 0)
+                );
+                const votesList = Array.isArray(rep.votes) ? rep.votes : [];
+
+                const handleMapVote = async (verdict) => {
+                  if (!userToken && !userInfo) {
+                    setModalConfig({
+                      visible: true,
+                      type: 'warning',
+                      title: 'Cần đăng nhập',
+                      message: 'Vui lòng đăng nhập tài khoản để vote xác nhận.',
+                    });
+                    return;
+                  }
+                  if (myVote === verdict) {
+                    setModalConfig({
+                      visible: true,
+                      type: 'info',
+                      title: 'Đã chọn trạng thái này',
+                      message: 'Bạn đã vote trạng thái này rồi. Hãy chọn trạng thái khác nếu tình hình thay đổi.',
+                    });
+                    return;
+                  }
+                  try {
+                    setQuickVoting(true);
+                    setQuickVoteMsg('');
+                    const updated = await API.fieldReports.vote(rep.id, { verdict });
+                    setSelectedReport(updated);
+                    setFieldReportsList((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+                    const labelMap = {
+                      CONFIRM_DANGER: 'Đang ngập/Chặn',
+                      FALSE_REPORT: 'Báo sai',
+                      RECEDING: 'Nước đang rút',
+                      CLEARED: 'Đường đã thông',
+                    };
+                    setModalConfig({
+                      visible: true,
+                      type: 'success',
+                      title: '✓ Đã cập nhật hiện trường',
+                      message: updated.updated_vote
+                        ? `Đã cập nhật phiếu sang "${labelMap[verdict] || verdict}".`
+                        : `Đã ghi nhận "${labelMap[verdict] || verdict}" (${updated.status_display || updated.status}).`,
+                    });
+                  } catch (e) {
+                    setModalConfig({
+                      visible: true,
+                      type: 'error',
+                      title: 'Lỗi cập nhật',
+                      message: e?.message || 'Không thể gửi vote.',
+                    });
+                  } finally {
+                    setQuickVoting(false);
+                  }
+                };
+
+                const distLabel = formatDistanceLabel(
+                  location?.latitude,
+                  location?.longitude,
+                  rep.location_lat,
+                  rep.location_lng
+                );
+                const reportTitle = `${rep.hazard_display || 'Điểm cảnh báo'}${rep.water_level_cm > 0 ? ` (${rep.water_level_cm}cm)` : ''}`;
+
+                return (
+                  <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 18, paddingBottom: 30, gap: 14 }}>
+                    {/* Header đối tượng giống đội cứu hộ */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFF7ED', alignItems: 'center', justifyContent: 'center' }}>
+                        <MaterialCommunityIcons name="waves" size={24} color="#EA580C" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 16, fontWeight: '800', color: '#0F172A' }}>{reportTitle}</Text>
+                        <Text style={{ fontSize: 12, color: '#64748B', marginTop: 2 }}>
+                          {rep.status_display || rep.status} ({voteCount} xác nhận){distLabel ? ` · Cách ${distLabel}` : ''}
+                        </Text>
+                      </View>
+                      {distLabel ? (
+                        <View style={{ backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 }}>
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: '#1D4ED8' }}>{distLabel}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12, gap: 8, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                      <Text style={{ fontSize: 13, color: '#0F172A', lineHeight: 20 }}>
+                        📍 Vị trí: {rep.address || `${Number(rep.location_lat).toFixed(5)}, ${Number(rep.location_lng).toFixed(5)}`}
+                      </Text>
+                      {!!rep.passability && (
+                        <Text style={{ fontSize: 13, color: '#0F172A', lineHeight: 20 }}>
+                          🚗 Lưu thông: {passMap[rep.passability] || rep.passability}
+                        </Text>
+                      )}
+                      {!!rep.description && (
+                        <Text style={{ fontSize: 13, color: '#0F172A', lineHeight: 20 }}>
+                          📝 Mô tả: {rep.description}
+                        </Text>
+                      )}
+
+                      {/* Tổng hợp xác nhận cộng đồng */}
+                      <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#E2E8F0', gap: 5 }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: '#0F172A' }}>
+                            Tổng hợp xác nhận ({voteCount} lượt)
+                          </Text>
+                          {!!myVote && (
+                            <Text style={{ fontSize: 10, fontWeight: '700', color: '#0369A1' }}>
+                              Bạn đã chọn: {myVote === 'FALSE_REPORT' ? 'Báo sai' : myVote === 'CLEARED' ? 'Đã thông' : myVote === 'RECEDING' ? 'Nước rút' : 'Đang ngập'}
+                            </Text>
+                          )}
+                        </View>
+                        <View style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: '#E2E8F0' }}>
+                          {(summary.confirm_count || 0) > 0 && (
+                            <View style={{ flex: summary.confirm_count / sumTotal, backgroundColor: '#DC2626' }} />
+                          )}
+                          {(summary.receding_count || 0) > 0 && (
+                            <View style={{ flex: summary.receding_count / sumTotal, backgroundColor: '#D97706' }} />
+                          )}
+                          {(summary.cleared_count || 0) > 0 && (
+                            <View style={{ flex: summary.cleared_count / sumTotal, backgroundColor: '#16A34A' }} />
+                          )}
+                          {(summary.false_count || 0) > 0 && (
+                            <View style={{ flex: summary.false_count / sumTotal, backgroundColor: '#64748B' }} />
+                          )}
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#475569' }}>
+                          Ngập/Chặn: {summary.confirm_count || 0} · Nước rút: {summary.receding_count || 0} · Đã thông: {summary.cleared_count || 0} · Báo sai: {summary.false_count || 0}
+                        </Text>
+                      </View>
+
+                      {votesList.length > 0 && votesList[0].note ? (
+                        <Text style={{ fontSize: 12, color: '#334155' }}>
+                          💬 Ghi chú mới nhất ({votesList[0].voter_name || 'Người dân'}): "{votesList[0].note}"
+                        </Text>
+                      ) : null}
+
+                      {quickVoteMsg ? (
+                        <Text style={styles.quickFeedbackText}>{quickVoteMsg}</Text>
+                      ) : null}
+
+                      {/* 3 nút vote nhanh cùng 1 hàng */}
+                      <View style={{ flexDirection: 'row', gap: 6, marginTop: 2 }}>
+                        <TouchableOpacity
+                          disabled={quickVoting}
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#DC2626',
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            alignItems: 'center',
+                            borderWidth: myVote === 'CONFIRM_DANGER' ? 2 : 0,
+                            borderColor: '#0F172A',
+                          }}
+                          onPress={() => handleMapVote('CONFIRM_DANGER')}
+                        >
+                          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
+                            {myVote === 'CONFIRM_DANGER' ? '✓ ' : ''}🔴 Đang ngập/Chặn
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          disabled={quickVoting}
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#D97706',
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            alignItems: 'center',
+                            borderWidth: myVote === 'RECEDING' ? 2 : 0,
+                            borderColor: '#0F172A',
+                          }}
+                          onPress={() => handleMapVote('RECEDING')}
+                        >
+                          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
+                            {myVote === 'RECEDING' ? '✓ ' : ''}🟡 Nước đang rút
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          disabled={quickVoting}
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#16A34A',
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            alignItems: 'center',
+                            borderWidth: myVote === 'CLEARED' ? 2 : 0,
+                            borderColor: '#0F172A',
+                          }}
+                          onPress={() => handleMapVote('CLEARED')}
+                        >
+                          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
+                            {myVote === 'CLEARED' ? '✓ ' : ''}🟢 Đường đã thông
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Hàng phụ: Chi tiết & Ảnh + Báo sai */}
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
+                        <TouchableOpacity
+                          style={{
+                            flex: 1,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 5,
+                            paddingVertical: 9,
+                            borderRadius: 8,
+                            backgroundColor: '#EFF6FF',
+                            borderWidth: 1,
+                            borderColor: '#BFDBFE',
+                          }}
+                          onPress={() => {
+                            const reportId = rep.id;
+                            setSelectedReport(null);
+                            navigation.navigate('CommunityVerifyScreen', { reportId });
+                          }}
+                        >
+                          <Ionicons name="images-outline" size={14} color="#1D4ED8" />
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#1D4ED8' }}>
+                            Chi tiết & Ảnh ({votesList.length})
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          disabled={quickVoting}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 4,
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            borderRadius: 8,
+                            backgroundColor: myVote === 'FALSE_REPORT' ? '#E2E8F0' : '#F1F5F9',
+                            borderWidth: myVote === 'FALSE_REPORT' ? 1.5 : 1,
+                            borderColor: myVote === 'FALSE_REPORT' ? '#0F172A' : '#CBD5E1',
+                          }}
+                          onPress={() => handleMapVote('FALSE_REPORT')}
+                        >
+                          <Ionicons name="close-circle-outline" size={14} color="#475569" />
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#475569' }}>
+                            {myVote === 'FALSE_REPORT' ? '✓ Báo sai' : 'Báo sai'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </ScrollView>
+                );
+              })()}
+            </SafeAreaView>
+          </View>
+        </Modal>
+
+        <CustomModal
+          visible={modalConfig.visible}
+          type={modalConfig.type}
+          title={modalConfig.title}
+          message={modalConfig.message}
+          onConfirm={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
+          onCancel={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
+        />
       </View>
     </SafeAreaView>
   );
@@ -1186,6 +1583,14 @@ const styles = StyleSheet.create({
     width: 14,
     textAlign: 'center',
   },
+  legendMiniPin: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   legendLabel: {
     color: '#1E293B',
     fontSize: 11.5,
@@ -1437,6 +1842,251 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.3,
   },
+  reportPinWrap: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 4,
+  },
+  reportPinCircle: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    marginTop: 6,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voteCountBadge: {
+    marginLeft: -9,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#0F172A',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  voteCountBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '800',
+    includeFontPadding: false,
+  },
+  quickSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 24,
+  },
+  quickHeader: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 8,
+    marginBottom: 12,
+  },
+  quickBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  quickStatusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  quickStatusText: { fontSize: 11, fontWeight: '800' },
+  quickVotePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  quickVotePillText: { fontSize: 11, fontWeight: '700', color: '#0369A1' },
+  quickTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
+  quickAddr: { fontSize: 12, color: '#475569', marginTop: 3 },
+  quickThumb: { width: 68, height: 68, borderRadius: 10, backgroundColor: '#E2E8F0' },
+  quickMyVoteNote: { fontSize: 11, color: '#0369A1', fontWeight: '600', marginBottom: 6 },
+  quickFeedbackText: { fontSize: 12, color: '#0F172A', fontWeight: '600', marginBottom: 8 },
+  quickVoteRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  quickVoteBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+  },
+  quickVoteBtnActive: {
+    borderColor: '#0284C7',
+    backgroundColor: '#EFF6FF',
+  },
+  quickVoteBtnText: { fontSize: 11, fontWeight: '700', color: '#334155', textAlign: 'center' },
+  quickDetailBtn: {
+    backgroundColor: '#0284C7',
+    borderRadius: 12,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  quickDetailBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  quickMetaTime: { marginLeft: 'auto', fontSize: 11, color: '#64748B', fontWeight: '600' },
+  quickPassText: { fontSize: 12, color: '#0369A1', fontWeight: '600', marginTop: 4 },
+  quickReporterText: { fontSize: 11, color: '#64748B', marginTop: 4, marginBottom: 8 },
+  quickFullPhoto: { width: '100%', height: 170, borderRadius: 12, marginBottom: 10, backgroundColor: '#E2E8F0' },
+  quickDescBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 10,
+  },
+  quickDescText: { fontSize: 13, color: '#334155', lineHeight: 18 },
+  quickSummaryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    marginBottom: 10,
+  },
+  quickSumItem: { fontSize: 11, fontWeight: '700', color: '#334155' },
+  truthVoteRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
+  truthBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  truthBtnReal: { backgroundColor: '#16A34A' },
+  truthBtnFake: { backgroundColor: '#DC2626' },
+  truthBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  quickLogBox: {
+    marginTop: 6,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 4,
+  },
+  quickLogTitle: { fontSize: 12, fontWeight: '800', color: '#0F172A', marginBottom: 2 },
+  quickLogItem: { fontSize: 12, color: '#334155', lineHeight: 17 },
+  sheetTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    marginBottom: 6,
+  },
+  sheetCloseBtn: {
+    position: 'absolute',
+    right: 0,
+    top: -2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetTabs: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 10,
+    padding: 3,
+    gap: 4,
+    marginTop: 10,
+    marginBottom: 12,
+  },
+  sheetTabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  sheetTabBtnActive: {
+    backgroundColor: '#FFFFFF',
+    elevation: 1,
+  },
+  sheetTabText: { fontSize: 12, fontWeight: '700', color: '#64748B' },
+  sheetTabTextActive: { color: '#0F172A' },
+  metaChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 10,
+  },
+  metaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  metaChipText: { fontSize: 11, fontWeight: '600', color: '#334155' },
+  ratioWrap: { marginBottom: 10 },
+  ratioBar: {
+    height: 7,
+    borderRadius: 4,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    backgroundColor: '#E2E8F0',
+    marginBottom: 6,
+  },
+  ratioLegend: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  ratioLegendItem: { fontSize: 11, fontWeight: '600', color: '#475569' },
+  myVotePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F0F9FF',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 8,
+  },
+  logTimeline: { gap: 8 },
+  emptyLogText: { fontSize: 13, color: '#64748B', textAlign: 'center', paddingVertical: 16 },
+  logRow: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  logRowHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  logRowName: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
+  logRowVerdict: { fontSize: 11, fontWeight: '700', color: '#0369A1' },
+  logRowTime: { fontSize: 11, color: '#64748B', marginBottom: 4 },
+  logRowNote: { fontSize: 12, color: '#334155', lineHeight: 17 },
+  logRowImg: { width: '100%', height: 120, borderRadius: 8, marginTop: 6 },
 });
 
 export default MapScreen;

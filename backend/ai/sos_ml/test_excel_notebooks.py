@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 from openpyxl import load_workbook
-from .excel_data import load_excel_data, parse_marked_text, semantic_hash, check_excel_parent
+from .excel_data import load_excel_data, load_csv_data, load_training_data, parse_marked_text, semantic_hash, check_excel_parent
 from .preprocess import encode
 
 ROOT = Path(__file__).resolve().parents[1] / 'training'
@@ -31,6 +31,14 @@ class ExcelTests(unittest.TestCase):
         self.assertNotEqual({r['id'] for r in a['train']}, {r['id'] for r in b['train']})
         for name in ['validation', 'test']:
             self.assertEqual([r['text'] for r in a[name]], [r['text'] for r in b[name]])
+
+    def test_csv_matches_excel_data(self):
+        for task in ['a', 'b']:
+            xlsx = load_excel_data(ROOT / f'data_model_{task}.xlsx', task)
+            csv_data = load_csv_data(ROOT / f'data_model_{task}.csv', task)
+            auto_data = load_training_data(ROOT / f'data_model_{task}.csv', task)
+            self.assertEqual(xlsx, csv_data)
+            self.assertEqual(xlsx, auto_data)
 
     def test_wrong_workbook_and_false_real_claim_rejected(self):
         with self.assertRaisesRegex(ValueError, 'cột bắt buộc'):

@@ -58,12 +58,13 @@ class SOSSignalSerializer(serializers.ModelSerializer):
             'emergency_type', 'people_count', 'note',
             'zone', 'zone_name',
             'contact_name', 'contact_phone', 'address', 'location_source',
-            'verification_status', 'assigned_mission', 'assigned_rescuer_name', 'assigned_mission_status',
+            'verification_status', 'trust_score', 'trust_tier', 'verification_method',
+            'assigned_mission', 'assigned_rescuer_name', 'assigned_mission_status',
             'supplies_needed', 'supplies_delivered', 'ai_analysis',
             'citizen_fake_sos_count', 'fake_sos_warning',
             'sent_at', 'images',
         ]
-        read_only_fields = ['id', 'sent_at', 'ai_analysis']
+        read_only_fields = ['id', 'sent_at', 'ai_analysis', 'trust_score', 'trust_tier', 'verification_method']
 
     def create(self, validated_data):
         citizen = validated_data.get('citizen')
@@ -126,7 +127,8 @@ class SOSSignalListSerializer(serializers.ModelSerializer):
             'emergency_type', 'people_count', 'sent_at', 'images',
             'zone', 'zone_name',
             'contact_name', 'contact_phone', 'address', 'location_source',
-            'verification_status', 'assigned_mission', 'assigned_rescuer_name', 'assigned_mission_status',
+            'verification_status', 'trust_score', 'trust_tier', 'verification_method',
+            'assigned_mission', 'assigned_rescuer_name', 'assigned_mission_status',
             'supplies_needed', 'supplies_delivered', 'ai_analysis',
             'citizen_fake_sos_count', 'fake_sos_warning',
         ]
@@ -211,6 +213,8 @@ class CrowdReportSerializer(serializers.ModelSerializer):
     image_url = serializers.SerializerMethodField()
     remaining_minutes = serializers.SerializerMethodField()
     my_active_vote = serializers.SerializerMethodField()
+    my_active_vote_detail = serializers.SerializerMethodField()
+    total_votes = serializers.SerializerMethodField()
 
     class Meta:
         model = CrowdReport
@@ -218,13 +222,14 @@ class CrowdReportSerializer(serializers.ModelSerializer):
             'id', 'reporter', 'reporter_name',
             'hazard_type', 'hazard_display',
             'water_level_cm', 'severity', 'severity_display',
+            'report_scope', 'passability',
             'location_lat', 'location_lng', 'end_lat', 'end_lng',
             'road_geometry', 'segment_length_m',
             'address', 'description', 'image', 'image_url',
-            'status', 'status_display', 'is_verified', 'is_hidden', 'report_count',
+            'status', 'status_display', 'is_verified', 'is_hidden', 'report_count', 'total_votes',
             'incident_wave', 'wave_started_at', 'expires_at', 'remaining_minutes',
             'created_at', 'updated_at', 'cleared_at',
-            'votes', 'vote_summary', 'my_active_vote',
+            'votes', 'vote_summary', 'my_active_vote', 'my_active_vote_detail',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'cleared_at']
 
@@ -256,7 +261,7 @@ class CrowdReportSerializer(serializers.ModelSerializer):
         diff = (obj.expires_at - timezone.now()).total_seconds()
         return max(0, round(diff / 60))
 
-    def get_my_active_vote(self, obj):
+    def _find_my_active_vote_obj(self, obj):
         req = self.context.get('request') if hasattr(self, 'context') and self.context else None
         if not req:
             return None
@@ -266,12 +271,43 @@ class CrowdReportSerializer(serializers.ModelSerializer):
             if not v.is_active_vote or v.incident_wave != obj.incident_wave:
                 continue
             if user and getattr(user, 'is_authenticated', False) and v.user_id == user.id:
-                return v.verdict
+                return v
             if voter_id_param and v.voter_identifier == f"id:{str(voter_id_param).strip().lower()}":
-                return v.verdict
+                return v
         return None
 
+    def get_my_active_vote(self, obj):
+        v = self._find_my_active_vote_obj(obj)
+        return v.verdict if v else None
+
+    def get_my_active_vote_detail(self, obj):
+        v = self._find_my_active_vote_obj(obj)
+        if not v:
+            return None
+        return {
+            'id': str(v.id),
+            'verdict': v.verdict,
+            'verdict_display': v.get_verdict_display(),
+            'water_level_cm': v.water_level_cm,
+            'note': v.note,
+            'voted_at': v.voted_at,
+        }
+
+    def get_total_votes(self, obj):
+        from datetime import timedelta
+        from django.utils import timezone
+        ttl_cutoff = timezone.now() - timedelta(hours=12)
+        valid_votes = [
+            v for v in obj.votes.all()
+            if v.is_active_vote and v.incident_wave == obj.incident_wave and v.voted_at >= ttl_cutoff
+        ]
+        if valid_votes:
+            return len(valid_votes)
+        return max(1, obj.report_count or 1)
+
     def get_road_geometry(self, obj):
+        if getattr(obj, 'report_scope', 'POINT') == 'POINT' and not (obj.road_geometry and len(obj.road_geometry) >= 2) and obj.end_lat is None:
+            return []
         if obj.road_geometry and isinstance(obj.road_geometry, list) and len(obj.road_geometry) >= 2:
             return obj.road_geometry
         lat, lng = float(obj.location_lat), float(obj.location_lng)
@@ -282,18 +318,14 @@ class CrowdReportSerializer(serializers.ModelSerializer):
                 [round((lat + e_lat) / 2, 6), round((lng + e_lng) / 2, 6)],
                 [round(e_lat, 6), round(e_lng, 6)],
             ]
-        return [
-            [round(lat - 0.0006, 6), round(lng, 6)],
-            [round(lat, 6), round(lng, 6)],
-            [round(lat + 0.0006, 6), round(lng, 6)],
-        ]
+        return []
 
     def get_vote_summary(self, obj):
         from datetime import timedelta
         from django.utils import timezone
-        ttl_cutoff = timezone.now() - timedelta(hours=6)
+        ttl_cutoff = timezone.now() - timedelta(hours=12)
         all_votes = list(obj.votes.all())
-        # Quy tắc 1 & 2: Chỉ đếm phiếu hiện hành (is_active_vote=True) của đợt hiện tại (incident_wave) và còn hạn 6h
+        # Quy tắc 1 & 2: Chỉ đếm phiếu hiện hành (is_active_vote=True) của đợt hiện tại (incident_wave) và còn hạn 12h
         valid_votes = [
             v for v in all_votes
             if v.is_active_vote and v.incident_wave == obj.incident_wave and v.voted_at >= ttl_cutoff

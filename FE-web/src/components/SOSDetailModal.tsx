@@ -22,10 +22,12 @@ const VERIFICATION_MAP: Record<string, { label: string; bg: string; text: string
 };
 
 const EMERGENCY_MAP: Record<string, { label: string; icon: string }> = {
-  RESCUE: { label: 'Cứu hộ khẩn cấp', icon: '🚨' },
-  MEDICAL: { label: 'Cấp cứu Y tế', icon: '🏥' },
-  FOOD: { label: 'Cứu trợ Lương thực', icon: '🍽️' },
-  FIRE: { label: 'Hỏa hoạn', icon: '🔥' },
+  RESCUE: { label: 'Cứu hộ / Sơ tán', icon: '🚨' },
+  EVACUATION: { label: 'Cứu hộ / Sơ tán', icon: '🚨' },
+  MEDICAL: { label: 'Y tế / Cấp cứu', icon: '🏥' },
+  FOOD: { label: 'Lương thực / Tiếp tế', icon: '🍽️' },
+  SUPPLY: { label: 'Lương thực / Tiếp tế', icon: '🍽️' },
+  FIRE: { label: 'Hỏa hoạn (cũ)', icon: '🔥' },
   OTHER: { label: 'Khác', icon: '⚠️' },
   BLE: { label: 'Cứu nạn Ngoại tuyến BLE', icon: '⚠️' },
 };
@@ -396,6 +398,64 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                           {ai.vulnerable_groups?.length > 0 && <p>Người yếu thế: <b>{ai.vulnerable_groups.join('; ')}</b></p>}
                           {ai.resources?.length > 0 && <p>Vật tư cần: {ai.resources.join('; ')}</p>}
                           {(ai.messages || []).map((m: string, i: number) => <p key={i} className="text-amber-800">⚠ {m}</p>)}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Điểm tin cậy & Xác minh bán tự động */}
+                    {(sos.trust_score !== null && sos.trust_score !== undefined || sos.ai_analysis?.verification) && (() => {
+                      const ver = sos.ai_analysis?.verification;
+                      const score = ver?.score ?? sos.trust_score;
+                      const tier = ver?.tier || sos.trust_tier;
+                      const tierLabel = tier === 'AUTO_VERIFIED' ? 'Tự động duyệt (>75)' : tier === 'AUTO_REJECTED' ? 'Tự động loại (Cờ đỏ)' : 'Cần Admin xem';
+                      const tierCls = tier === 'AUTO_VERIFIED'
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : tier === 'AUTO_REJECTED'
+                        ? 'bg-rose-100 text-rose-800 border-rose-200'
+                        : 'bg-amber-100 text-amber-800 border-amber-200';
+                      const methodLabel = sos.verification_method === 'AUTO' ? 'Tự động' : sos.verification_method === 'ADMIN' ? 'Admin chốt' : sos.verification_method === 'RESCUER' ? 'Đội cứu hộ' : 'Chưa chốt';
+                      return (
+                        <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-black text-slate-800">
+                              Điểm tin cậy: <span className="text-sm text-indigo-700">{score ?? '--'}/100</span>
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${tierCls}`}>
+                                {tierLabel}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-bold">
+                                {methodLabel}
+                              </span>
+                            </div>
+                          </div>
+                          {(ver?.flags || []).length > 0 && (
+                            <div className="space-y-1">
+                              {ver.flags.map((f: any, idx: number) => (
+                                <p key={idx} className="text-rose-700 font-semibold">
+                                  🚩 [{f.points}] {f.text}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                          {(ver?.warnings || []).length > 0 && (
+                            <div className="space-y-1">
+                              {ver.warnings.map((w: string, idx: number) => (
+                                <p key={idx} className="text-amber-700 font-semibold">
+                                  ⚠ {w}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                          {(ver?.reasons || []).length > 0 && (
+                            <div className="space-y-0.5 text-slate-600">
+                              {ver.reasons.map((r: any, idx: number) => (
+                                <p key={idx}>
+                                  • <span className="font-bold text-emerald-700">+{r.points}</span> {r.text}
+                                </p>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}

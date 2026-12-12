@@ -11,6 +11,9 @@ export function useSosRealtime(onSosChange: () => void, debounceMs = 300) {
   const instanceId = useId();
 
   useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+
     let timer: number | undefined;
 
     const triggerRefresh = () => {
@@ -22,7 +25,7 @@ export function useSosRealtime(onSosChange: () => void, debounceMs = 300) {
       }, debounceMs);
     };
 
-    const channel = supabase
+    const channel = client
       .channel(`sos-realtime-${instanceId}`)
       .on(
         "postgres_changes",
@@ -35,7 +38,7 @@ export function useSosRealtime(onSosChange: () => void, debounceMs = 300) {
       if (timer !== undefined) {
         window.clearTimeout(timer);
       }
-      supabase.removeChannel(channel);
+      client.removeChannel(channel);
     };
   }, [debounceMs, instanceId]);
 }

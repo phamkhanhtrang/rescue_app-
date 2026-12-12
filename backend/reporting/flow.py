@@ -78,12 +78,41 @@ def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=Non
         status='PENDING_ACCEPTANCE' if admin(request.user) else 'ACCEPTED',
         allocated_staff=resource.number_staff, allocated_vehicles=resource.vehicle_count)
     if not supporting and targets:
+        from communications.notify import notify_user
+        team_name = team.full_name or team.username or 'cứu hộ'
         for sos in targets:
             sos.assigned_mission = m
             if m.status == 'ACCEPTED':
                 sos.status = 'ACKNOWLEDGED'
             sos.save()
             event(sos, 'ASSIGNED', 'Đã giao cho đội; ' + ('chờ xác nhận nhận việc.' if m.status == 'PENDING_ACCEPTANCE' else 'đội đã nhận.'), request.user)
+            if sos.citizen_id:
+                if m.status == 'ACCEPTED':
+                    notify_user(
+                        sos.citizen,
+                        'Đội cứu hộ đã tiếp nhận yêu cầu SOS',
+                        f'Đội {team_name} đã tiếp nhận yêu cầu SOS của bạn và đang chuẩn bị xuất phát.',
+                        category='sos_status',
+                        severity='LOW',
+                    )
+                else:
+                    notify_user(
+                        sos.citizen,
+                        'Đã phân công đội cứu hộ cho SOS',
+                        f'Điều phối viên đã phân công đội {team_name} xử lý yêu cầu SOS của bạn (đang chờ đội xác nhận).',
+                        category='sos_status',
+                        severity='LOW',
+                    )
+    if admin(request.user) and not supporting:
+        from communications.notify import notify_user
+        notify_user(
+            team,
+            f'Nhiệm vụ mới: {zone.name}' if zone else 'Bạn được giao nhiệm vụ SOS mới',
+            f'Ban chỉ huy đã phân công đội của bạn phụ trách {zone.name if zone else "yêu cầu SOS đơn lẻ"}. Vui lòng vào mục Nhiệm vụ để xác nhận.',
+            category='team_assigned',
+            severity='HIGH',
+            audience='RESCUER',
+        )
     log(m, request.user, 'Đã giao nhiệm vụ.' if admin(request.user) else 'Đội xác nhận nhận nhiệm vụ.')
     return m
 
@@ -119,11 +148,20 @@ def _detail(request, pk, forced_action=None):
             if m.status not in BUSY or not note:
                 raise ValidationError('Cần nhiệm vụ đang mở và lý do bàn giao/từ chối.')
             previous_status = m.status
+            from communications.notify import notify_user
             for sos in m.assigned_sos.select_for_update().filter(status__in=OPEN):
                 sos.assigned_mission = None
                 sos.status = 'PENDING'
                 sos.save()
                 event(sos, 'HANDOVER', f'Chờ phân công lại. Lý do: {note}', request.user)
+                if sos.citizen_id:
+                    notify_user(
+                        sos.citizen,
+                        'Yêu cầu SOS đang chờ phân công đội mới',
+                        f'Đội cứu hộ trước đó đã bàn giao lại nhiệm vụ ({note}). Hệ thống đang điều phối đội khác hỗ trợ bạn.',
+                        category='sos_status',
+                        severity='WARNING',
+                    )
             m.status = 'CANCELLED'
             m.completed_at = timezone.now()
             m.outcome_note = note
@@ -131,9 +169,19 @@ def _detail(request, pk, forced_action=None):
             log_abandoned_mission(m, previous_status, note)
             # A withdrawing support team releases the request for another team.
             for support in m.supporting_requests.select_for_update().filter(status='ACCEPTED'):
-                support.status = 'OPEN' if support.mission.status in BUSY else 'CLOSED'
+                released = support.mission.status in BUSY
+                support.status = 'OPEN' if released else 'CLOSED'
                 support.supporting_mission = None
                 support.save()
+                if released and support.mission.rescuer_id:
+                    notify_user(
+                        support.mission.rescuer,
+                        'Đội chi viện đã rút khỏi yêu cầu',
+                        f'Đội chi viện đã bàn giao lại ({note}). Yêu cầu chi viện của bạn đã được mở lại để đội khác tiếp nhận.',
+                        category='support_update',
+                        severity='WARNING',
+                        audience='RESCUER',
+                    )
             # Requests from a cancelled primary mission no longer accept teams.
             m.support_requests.exclude(status='CLOSED').update(status='CLOSED')
         elif action == 'claim_sos':
@@ -154,11 +202,21 @@ def _detail(request, pk, forced_action=None):
             candidates = list(qs)
             if not candidates:
                 raise ValidationError('SOS đã có đội khác tiếp cận, đã kết thúc hoặc không thuộc vùng này.')
+            from communications.notify import notify_user
+            team_name = m.rescuer.full_name or m.rescuer.username or 'cứu hộ'
             for sos in candidates:
                 sos.assigned_mission = m
                 sos.status = 'IN_PROGRESS' if m.status in ['ACTIVE', 'NEEDS_HELP'] else 'ACKNOWLEDGED'
                 sos.save()
                 event(sos, 'ASSIGNED', 'Đội đã nhận phụ trách yêu cầu.', request.user)
+                if sos.citizen_id:
+                    notify_user(
+                        sos.citizen,
+                        'Đội cứu hộ đã tiếp nhận yêu cầu SOS',
+                        f'Đội {team_name} đã nhận phụ trách yêu cầu SOS của bạn.',
+                        category='sos_status',
+                        severity='LOW',
+                    )
         elif action == 'resolve_sos':
             if m.status not in ['ACTIVE', 'NEEDS_HELP'] or not note:
                 raise ValidationError('Cần đến hiện trường và ghi kết quả trước khi đóng SOS.')
@@ -169,8 +227,25 @@ def _detail(request, pk, forced_action=None):
             delivered = request.data.get('supplies_delivered')
             if delivered:
                 raise ValidationError('Hãy ghi nhận tiếp tế trước, sau đó xác nhận hoàn thành SOS.')
+            field_verdict = str(request.data.get('field_verdict') or '').strip().upper()
+            if field_verdict:
+                if field_verdict not in ('REAL', 'NOT_FOUND', 'FAKE'):
+                    raise ValidationError('Kết luận hiện trường phải là REAL, NOT_FOUND hoặc FAKE.')
+                sos.verification_method = 'RESCUER'
+                sos.verification_status = 'VERIFIED' if field_verdict == 'REAL' else 'CHECKING'
             sos.save()
             event(sos, 'RESOLVED', f'Đội báo kết quả: {note}', request.user)
+            if field_verdict:
+                event(sos, 'FIELD_VERDICT', f'Kết luận hiện trường ({field_verdict}): {note}', request.user)
+            if sos.citizen_id:
+                from communications.notify import notify_user
+                notify_user(
+                    sos.citizen,
+                    'Yêu cầu SOS đã được xử lý',
+                    f'Đội cứu hộ đã ghi nhận hoàn thành hỗ trợ: {note}',
+                    category='sos_status',
+                    severity='LOW',
+                )
             recount(sos.zone_id)
         elif action == 'deliver_supplies':
             if m.status not in ['ACTIVE', 'NEEDS_HELP']:
@@ -257,10 +332,29 @@ def _detail(request, pk, forced_action=None):
                 m.outcome_note = f"[TIẾP TỤC XỬ LÝ]: {note}"
         elif target and target == NEXT.get(m.status):
             m.status = target
+            from communications.notify import notify_user
+            status_titles = {
+                'ACCEPTED': 'Đội cứu hộ đã xác nhận nhiệm vụ',
+                'ON_MY_WAY': 'Đội cứu hộ đang di chuyển tới bạn',
+                'ACTIVE': 'Đội cứu hộ đã đến hiện trường',
+            }
+            status_msgs = {
+                'ACCEPTED': 'Đội đã nhận nhiệm vụ.',
+                'ON_MY_WAY': 'Đội bắt đầu di chuyển.',
+                'ACTIVE': 'Đội đã đến, đang hỗ trợ.',
+            }
             for sos in m.assigned_sos.select_for_update().filter(status__in=OPEN):
                 sos.status = 'ACKNOWLEDGED' if target in ['ACCEPTED', 'ON_MY_WAY'] else 'IN_PROGRESS'
                 sos.save()
-                event(sos, target, {'ACCEPTED': 'Đội đã nhận nhiệm vụ.', 'ON_MY_WAY': 'Đội bắt đầu di chuyển.', 'ACTIVE': 'Đội đã đến, đang hỗ trợ.'}[target], request.user)
+                event(sos, target, status_msgs[target], request.user)
+                if sos.citizen_id:
+                    notify_user(
+                        sos.citizen,
+                        status_titles[target],
+                        status_msgs[target],
+                        category='sos_status',
+                        severity='LOW',
+                    )
         else:
             raise ValidationError('Không được chuyển trạng thái theo thứ tự này.')
         m.save()
@@ -353,6 +447,28 @@ def support_list(request):
             s.status = 'ACCEPTED'
             s.supporting_mission = m
             s.save()
+            from communications.notify import notify_user
+            supporting_team_name = m.rescuer.full_name or m.rescuer.username or 'cứu hộ'
+            if s.mission.rescuer_id:
+                notify_user(
+                    s.mission.rescuer,
+                    'Đã có đội nhận chi viện cho bạn',
+                    f'Đội {supporting_team_name} đã chấp nhận yêu cầu chi viện ({s.resource_type} x{s.quantity}) và đang phối hợp hỗ trợ.',
+                    category='support_update',
+                    severity='LOW',
+                    audience='RESCUER',
+                )
+            if admin(request.user):
+                requester_name = s.mission.rescuer.full_name or s.mission.rescuer.username or 'đội bạn'
+                zone_label = s.mission.zone.name if s.mission.zone else 'hiện trường'
+                notify_user(
+                    m.rescuer,
+                    'Phân công chi viện đồng đội',
+                    f'Ban chỉ huy đã điều động đội bạn chi viện cho {requester_name} tại {zone_label}.',
+                    category='team_assigned',
+                    severity='HIGH',
+                    audience='RESCUER',
+                )
             return Response(mission_data(m), status=201)
     rows = SupportRequest.objects.exclude(status='CLOSED').select_related(
         'mission', 'mission__zone', 'mission__rescuer', 'supporting_mission__rescuer'

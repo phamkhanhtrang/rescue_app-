@@ -138,10 +138,9 @@ def map_severity(sos_list: list) -> str:
     Suy ra severity của zone dựa trên nội dung SOS trong cụm.
     Dùng people_count và emergency_type để quyết định.
     """
+    from .taxonomy import normalize_need
     total_people = sum(int(s.people_count or 1) for s in sos_list)
-    has_medical = any('y tế' in (s.emergency_type or '').lower() or
-                      'medical' in (s.emergency_type or '').lower()
-                      for s in sos_list)
+    has_medical = any(normalize_need(s.emergency_type) == 'MEDICAL' for s in sos_list)
 
     if total_people >= 20 or (total_people >= 10 and has_medical):
         return 'CRITICAL'

@@ -14,11 +14,11 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../consta
 
 import API from '../../../services/api';
 import useLiveRefresh from '../../../hooks/useLiveRefresh';
-import { isEmergencyAlert, activeAlerts, setAlertLocation } from '../../../services/alertPolicy';
+import { isEmergencyAlert, isSystemNotification, activeAlerts, setAlertLocation } from '../../../services/alertPolicy';
 import { registerPushDevice } from '../../../services/pushSession';
 
 const AlertsScreen = ({ navigation }) => {
-  const [activeTab, setActiveTab] = React.useState('emergency'); // 'emergency' | 'directive'
+  const [activeTab, setActiveTab] = React.useState('official'); // 'official' | 'system'
   const [alerts, setAlerts] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -27,12 +27,13 @@ const AlertsScreen = ({ navigation }) => {
   // Tọa độ GPS người dùng (null nếu chưa lấy được)
   const [userLocation, setUserLocation] = React.useState(null);
 
-  // Phân loại: Khẩn cấp (nguy cấp, ưu tiên cao) vs Chỉ đạo (thông báo điều phối, hướng dẫn)
-  const emergencyAlerts = alerts.filter(isEmergencyAlert);
-  const unreadEmergencyCount = emergencyAlerts.filter((a) => !a.is_read).length;
-  const directiveAlerts = alerts.filter((a) => !isEmergencyAlert(a));
-  const unreadDirectiveCount = directiveAlerts.filter((a) => !a.is_read).length;
-  const displayedAlerts = activeTab === 'emergency' ? emergencyAlerts : directiveAlerts;
+  // Phân loại: Cảnh báo & Chỉ đạo (từ Ban chỉ huy / Admin) vs Hệ thống (hoạt động cá nhân, SOS, cảnh báo tài khoản)
+  const officialAlerts = alerts.filter((a) => !isSystemNotification(a));
+  const unreadOfficialCount = officialAlerts.filter((a) => !a.is_read).length;
+  const unreadOfficialEmergencyCount = officialAlerts.filter((a) => !a.is_read && isEmergencyAlert(a)).length;
+  const systemAlerts = alerts.filter(isSystemNotification);
+  const unreadSystemCount = systemAlerts.filter((a) => !a.is_read).length;
+  const displayedAlerts = activeTab === 'official' ? officialAlerts : systemAlerts;
 
   // Lấy tọa độ GPS thật khi màn hình mount
   useFocusEffect(React.useCallback(() => {
@@ -128,14 +129,24 @@ const AlertsScreen = ({ navigation }) => {
         </View>
 
         {/* ─── 2. Status Banner ───────────────────────────────────────────── */}
-        {!loading && !error && (activeTab === 'emergency' ? (
-          unreadEmergencyCount > 0 ? (
+        {!loading && !error && (activeTab === 'official' ? (
+          unreadOfficialEmergencyCount > 0 ? (
             <View style={styles.threatBanner}>
               <Text style={styles.threatBannerIcon}>⚠</Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.threatBannerLabel}>TÌNH TRẠNG NGUY HIỂM TỨC THỜI</Text>
                 <Text style={styles.threatBannerCount}>
-                  {unreadEmergencyCount} CẢNH BÁO NGUY CẤP CHƯA ĐỌC
+                  {unreadOfficialEmergencyCount} CẢNH BÁO NGUY CẤP CHƯA ĐỌC
+                </Text>
+              </View>
+            </View>
+          ) : unreadOfficialCount > 0 ? (
+            <View style={styles.directiveBanner}>
+              <MaterialCommunityIcons name="bullhorn" size={26} color="#4F46E5" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.directiveBannerLabel}>BAN CHỈ ĐẠO CỨU TRỢ</Text>
+                <Text style={styles.directiveBannerText}>
+                  {unreadOfficialCount} thông báo chỉ đạo chưa đọc
                 </Text>
               </View>
             </View>
@@ -144,48 +155,48 @@ const AlertsScreen = ({ navigation }) => {
               <Text style={styles.safeBannerIcon}>🛡️</Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.safeBannerLabel}>
-                  {emergencyAlerts.length > 0 ? 'ĐÃ XEM TẤT CẢ CẢNH BÁO' : 'CHƯA CÓ CẢNH BÁO'}
+                  {officialAlerts.length > 0 ? 'ĐÃ XEM TẤT CẢ TIN BÁO' : 'CHƯA CÓ CẢNH BÁO'}
                 </Text>
                 <Text style={styles.safeBannerText}>
-                  {emergencyAlerts.length > 0
-                    ? `Không có cảnh báo nguy cấp mới chưa đọc (${emergencyAlerts.length} cảnh báo đã đọc)`
-                    : 'Không có cảnh báo nguy cấp nào trong khu vực của bạn'}
+                  {officialAlerts.length > 0
+                    ? `Không có cảnh báo hoặc chỉ đạo mới chưa đọc (${officialAlerts.length} tin đã đọc)`
+                    : 'Không có cảnh báo hay chỉ đạo nào trong khu vực của bạn'}
                 </Text>
               </View>
             </View>
           )
         ) : (
           <View style={styles.directiveBanner}>
-            <MaterialCommunityIcons name="bullhorn" size={26} color="#4F46E5" />
+            <MaterialCommunityIcons name="bell-ring-outline" size={26} color="#4F46E5" />
             <View style={{ flex: 1 }}>
-              <Text style={styles.directiveBannerLabel}>BAN CHỈ ĐẠO CỨU TRỢ</Text>
+              <Text style={styles.directiveBannerLabel}>THÔNG BÁO HỆ THỐNG</Text>
               <Text style={styles.directiveBannerText}>
-                {unreadDirectiveCount > 0
-                  ? `${unreadDirectiveCount} thông báo điều phối chưa đọc`
-                  : 'Hiện không có thông báo chỉ đạo mới chưa đọc'}
+                {unreadSystemCount > 0
+                  ? `${unreadSystemCount} thông báo hệ thống chưa đọc`
+                  : 'Hiện không có thông báo hệ thống mới chưa đọc'}
               </Text>
             </View>
           </View>
         ))}
 
-        {/* ─── Tabs: 🚨 Khẩn cấp / 🔔 Thông báo chỉ đạo ─────────────────── */}
+        {/* ─── Tabs: 🚨 Cảnh báo & Chỉ đạo / 🔔 Hệ thống ─────────────────── */}
         <View style={styles.tabContainer}>
           <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'emergency' && styles.tabActiveEmergency]}
-            onPress={() => setActiveTab('emergency')}
+            style={[styles.tabButton, activeTab === 'official' && styles.tabActiveEmergency]}
+            onPress={() => setActiveTab('official')}
             activeOpacity={0.8}
           >
-            <Text style={[styles.tabText, activeTab === 'emergency' && styles.tabTextActiveEmergency]}>
-              🚨 Khẩn cấp ({emergencyAlerts.length})
+            <Text style={[styles.tabText, activeTab === 'official' && styles.tabTextActiveEmergency]}>
+              🚨 Cảnh báo & Chỉ đạo ({officialAlerts.length})
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'directive' && styles.tabActiveDirective]}
-            onPress={() => setActiveTab('directive')}
+            style={[styles.tabButton, activeTab === 'system' && styles.tabActiveDirective]}
+            onPress={() => setActiveTab('system')}
             activeOpacity={0.8}
           >
-            <Text style={[styles.tabText, activeTab === 'directive' && styles.tabTextActiveDirective]}>
-              🔔 Chỉ đạo ({directiveAlerts.length})
+            <Text style={[styles.tabText, activeTab === 'system' && styles.tabTextActiveDirective]}>
+              🔔 Hệ thống ({systemAlerts.length})
             </Text>
           </TouchableOpacity>
         </View>
@@ -194,20 +205,20 @@ const AlertsScreen = ({ navigation }) => {
         <View style={styles.alertList}>
           {loading ? (
             <Text style={{ textAlign: 'center', color: COLORS.textSecondary, marginVertical: 40 }}>
-              Đang tải dữ liệu cảnh báo...
+              Đang tải dữ liệu thông báo...
             </Text>
           ) : error ? null : displayedAlerts.length === 0 ? (
             <View style={{ alignItems: 'center', paddingVertical: 40, backgroundColor: COLORS.bgWhite, borderRadius: RADIUS.md, ...SHADOWS.card, marginBottom: 20 }}>
               <Text style={{ fontSize: 36, marginBottom: 10 }}>
-                {activeTab === 'emergency' ? '🛡️' : '📋'}
+                {activeTab === 'official' ? '🛡️' : '🔔'}
               </Text>
               <Text style={{ fontSize: FONTS.base, fontWeight: FONTS.bold, color: COLORS.textPrimary, marginBottom: 4 }}>
-                {activeTab === 'emergency' ? 'Không có cảnh báo nguy cấp' : 'Không có thông báo chỉ đạo'}
+                {activeTab === 'official' ? 'Không có cảnh báo & chỉ đạo' : 'Không có thông báo hệ thống'}
               </Text>
               <Text style={{ fontSize: FONTS.sm, color: COLORS.textSecondary, textAlign: 'center', paddingHorizontal: 20 }}>
-                {activeTab === 'emergency'
-                  ? 'Chưa có bản tin nguy cấp phù hợp với vị trí hoặc địa chỉ hiện có của bạn.'
-                  : 'Chưa có thông báo điều phối mới từ ban chỉ đạo cứu hộ.'}
+                {activeTab === 'official'
+                  ? 'Chưa có cảnh báo hoặc thông báo chỉ đạo phù hợp với vị trí hoặc địa chỉ hiện có của bạn.'
+                  : 'Chưa có thông báo mới về trạng thái SOS, phân đội cứu hộ hay hoạt động của bạn.'}
               </Text>
             </View>
           ) : (
