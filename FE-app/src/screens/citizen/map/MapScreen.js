@@ -19,6 +19,7 @@ import {
   ActivityIndicator, Animated, ScrollView,
   Modal, Linking, Image
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 
 import MapView, { Marker, PROVIDER_GOOGLE, Circle, Callout, Polyline } from '../../../components/common/AppMap';

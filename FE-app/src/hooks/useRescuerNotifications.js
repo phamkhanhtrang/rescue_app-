@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import API from '../services/api';
-import { activeAlerts, isEmergencyAlert } from '../services/alertPolicy';
+import { activeAlerts, isEmergencyAlert, isSystemNotification } from '../services/alertPolicy';
 import useLiveRefresh from './useLiveRefresh';
 
 const alertKey = alert => `alert:${alert.id}:${alert.publication ?? 1}`;
@@ -96,8 +96,8 @@ export default function useRescuerNotifications(userId) {
     setReadRequests(current => current.has(id) ? current : new Set([...current, id]));
   };
 
-  const urgentAlerts = (alerts || []).filter(isEmergencyAlert);
-  const systemAlerts = (alerts || []).filter(alert => !isEmergencyAlert(alert));
+  const urgentAlerts = (alerts || []).filter(alert => !isSystemNotification(alert));
+  const systemAlerts = (alerts || []).filter(isSystemNotification);
   const teamRequests = requests || [];
   const unseenInCategory = {
     URGENT: urgentAlerts.filter(alert => !alert.is_read).map(alertKey).filter(key => !seenInCategory.has(key)),
