@@ -69,11 +69,6 @@ function readSupplyNeeds(needs?: SupplyNeeds | null) {
   return items;
 }
 
-const readSupplySelection = (needs?: SupplyNeeds | null) => {
-  const items = readSupplyNeeds(needs);
-  return EDITABLE_SUPPLIES.filter(key => items.has(key));
-};
-
 const EVENT_KIND_META: Record<string, { label: string; cls: string }> = {
   UPDATE: { label: '📝 Bổ sung thông tin', cls: 'bg-violet-100 text-violet-800 border-violet-200' },
   AI_DUPLICATE_LINKED: { label: '🔗 Gộp bài Facebook trùng', cls: 'bg-sky-100 text-sky-800 border-sky-200' },
@@ -91,7 +86,6 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const [supplyTypes, setSupplyTypes] = useState<EditableSupply[]>([]);
 
   // Reject / Fake modal state
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -108,7 +102,6 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
       if (signal.aborted) return;
       setSos(res.data);
       onViewed?.(sosId);
-      setSupplyTypes(readSupplySelection(res.data.supplies_needed));
     } catch (err: any) {
       if (signal.aborted) return;
       setError(err?.response?.data?.error || err?.message || 'Không thể tải thông tin SOS');
@@ -161,31 +154,6 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
   const eInfo = EMERGENCY_MAP[sos?.emergency_type?.toUpperCase()] || { label: sos?.emergency_type || 'Cứu hộ', icon: '🚨' };
 
   const supplyEntries = [...readSupplyNeeds(sos?.supplies_needed)];
-
-  const toggleSupplyNeed = (key: EditableSupply) => {
-    setSupplyTypes(current => current.includes(key)
-      ? current.filter(item => item !== key)
-      : [...current, key]);
-  };
-
-  const saveSupplyNeeds = async () => {
-    if (!sosId) return;
-    setSubmitting(true);
-    try {
-      const res = await api.sos.action(sosId, {
-        action: 'update_supplies_needed',
-        supply_types: supplyTypes,
-        message: 'Admin cập nhật nhu cầu tiếp tế.',
-      });
-      setSos(res.data);
-      setSupplyTypes(readSupplySelection(res.data.supplies_needed));
-      onUpdated?.();
-    } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || 'Không thể cập nhật nhu cầu tiếp tế.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-fadeIn">
@@ -682,34 +650,6 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
                     </div>
                   ) : (
                     <>
-                      <div className="p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
-                        <div>
-                          <h3 className="text-sm font-black text-slate-900 flex items-center gap-2"><Package size={17} className="text-[#B7131A]" /> Khai báo nhu cầu tiếp tế</h3>
-                          <p className="mt-1 text-[11px] text-slate-500">Chọn các vật phẩm cần tiếp tế.</p>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          {EDITABLE_SUPPLIES.map(key => {
-                            const selected = supplyTypes.includes(key);
-                            return (
-                              <button
-                                key={key}
-                                type="button"
-                                aria-pressed={selected}
-                                disabled={submitting}
-                                onClick={() => toggleSupplyNeed(key)}
-                                className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2.5 text-left text-xs font-bold transition-colors disabled:opacity-50 ${selected
-                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                                  }`}
-                              >
-                                {SUPPLY_LABELS[key]}
-                                {selected && <CheckCircle size={14} className="shrink-0" aria-hidden="true" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <button type="button" onClick={saveSupplyNeeds} disabled={submitting} className="w-full py-2.5 bg-slate-900 disabled:opacity-40 text-white rounded-xl text-xs font-black">Lưu nhu cầu tiếp tế</button>
-                      </div>
                       <div className="p-6 rounded-2xl border border-slate-200 bg-slate-50 space-y-4">
                         <div>
                           <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
