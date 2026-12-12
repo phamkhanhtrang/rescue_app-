@@ -43,6 +43,17 @@ const MISSION_STATUS_MAP: Record<string, { label: string; bg: string; text: stri
   CANCELLED: { label: "Đã hủy", bg: "bg-slate-100", text: "text-slate-400" },
 };
 
+function countMatchingTeams(missionsList: any[], team: string): number {
+  const teamLower = team.toLocaleLowerCase("vi");
+  return missionsList.filter((m) => {
+    const roleLower = String(m.role || "").toLocaleLowerCase("vi");
+    if (teamLower.includes("y tế")) return roleLower.includes("y tế");
+    if (teamLower.includes("hậu cần")) return roleLower.includes("hậu cần") || roleLower.includes("lương thực") || roleLower.includes("thực phẩm");
+    if (teamLower.includes("cứu nạn") || teamLower.includes("sơ tán")) return roleLower.includes("cứu hộ") || roleLower.includes("cứu nạn") || roleLower.includes("sơ tán");
+    return roleLower.includes(teamLower);
+  }).length;
+}
+
 const SOS_STATUS_MAP: Record<string, { label: string; dot: string }> = {
   PENDING: { label: "Chờ xử lý", dot: "bg-yellow-400" },
   ACKNOWLEDGED: { label: "Đang xử lý", dot: "bg-orange-400" },
@@ -368,11 +379,35 @@ export default function Page() {
                   <MdOutlineHealthAndSafety className="text-lg text-brand" />
                   Đội cần bố trí
                 </h2>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <MetaItem label="Cần tổng cộng" value={`${neededTeams} đội`} />
-                  <MetaItem label="Đã phân công" value={missionsAvailable ? `${assignedTeams} đội` : "Chưa có dữ liệu"} />
-                  <MetaItem label="Còn thiếu" value={missionsAvailable ? `${missingTeams} đội` : "Chưa có dữ liệu"} />
-                </div>
+                {(() => {
+                  const neededSpecs = teamCounts.map(([t]) => `Đội ${t.toLocaleLowerCase("vi")}`);
+                  const assignedSpecs = [...new Set(
+                    activeMissions.map((m) => String(m.role || "").trim()).filter(Boolean)
+                  )];
+                  const missingSpecs = teamCounts
+                    .filter(([t]) => countMatchingTeams(activeMissions, t) === 0)
+                    .map(([t]) => `Đội ${t.toLocaleLowerCase("vi")}`);
+
+                  return (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <MetaItem
+                        label="Cần tổng cộng"
+                        value={`${neededTeams} đội`}
+                        sub={neededSpecs.length > 0 ? neededSpecs.join(", ") : undefined}
+                      />
+                      <MetaItem
+                        label="Đã phân công"
+                        value={missionsAvailable ? `${assignedTeams} đội` : "Chưa có dữ liệu"}
+                        sub={assignedSpecs.length > 0 ? assignedSpecs.join(", ") : undefined}
+                      />
+                      <MetaItem
+                        label="Còn thiếu"
+                        value={missionsAvailable ? `${missingTeams} đội` : "Chưa có dữ liệu"}
+                        sub={missingSpecs.length > 0 ? `Thiếu: ${missingSpecs.join(", ")}` : undefined}
+                      />
+                    </div>
+                  );
+                })()}
                 {!sosAvailable ? (
                   <p className="text-sm text-slate-500">Chưa tải được dữ liệu SOS để xác định loại đội.</p>
                 ) : (
@@ -381,13 +416,7 @@ export default function Page() {
                       <ul className="divide-y divide-slate-100">
                         {teamCounts.map(([team, count]) => {
                           const teamLower = team.toLocaleLowerCase("vi");
-                          const matchingTeams = activeMissions.filter((m) => {
-                            const roleLower = String(m.role || "").toLocaleLowerCase("vi");
-                            if (teamLower.includes("y tế")) return roleLower.includes("y tế");
-                            if (teamLower.includes("hậu cần")) return roleLower.includes("hậu cần") || roleLower.includes("lương thực") || roleLower.includes("thực phẩm");
-                            if (teamLower.includes("cứu nạn") || teamLower.includes("sơ tán")) return roleLower.includes("cứu hộ") || roleLower.includes("cứu nạn") || roleLower.includes("sơ tán");
-                            return roleLower.includes(teamLower);
-                          }).length;
+                          const matchingTeams = countMatchingTeams(activeMissions, team);
 
                           return (
                             <li key={team} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
@@ -743,9 +772,10 @@ const StatCard = ({ label, value, total, unit, color }: any) => (
   </div>
 );
 
-const MetaItem = ({ label, value }: any) => (
+const MetaItem = ({ label, value, sub }: any) => (
   <div className="bg-slate-50 rounded-btn p-3.5 border border-slate-100">
     <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">{label}</p>
     <p className="text-sm font-semibold text-slate-800 truncate">{value}</p>
+    {sub && <p className="text-[11px] text-slate-500 mt-1 leading-snug">{sub}</p>}
   </div>
 );
