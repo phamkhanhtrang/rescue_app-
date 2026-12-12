@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { AdminNotification } from './adminNotifications';
 
 // Set VITE_API_BASE_URL when the API is hosted separately from the web app.
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL?.trim() ||
@@ -85,10 +86,20 @@ apiClient.interceptors.response.use(response => response, async error => {
 });
 
 export const api = {
+  notifications: {
+    getAll: (signal: AbortSignal) =>
+      apiClient.get<{ results: AdminNotification[] }>('/communications/notifications/', { signal }),
+    getUnreadCount: (signal: AbortSignal) =>
+      apiClient.get<{ count: number; latest_id: string | null }>('/communications/notifications/unread-count/', { signal }),
+    markRead: (id: string) => apiClient.post(`/communications/notifications/${id}/read/`),
+  },
   dashboard: {
     getStats: () => apiClient.get('/rescue_operations/dashboard/'),
   },
   zones: {
+    getUnreadCount: (signal: AbortSignal) =>
+      apiClient.get<{ count: number }>('/rescue_operations/zones/unread-count/', { signal }),
+    markSeen: (id: string) => apiClient.post(`/rescue_operations/zones/${id}/seen/`),
     getAll: (params?: any) => apiClient.get('/rescue_operations/zones/', { params: { limit: 500, ...(params || {}) } }),
     getDetail: (id: string) => apiClient.get(`/rescue_operations/zones/${id}/`),
     create: (data: any) => apiClient.post('/rescue_operations/zones/create/', data),
@@ -99,6 +110,8 @@ export const api = {
   sos: {
     getAll: (params?: any) => apiClient.get('/rescue_operations/sos/', { params: { include_images: 0, limit: 500, ...(params || {}) } }),
     getDetail: (id: string) => apiClient.get(`/rescue_operations/sos/${id}/`),
+    getUnreadCount: () => apiClient.get<{ count: number }>('/rescue_operations/sos/unread-count/'),
+    markSeen: (id: string) => apiClient.post(`/rescue_operations/sos/${id}/seen/`),
     updateStatus: (id: string, status: string) => apiClient.patch(`/rescue_operations/sos/${id}/`, { status }),
     action: (id: string, data: { action: string; message?: string; verification_status?: string;[key: string]: any }) =>
       apiClient.post(`/rescue_operations/sos/${id}/`, data),
@@ -108,6 +121,7 @@ export const api = {
   },
   missions: {
     getAll: (params?: any) => apiClient.get('/reporting/missions/', { params }),
+    getDetail: (id: string, signal: AbortSignal) => apiClient.get(`/reporting/missions/${id}/`, { signal }),
     getSupportRequests: (params?: any) => apiClient.get('/reporting/support/', { params }),
     acceptSupport: (id: string, rescuer: string) => apiClient.post('/reporting/support/', { id, rescuer }),
     updateStatus: (id: string, data: any) => apiClient.patch(`/reporting/missions/${id}/`, data),
@@ -132,6 +146,9 @@ export const api = {
     deleteAlert: (id: string) => apiClient.delete(`/communications/alerts/${id}/`),
   },
   accounts: {
+    getUnreadCount: (signal: AbortSignal) =>
+      apiClient.get<{ count: number }>('/accounts/profiles/unread-count/', { signal }),
+    markSeen: (userId: string) => apiClient.post(`/accounts/profiles/${userId}/seen/`),
     getRescuers: () => apiClient.get('/accounts/profiles/', { params: { role: 'RESCUER' } }),
     getCitizens: () => apiClient.get('/accounts/profiles/', { params: { role: 'CITIZEN' } }),
     getSummary: () => apiClient.get('/accounts/summary/'),
@@ -169,7 +186,7 @@ export const api = {
   },
   fieldReports: {
     getAll: (params?: any) => apiClient.get('/rescue_operations/field-reports/', { params: { limit: 300, ...(params || {}) } }),
-    getDetail: (id: string) => apiClient.get(`/rescue_operations/field-reports/${id}/`),
+    getDetail: (id: string, signal?: AbortSignal) => apiClient.get(`/rescue_operations/field-reports/${id}/`, { signal }),
     previewRoad: (params?: { road_query?: string; lat?: number; lng?: number }) =>
       apiClient.get('/rescue_operations/field-reports/preview-road/', { params }),
     create: (data: any) => apiClient.post('/rescue_operations/field-reports/create/', data),

@@ -8,7 +8,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from accounts.models import User
 from rescue_operations.models import SOSSignal, Zone
-from rescue_operations.flow import admin, operator, event, recount, serialize as sos_data, OPEN
+from rescue_operations.flow import OPEN, SUPPLY_SELECTION_TYPES, admin, event, operator, recount, serialize as sos_data
 from .models import Mission, Resource, SupportRequest, MissionEvent
 from .serializers import MissionSerializer, ResourceSerializer
 
@@ -42,7 +42,7 @@ def log(m, user, message):
     MissionEvent.objects.create(mission=m, actor=user, message=message)
 
 
-def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=None):
+def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=None, note=''):
     from .anomalies import reclaim_timed_out_missions
     reclaim_timed_out_missions()
     # Consistent ordering: team -> zone -> requests. Team row protects cross-zone races.
@@ -76,7 +76,8 @@ def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=Non
 
     m = Mission.objects.create(zone=zone, rescuer=team, role=role,
         status='PENDING_ACCEPTANCE' if admin(request.user) else 'ACCEPTED',
-        allocated_staff=resource.number_staff, allocated_vehicles=resource.vehicle_count)
+        allocated_staff=resource.number_staff, allocated_vehicles=resource.vehicle_count,
+        outcome_note=str(note or '').strip()[:4000])
     if not supporting and targets:
         from communications.notify import notify_user
         team_name = team.full_name or team.username or 'cứu hộ'
@@ -123,9 +124,10 @@ def create(request):
     if not operator(request.user):
         raise PermissionDenied('Chỉ admin và cứu hộ được tạo nhiệm vụ.')
     with transaction.atomic():
+        note = request.data.get('notes') or request.data.get('outcome_note') or ''
         m = do_create(request, request.data.get('zone'),
             request.data.get('rescuer') if admin(request.user) else request.user.pk,
-            request.data.get('sos_ids'), request.data.get('role', '')[:100])
+            request.data.get('sos_ids'), request.data.get('role', '')[:100], note=note)
         return Response(mission_data(m), status=201)
 
 
@@ -217,6 +219,21 @@ def _detail(request, pk, forced_action=None):
                         category='sos_status',
                         severity='LOW',
                     )
+        elif action == 'release_sos':
+            if m.status not in BUSY:
+                raise ValidationError('Nhiệm vụ đã kết thúc.')
+            sos = get_object_or_404(m.assigned_sos.select_for_update(), pk=request.data.get('sos_id'))
+            if sos.status not in OPEN:
+                raise ValidationError('Chỉ có thể hủy nhận SOS chưa kết thúc.')
+            sos.assigned_mission = None
+            sos.status = 'PENDING'
+            sos.save(update_fields=['assigned_mission', 'status', 'updated_at'])
+            event(sos, 'HANDOVER', 'Đội đã hủy nhận SOS; chờ phân công lại.', request.user)
+            if not m.zone_id and not m.assigned_sos.exists():
+                m.status = 'CANCELLED'
+                m.completed_at = timezone.now()
+                m.outcome_note = 'Đội đã hủy nhận SOS đơn lẻ.'
+                m.support_requests.exclude(status='CLOSED').update(status='CLOSED')
         elif action == 'resolve_sos':
             if m.status not in ['ACTIVE', 'NEEDS_HELP'] or not note:
                 raise ValidationError('Cần đến hiện trường và ghi kết quả trước khi đóng SOS.')
@@ -271,21 +288,30 @@ def _detail(request, pk, forced_action=None):
             if not resource_probe:
                 raise ValidationError('Đội chưa có hồ sơ nguồn lực.')
             resource = Resource.objects.select_for_update().get(pk=resource_probe.pk)
-            inventory = dict(resource.supplies or {})
-            needed = dict(sos.supplies_needed or {})
+            is_list_inventory = isinstance(resource.supplies, list)
+            inventory_list = list(resource.supplies or []) if is_list_inventory else []
+            inventory = {} if is_list_inventory else dict(resource.supplies or {})
+            needed = sos.supplies_needed if isinstance(sos.supplies_needed, dict) else {}
             curr = sos.supplies_delivered or {}
             for item, qty in clean.items():
-                if int(inventory.get(item, 0) or 0) < qty:
+                if is_list_inventory:
+                    if item not in inventory_list:
+                        raise ValidationError(f'Nguồn lực của đội chưa khai báo {item}.')
+                elif int(inventory.get(item, 0) or 0) < qty:
                     raise ValidationError(f'Nguồn lực của đội không đủ {item}.')
-                remaining = max(0, int(needed.get(item, 0) or 0) - int(curr.get(item, 0) or 0))
-                if item in needed and qty > remaining:
-                    raise ValidationError(f'{item} chỉ còn thiếu {remaining}.')
-                inventory[item] = int(inventory.get(item, 0) or 0) - qty
+                has_quantity = item in needed and (needed[item] is not None or item not in SUPPLY_SELECTION_TYPES)
+                if has_quantity:
+                    remaining = max(0, int(needed[item] or 0) - int(curr.get(item, 0) or 0))
+                    if qty > remaining:
+                        raise ValidationError(f'{item} chỉ còn thiếu {remaining}.')
+                if not is_list_inventory:
+                    inventory[item] = int(inventory.get(item, 0) or 0) - qty
                 curr[item] = int(curr.get(item, 0) or 0) + qty
             sos.supplies_delivered = curr
             sos.save(update_fields=['supplies_delivered'])
-            resource.supplies = inventory
-            resource.save(update_fields=['supplies', 'updated_at'])
+            if not is_list_inventory:
+                resource.supplies = inventory
+                resource.save(update_fields=['supplies', 'updated_at'])
             item_summary = ', '.join(f'{k}: {v}' for k, v in clean.items())
             event(sos, 'SUPPLIES', f'Đội đã tiếp tế: {item_summary}. {note}'.strip(), request.user)
         elif action == 'support':
@@ -299,6 +325,15 @@ def _detail(request, pk, forced_action=None):
             if qty < 1 or qty > 1000 or not resource_type:
                 raise ValidationError('Cần loại nguồn lực và số lượng từ 1 đến 1000.')
             SupportRequest.objects.create(mission=m, quantity=qty, resource_type=resource_type, note=note)
+            from communications.models import Notification
+            team_name = getattr(getattr(m.rescuer, 'rescuer_profile', None), 'unit_name', None) or getattr(m.rescuer, 'full_name', 'Đội cứu hộ')
+            zone_label = m.zone.name if m.zone else 'nhiệm vụ đơn lẻ'
+            Notification.objects.create(
+                mission=m,
+                zone=m.zone,
+                title=f'Yêu cầu chi viện từ {team_name}',
+                message=f'Khu vực: {zone_label} · Cần: {qty} {resource_type}. Lý do: {note}',
+            )
         elif action == 'close_support':
             support = get_object_or_404(SupportRequest, pk=request.data.get('support_id'), mission=m)
             if not note:
@@ -326,6 +361,15 @@ def _detail(request, pk, forced_action=None):
                 raise ValidationError('Vui lòng nêu rõ lý do hoặc tình huống cần chi viện.')
             m.status = 'NEEDS_HELP'
             m.outcome_note = f"[CẦN CHI VIỆN KHẨN CẤP]: {note}"
+            from communications.models import Notification
+            team_name = getattr(getattr(m.rescuer, 'rescuer_profile', None), 'unit_name', None) or getattr(m.rescuer, 'full_name', 'Đội cứu hộ')
+            zone_label = m.zone.name if m.zone else 'nhiệm vụ đơn lẻ'
+            Notification.objects.create(
+                mission=m,
+                zone=m.zone,
+                title=f'Khẩn cấp: {team_name} cần viện trợ',
+                message=f'Khu vực: {zone_label}. Nội dung: {note}',
+            )
         elif action in ['resume', 'active'] or (target == 'ACTIVE' and m.status == 'NEEDS_HELP'):
             m.status = 'ACTIVE'
             if note:
@@ -360,6 +404,7 @@ def _detail(request, pk, forced_action=None):
         m.save()
         labels = {'leave': 'Đã bàn giao/rút khỏi nhiệm vụ', 'decline': 'Đã từ chối nhiệm vụ',
             'claim_sos': 'Đã nhận SOS chưa phân công', 'resolve_sos': 'Đã ghi kết quả xử lý SOS',
+            'release_sos': 'Đã hủy nhận SOS; chờ phân công lại',
             'deliver_supplies': 'Đã ghi nhận tiếp tế hàng hóa',
             'support': 'Đã yêu cầu chi viện', 'close_support': 'Đã đóng nhu cầu chi viện',
             'complete': 'Đã hoàn thành nhiệm vụ', 'ACCEPTED': 'Đã nhận nhiệm vụ',

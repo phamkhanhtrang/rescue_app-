@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Menu, RefreshCw, Settings, User, ShieldAlert } from "lucide-react";
 import { api } from "../services/api";
+import NotificationBell from "./NotificationBell";
 
 interface HeaderProps {
   onOpenSidebar?: (open?: boolean) => void;
@@ -15,6 +16,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/follow-the-rescue-team": "Đội cứu hộ",
   "/ai-crawler": "AI Tìm tin",
   "/account": "Quản lý tài khoản",
+  "/notification": "Thông báo",
   "/notification-broadcast": "Phát tin cảnh báo",
   "/report": "Báo cáo",
   "/region-status": "Trạng thái khu vực",
@@ -108,6 +110,8 @@ export default function Header({ onOpenSidebar }: HeaderProps) {
             <Settings size={14} />
             <span className="hidden sm:inline">Cài đặt</span>
           </button>
+
+          <NotificationBell />
 
           <div className="h-6 w-px bg-slate-200 mx-1" />
 

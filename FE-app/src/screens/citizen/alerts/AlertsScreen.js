@@ -2,8 +2,10 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import React from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView, RefreshControl
+  TouchableOpacity, RefreshControl
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 import * as Location from 'expo-location';
 import { useFocusEffect } from '@react-navigation/native';
 
@@ -105,12 +107,12 @@ const AlertsScreen = ({ navigation }) => {
   });
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader />
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, readableContent]}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchAlerts(); }} />}
       >
@@ -308,7 +310,7 @@ const AlertsScreen = ({ navigation }) => {
         onConfirm={() => setModalConfig(prev => ({ ...prev, visible: false }))}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

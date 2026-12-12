@@ -9,6 +9,8 @@ urlpatterns = [
     # Zone CRUD
     path('zones/', views.zone_list, name='zone-list'),
     path('zones/create/', views.zone_create, name='zone-create'),
+    path('zones/unread-count/', views.zone_unread_count, name='zone-unread-count'),
+    path('zones/<uuid:pk>/seen/', views.mark_zone_seen, name='zone-mark-seen'),
     path('zones/<uuid:pk>/', views.zone_detail, name='zone-detail'),
     path('zones/manage/', flow.manage_zone, name='zone-manage'),
 
@@ -18,6 +20,8 @@ urlpatterns = [
     path('sos/create/', flow.create, name='sos-create'),
     path('sos/anonymous/', flow.create, name='sos-anonymous-create'),
     path('sos/bulk-offline-sync/', views.bulk_offline_sync, name='sos-bulk-offline-sync'),
+    path('sos/unread-count/', flow.sos_unread_count, name='sos-unread-count'),
+    path('sos/<uuid:pk>/seen/', flow.mark_sos_seen, name='sos-mark-seen'),
     path('sos/<uuid:pk>/', flow.detail, name='sos-detail'),
 
     # SOS Images

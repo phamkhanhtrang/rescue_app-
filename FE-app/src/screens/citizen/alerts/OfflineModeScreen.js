@@ -19,11 +19,11 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Animated,
   Platform,
   TextInput,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import * as Location from 'expo-location';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -361,7 +361,7 @@ const OfflineModeScreen = ({ navigation }) => {
   ];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: isBroadcasting ? '#070C18' : COLORS.bgDark }]}>
+    <ScreenSafeArea style={[styles.safe, { backgroundColor: isBroadcasting ? '#070C18' : COLORS.bgDark }]}>
       <SentinelHeader
         dark
         showBack
@@ -373,7 +373,12 @@ const OfflineModeScreen = ({ navigation }) => {
         <CameraView style={styles.hiddenCamera} facing="back" enableTorch={strobeOn} />
       )}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* 1. Báo động khẩn khi Ca-nô PING */}
         {pingAlert && (
           <View style={styles.pingAlertCard}>
@@ -645,7 +650,7 @@ const OfflineModeScreen = ({ navigation }) => {
         onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
         onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

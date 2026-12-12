@@ -48,6 +48,7 @@ class Zone(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     # expires_at = models.DateTimeField(null=True, blank=True, verbose_name='Thời điểm tự động hết hạn/ẩn')
+    is_seen_by_admin = models.BooleanField(default=False, verbose_name='Admin đã xem')
 
     class Meta:
         verbose_name = 'Vùng sự cố'
@@ -81,7 +82,6 @@ class SOSSignal(models.Model):
         ('RESCUE',  'Cứu người'),
         ('MEDICAL', 'Y tế'),
         ('FOOD',    'Thực phẩm'),
-        ('FIRE',    'Hỏa hoạn'),
         ('BLE', 'Cứu nạn Ngoại tuyến BLE'),
         ('OTHER',   'Khác'),
     )
@@ -158,6 +158,7 @@ class SOSSignal(models.Model):
     # Chỉ để bổ sung thông tin và gắn cờ; không dùng để loại bỏ SOS.
     ai_analysis = models.JSONField(default=dict, blank=True, verbose_name='Phân tích AI của ghi chú')
     updated_at = models.DateTimeField(auto_now=True)
+    is_seen_by_admin = models.BooleanField(default=False, db_index=True, verbose_name='Admin đã xem')
 
     class Meta:
         verbose_name = 'Tín hiệu SOS'

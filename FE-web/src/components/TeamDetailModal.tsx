@@ -30,6 +30,14 @@ export interface TeamDetailModalProps {
   onAssign?: (team: any) => void;
 }
 
+const MISSION_STATUS_LABELS: Record<string, string> = {
+  PENDING_ACCEPTANCE: "Chờ đội tiếp nhận",
+  ACCEPTED: "Đã nhận nhiệm vụ",
+  ON_MY_WAY: "Đang di chuyển",
+  ACTIVE: "Đang tác chiến",
+  NEEDS_HELP: "🚨 CẦN CHI VIỆN",
+};
+
 const SPECIALTY_LABELS: Record<string, string> = {
   SEARCH_RESCUE: "Tìm kiếm & Cứu nạn",
   MEDICAL: "Y tế cấp cứu",
@@ -82,6 +90,204 @@ const toSafeString = (val: any, fallback = ""): string => {
   }
   return String(val);
 };
+
+type WrongZoneEvidenceData = {
+  assigned_zone_name?: unknown;
+  actual_zone_name?: unknown;
+  distance_to_actual_km?: unknown;
+  distance_to_assigned_km?: unknown;
+  lat?: unknown;
+  lng?: unknown;
+};
+
+const evidenceNumber = (value: unknown): number | null => {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) {
+    return null;
+  }
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
+
+const evidenceDistanceFormat = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
+
+const formatEvidenceDistance = (value: unknown): string => {
+  const distance = evidenceNumber(value);
+  return distance !== null && distance >= 0
+    ? `${evidenceDistanceFormat.format(distance)} km`
+    : "Chưa có dữ liệu";
+};
+
+const formatEvidenceZoneName = (value: unknown): string =>
+  (typeof value === "string" && value.trim()) || "Chưa có dữ liệu";
+
+function WrongZoneEvidence({ evidence }: { evidence?: WrongZoneEvidenceData | null }) {
+  const lat = evidenceNumber(evidence?.lat);
+  const lng = evidenceNumber(evidence?.lng);
+  const coordinates = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+    ? { lat, lng }
+    : null;
+  const rows = [
+    { label: "Vùng được phân công", value: formatEvidenceZoneName(evidence?.assigned_zone_name) },
+    { label: "Vùng ghi nhận thực tế", value: formatEvidenceZoneName(evidence?.actual_zone_name) },
+    { label: "Khoảng cách đến vùng thực tế", value: formatEvidenceDistance(evidence?.distance_to_actual_km) },
+    { label: "Khoảng cách đến vùng phân công", value: formatEvidenceDistance(evidence?.distance_to_assigned_km) },
+  ];
+
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200/70 bg-white/70 px-3 py-2.5 text-xs">
+      <p className="mb-2 font-bold text-slate-800">Bằng chứng</p>
+      <dl className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2">
+        {rows.map(({ label, value }) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-slate-500">{label}</dt>
+            <dd className="mt-0.5 break-words font-semibold text-slate-800">{value}</dd>
+          </div>
+        ))}
+        <div className="mt-1 border-t border-slate-200 pt-2 sm:col-span-2">
+          <dt className="text-slate-500">Tọa độ GPS</dt>
+          <dd className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {coordinates ? (
+              <>
+                <span className="font-mono text-slate-800">
+                  {coordinates.lat.toFixed(6)}, {coordinates.lng.toFixed(6)}
+                </span>
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${coordinates.lat},${coordinates.lng}`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 font-semibold text-blue-700 hover:bg-blue-100"
+                >
+                  <MapPin size={13} aria-hidden="true" />
+                  Xem bản đồ
+                </a>
+              </>
+            ) : (
+              <span className="text-slate-600">Chưa có tọa độ</span>
+            )}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+const formatEvidenceDuration = (value: unknown): string => {
+  const seconds = evidenceNumber(value);
+  if (seconds === null || seconds < 0) return "Chưa có dữ liệu";
+  const rounded = Math.round(seconds);
+  if (rounded < 60) return `${rounded} giây`;
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  return secs > 0 ? `${mins} phút ${secs} giây` : `${mins} phút`;
+};
+
+const formatEvidenceSpeed = (value: unknown): string => {
+  const speed = evidenceNumber(value);
+  return speed !== null && speed >= 0
+    ? `${evidenceDistanceFormat.format(speed)} km/h`
+    : "Chưa có dữ liệu";
+};
+
+function EvidenceCoordsRow({ label, latVal, lngVal }: { label: string; latVal: unknown; lngVal: unknown }) {
+  const lat = evidenceNumber(latVal);
+  const lng = evidenceNumber(lngVal);
+  const coords = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+    ? { lat, lng }
+    : null;
+  return (
+    <div className="mt-1 border-t border-slate-200 pt-2 sm:col-span-2">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        {coords ? (
+          <>
+            <span className="font-mono text-slate-800">
+              {coords.lat.toFixed(6)}, {coords.lng.toFixed(6)}
+            </span>
+            <a
+              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${coords.lat},${coords.lng}`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              <MapPin size={13} aria-hidden="true" />
+              Xem bản đồ
+            </a>
+          </>
+        ) : (
+          <span className="text-slate-600">Chưa có tọa độ</span>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function AnomalyEvidence({ type, evidence }: { type: string; evidence?: Record<string, any> | null }) {
+  if (type === "WRONG_ZONE") {
+    return <WrongZoneEvidence evidence={evidence} />;
+  }
+
+  const ev = evidence || {};
+  let rows: { label: string; value: string; fullWidth?: boolean }[] = [];
+  let extraContent: React.ReactNode = null;
+
+  if (type === "GPS_SPOOF") {
+    rows = [
+      { label: "Quãng đường di chuyển", value: formatEvidenceDistance(ev.distance_km) },
+      { label: "Thời gian chênh lệch", value: formatEvidenceDuration(ev.delta_seconds) },
+      { label: "Tốc độ ước tính", value: formatEvidenceSpeed(ev.speed_kmh) },
+      { label: "Ngưỡng cảnh báo", value: formatEvidenceSpeed(ev.threshold_kmh) },
+    ];
+    extraContent = (
+      <>
+        <EvidenceCoordsRow label="Tọa độ cũ" latVal={ev.prev_lat} lngVal={ev.prev_lng} />
+        <EvidenceCoordsRow label="Tọa độ mới" latVal={ev.new_lat} lngVal={ev.new_lng} />
+      </>
+    );
+  } else if (type === "ABANDONED_MISSION") {
+    const prevStatus = typeof ev.previous_status === "string"
+      ? (MISSION_STATUS_LABELS[ev.previous_status] || ev.previous_status)
+      : "Chưa có dữ liệu";
+    rows = [
+      { label: "Vùng nhiệm vụ", value: formatEvidenceZoneName(ev.zone_name) },
+      { label: "Trạng thái trước khi rút", value: prevStatus },
+      ...(ev.reason ? [{ label: "Lý do rút lui / bàn giao", value: String(ev.reason), fullWidth: true }] : []),
+    ];
+  } else if (type === "ACCEPTANCE_TIMEOUT") {
+    rows = [
+      { label: "Vùng nhiệm vụ", value: formatEvidenceZoneName(ev.zone_name) },
+      { label: "Trạng thái trực", value: ev.is_on_duty === true ? "Đang bật trực" : ev.is_on_duty === false ? "Không trực" : "Chưa có dữ liệu" },
+      { label: "Thời gian đã chờ", value: formatEvidenceDuration(ev.waited_seconds) },
+      { label: "Thời gian quy định", value: formatEvidenceDuration(ev.timeout_seconds) },
+    ];
+  } else if (type === "LOW_ACCEPTANCE") {
+    const count = evidenceNumber(ev.consecutive_timeouts);
+    const threshold = evidenceNumber(ev.threshold);
+    rows = [
+      { label: "Số lần quá hạn liên tiếp", value: count !== null ? `${count} lần` : "Chưa có dữ liệu" },
+      { label: "Ngưỡng gắn cờ cảnh báo", value: threshold !== null ? `${threshold} lần liên tiếp` : "Chưa có dữ liệu" },
+    ];
+  } else {
+    rows = Object.entries(ev).map(([key, val]) => ({
+      label: key,
+      value: val === null || val === undefined ? "Chưa có dữ liệu" : typeof val === "object" ? JSON.stringify(val) : String(val),
+    }));
+  }
+
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200/70 bg-white/70 px-3 py-2.5 text-xs">
+      <p className="mb-2 font-bold text-slate-800">Bằng chứng</p>
+      <dl className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2">
+        {rows.map(({ label, value, fullWidth }) => (
+          <div key={label} className={fullWidth ? "min-w-0 sm:col-span-2" : "min-w-0"}>
+            <dt className="text-slate-500">{label}</dt>
+            <dd className="mt-0.5 break-words font-semibold text-slate-800">{value}</dd>
+          </div>
+        ))}
+        {extraContent}
+      </dl>
+    </div>
+  );
+}
 
 const toSafeDateString = (val: any, includeTime = false): string => {
   if (!val) return "N/A";
@@ -195,18 +401,19 @@ function TeamDetailModalContent({
   }, [teamId, initialTeam]);
 
   // Load đầy đủ thông tin đội khi mở modal
-  const fetchFullData = useCallback(async () => {
+  const fetchFullData = useCallback(async (signal: AbortSignal) => {
     if (!targetId) return;
     setLoading(true);
     try {
       const [rescuersRes, resourcesRes, missionsRes, zonesRes, anomaliesRes] = await Promise.all([
         api.rescuers.getAll().catch(() => ({ data: [] })),
         api.resources.getAll().catch(() => ({ data: [] })),
-        api.missions.getAll().catch(() => ({ data: [] })),
+        api.missions.getAll({ rescuer_id: targetId, active: true }).catch(() => ({ data: [] })),
         api.zones.getAll().catch(() => ({ data: [] })),
         api.anomalies.getAll({ rescuer_id: targetId }).catch(() => ({ data: { results: [] } })),
       ]);
 
+      if (signal.aborted) return;
       const fetchedAnomalies = Array.isArray(anomaliesRes?.data?.results) ? anomaliesRes.data.results : [];
       setAnomalyLogs(fetchedAnomalies);
 
@@ -269,26 +476,32 @@ function TeamDetailModalContent({
           )
         );
       });
-      setActiveMission(foundActiveMission || initialTeam?.computed?.activeMission || null);
+      const mission = foundActiveMission || initialTeam?.computed?.activeMission || null;
+      const detail = mission?.id ? await api.missions.getDetail(String(mission.id), signal).catch(() => null) : null;
+      if (!signal.aborted) {
+        const currentMission = detail?.data || mission;
+        setActiveMission(["COMPLETED", "CANCELLED"].includes(currentMission?.status) ? null : currentMission);
+      }
     } catch (err) {
-      console.error("Lỗi tải chi tiết đội cứu hộ:", err);
+      if (!signal.aborted) console.error("Lỗi tải chi tiết đội cứu hộ:", err);
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [targetId, initialTeam]);
 
   useEffect(() => {
-    if (isOpen) {
-      setActiveTab("profile");
-      setHistoryLoaded(false);
-      setHistory([]);
-      if (initialTeam) {
-        setTeamData(initialTeam);
-        setResourceData(initialTeam.computed?.resource || null);
-        setActiveMission(initialTeam.computed?.activeMission || null);
-      }
-      fetchFullData();
+    if (!isOpen) return;
+    const controller = new AbortController();
+    setActiveTab("profile");
+    setHistoryLoaded(false);
+    setHistory([]);
+    if (initialTeam) {
+      setTeamData(initialTeam);
+      setResourceData(initialTeam.computed?.resource || null);
     }
+    setActiveMission(initialTeam?.computed?.activeMission || null);
+    void fetchFullData(controller.signal);
+    return () => controller.abort();
   }, [isOpen, initialTeam, fetchFullData]);
 
   // Tải lịch sử nhiệm vụ khi chuyển tab
@@ -321,6 +534,9 @@ function TeamDetailModalContent({
   const profile = teamData?.rescuer_profile || {};
   const computed = teamData?.computed || {};
   const resource = resourceData || computed?.resource || null;
+  const emergencySupportNote = toSafeString(activeMission?.outcome_note)
+    .replace(/^\[CẦN CHI VIỆN KHẨN CẤP\]:\s*/, "").trim();
+  const supportRequests = Array.isArray(activeMission?.support_requests) ? activeMission.support_requests : [];
 
   const rawFullName = teamData?.full_name || teamData?.rescuer_name || profile?.full_name;
   const fullName = toSafeString(rawFullName, "Cứu hộ viên");
@@ -561,23 +777,24 @@ function TeamDetailModalContent({
                   <div className="flex items-center gap-2 text-red-800 font-black text-sm">
                     <AlertTriangle size={18} className="text-red-600 shrink-0" />
                     <span>PHÁT HIỆN BẤT THƯỜNG TÁC CHIẾN</span>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {anomalies.map((anom: any, i: number) => {
+                        const text =
+                          typeof anom === "object"
+                            ? anom.title || anom.desc || anom.label || anom.name || JSON.stringify(anom)
+                            : String(anom);
+                        return (
+                          <span
+                            key={i}
+                            className="px-2.5 py-1 rounded-lg bg-red-100 text-red-800 font-bold text-xs border border-red-200"
+                          >
+                            ⚠️ {text}
+                          </span>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {anomalies.map((anom: any, i: number) => {
-                      const text =
-                        typeof anom === "object"
-                          ? anom.title || anom.desc || anom.label || anom.name || JSON.stringify(anom)
-                          : String(anom);
-                      return (
-                        <span
-                          key={i}
-                          className="px-2.5 py-1 rounded-lg bg-red-100 text-red-800 font-bold text-xs border border-red-200"
-                        >
-                          ⚠️ {text}
-                        </span>
-                      );
-                    })}
-                  </div>
+
                 </div>
               )}
 
@@ -860,7 +1077,7 @@ function TeamDetailModalContent({
                           ? "bg-red-100 text-red-700 animate-pulse font-black"
                           : "bg-blue-100 text-blue-800"
                           }`}>
-                          {activeMission.status === "NEEDS_HELP" ? "🚨 CẦN CHI VIỆN" : toSafeString(activeMission.status, "ĐANG TIẾN HÀNH")}
+                          {MISSION_STATUS_LABELS[activeMission.status] || "Đang tiến hành"}
                         </span>
                       </div>
 
@@ -869,9 +1086,23 @@ function TeamDetailModalContent({
                           <p className="font-black text-xs flex items-center gap-1.5 text-red-700 uppercase tracking-wide">
                             🚨 TÍN HIỆU CẦN CHI VIỆN KHẨN CẤP
                           </p>
-                          <p className="mt-1 font-semibold text-xs text-red-800 leading-relaxed">
-                            {toSafeString(activeMission.outcome_note, "Đội đang gặp khó khăn và cần chi viện tại thực địa.")}
+                          <p className="mt-1 whitespace-pre-wrap break-words text-xs font-semibold leading-relaxed text-red-800">
+                            {emergencySupportNote || "Đội đang gặp khó khăn và cần chi viện tại thực địa."}
                           </p>
+                        </div>
+                      )}
+
+                      {supportRequests.length > 0 && (
+                        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                          <p className="text-xs font-bold text-amber-900">Yêu cầu chi viện vật tư</p>
+                          <ul className="space-y-2">
+                            {supportRequests.map((request: { id: string; resource_type: string; quantity: number; note: string }) => (
+                              <li key={request.id} className="rounded-lg bg-white px-2.5 py-2 text-xs text-slate-700">
+                                <p className="font-semibold">{request.quantity} {request.resource_type}</p>
+                                {request.note && <p className="mt-1 whitespace-pre-wrap break-words">{request.note}</p>}
+                              </li>
+                            ))}
+                          </ul>
                         </div>
                       )}
 
@@ -889,12 +1120,14 @@ function TeamDetailModalContent({
                         </span>
                       </div>
 
-                      <div>
-                        <span className="text-slate-400 font-semibold block mb-1">Mệnh lệnh & Ghi chú chỉ huy:</span>
-                        <div className="bg-slate-50 p-2.5 rounded-xl text-slate-700 font-medium leading-relaxed border border-slate-100 italic">
-                          "{toSafeString(activeMission.notes, "Không có ghi chú thêm từ chỉ huy.")}"
+                      {activeMission.status !== "NEEDS_HELP" && (
+                        <div>
+                          <span className="text-slate-400 font-semibold block mb-1">Mệnh lệnh & Ghi chú chỉ huy:</span>
+                          <div className="bg-slate-50 p-2.5 rounded-xl text-slate-700 font-medium leading-relaxed border border-slate-100 italic">
+                            "{toSafeString("Không có ghi chú thêm từ chỉ huy.")}"
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
                   ) : (
                     <div className="py-6 text-center bg-slate-50 rounded-2xl">
@@ -992,9 +1225,12 @@ function TeamDetailModalContent({
                         </div>
                         <p className="text-slate-700 mt-1 leading-relaxed">{toSafeString(a.description)}</p>
                         {a.evidence && Object.keys(a.evidence).length > 0 && (
-                          <div className="mt-1.5 text-[11px] text-slate-600 font-mono bg-white/70 px-2.5 py-1.5 rounded-lg border border-slate-200/70 break-all">
-                            Bằng chứng: {JSON.stringify(a.evidence)}
-                          </div>
+                          <details className="mt-2">
+                            <summary className="w-fit cursor-pointer rounded-md text-xs font-semibold text-blue-700 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
+                              Chi tiết
+                            </summary>
+                            <AnomalyEvidence type={a.anomaly_type} evidence={a.evidence} />
+                          </details>
                         )}
                         {!a.is_resolved && (
                           <div className="mt-2 flex justify-end">

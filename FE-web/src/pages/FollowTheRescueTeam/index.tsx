@@ -6,6 +6,24 @@ import ActionMenu, { ActionMenuItem } from "../../components/ActionMenu";
 import { api } from "../../services/api";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { useRescuerRealtime } from "../../hooks/useRescuerRealtime";
+import { useZoneRealtime } from "../../hooks/useZoneRealtime";
+import { useRescueRealtime } from "../../hooks/useRescueRealtime";
+import { useSosRealtime } from "../../hooks/useSosRealtime";
+import { useResourceRealtime } from "../../hooks/useResourceRealtime";
+import { useAnomalyRealtime } from "../../hooks/useAnomalyRealtime";
+
+const FOLLOW_DATA_SOURCES = {
+  rescuers: () => api.rescuers.getAll(),
+  zones: () => api.zones.getAll(),
+  missions: () => api.missions.getAll(),
+  sos: () => api.sos.getAll(),
+  resources: () => api.resources.getAll().catch(() => ({ data: { results: [] } })),
+  anomalies: () => api.anomalies.getAll({ is_resolved: "false" }).catch(() => ({ data: { results: [] } })),
+} as const;
+
+type FollowDataKey = keyof typeof FOLLOW_DATA_SOURCES;
+const ALL_FOLLOW_KEYS = Object.keys(FOLLOW_DATA_SOURCES) as FollowDataKey[];
 import {
   MapContainer,
   TileLayer,
@@ -184,6 +202,15 @@ export default function FollowTheRescueTeamPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
   const loadPending = useRef(false);
+  const queuedKeys = useRef<Set<FollowDataKey>>(new Set());
+  const lastData = useRef<Record<FollowDataKey, any[]>>({
+    rescuers: [],
+    zones: [],
+    missions: [],
+    sos: [],
+    resources: [],
+    anomalies: [],
+  });
   const mounted = useRef(false);
   const fittedInitialBounds = useRef(false);
 
@@ -217,269 +244,308 @@ export default function FollowTheRescueTeamPage() {
   // Ref lưu lịch sử vị trí để phát hiện đứng yên thời gian thực (> 5 phút)
   const movementHistoryRef = useRef<Record<string, { lat: number; lng: number; lastMovedAt: number }>>({});
 
-  // ── Lấy toàn bộ dữ liệu ───────────────────────────────────────────
-  const fetchRescuers = useCallback(async (isManual = false) => {
-    if (loadPending.current) return;
+  // ── Xử lý dữ liệu từ cache cục bộ ────────────────────────────────
+  const applyData = useCallback(() => {
+    if (!mounted.current) return;
+
+    const fetchedZones = lastData.current.zones;
+    const fetchedRescuers = lastData.current.rescuers;
+    const fetchedMissions = lastData.current.missions;
+    const fetchedSos = lastData.current.sos;
+    const fetchedResources = lastData.current.resources;
+    const fetchedAnomalies = lastData.current.anomalies;
+
+    setZones(fetchedZones);
+    setMissions(fetchedMissions);
+    setSosSignals(
+      fetchedSos.filter(
+        (s: any) => s.status === "PENDING" || s.status === "ACKNOWLEDGED"
+      )
+    );
+
+    const now = Date.now();
+    const detectedAnomalies: any[] = [];
+    const validCoordinates: [number, number][] = [];
+
+    // Xử lý từng đội cứu hộ
+    const processed = fetchedRescuers.map((team: any) => {
+      const profile = team.rescuer_profile || {};
+      const rawLat = parseFloat(profile.current_lat);
+      const rawLng = parseFloat(profile.current_lng);
+      const hasGps = !isNaN(rawLat) && !isNaN(rawLng) && rawLat !== 0 && rawLng !== 0;
+
+      const lat = hasGps ? rawLat : null;
+      const lng = hasGps ? rawLng : null;
+
+      if (hasGps && lat !== null && lng !== null) {
+        validCoordinates.push([lat, lng]);
+      }
+
+      // Tìm mission đang hoạt động của đội
+      const activeMission = fetchedMissions.find(
+        (m: any) =>
+          m.rescuer === team.id &&
+          ["PENDING_ACCEPTANCE", "ACCEPTED", "ON_MY_WAY", "ACTIVE", "NEEDS_HELP"].includes(m.status)
+      );
+
+      // Xác định vùng gần nhất nếu có GPS
+      let closestZone: any = null;
+      let minDistance = Infinity;
+
+      if (hasGps && lat !== null && lng !== null) {
+        fetchedZones.forEach((z: any) => {
+          const zLat = parseFloat(z.location_lat);
+          const zLng = parseFloat(z.location_lng);
+          if (!isNaN(zLat) && !isNaN(zLng)) {
+            const dist = calculateDistance(lat, lng, zLat, zLng);
+            if (dist < minDistance) {
+              minDistance = dist;
+              closestZone = z;
+            }
+          }
+        });
+      }
+
+      // Đang trong phạm vi vùng (bán kính tối thiểu 3km hoặc theo radius_meters của vùng)
+      const zoneRadiusKm = Math.max(3, (Number(closestZone?.radius_meters) || 0) / 1000);
+      const isInZone = hasGps && minDistance <= zoneRadiusKm && closestZone !== null;
+      const currentZone = isInZone ? closestZone : null;
+      const assignedZoneName = activeMission ? activeMission.zone_name : null;
+      const assignedZoneId = activeMission ? (typeof activeMission.zone === "object" ? activeMission.zone?.id : activeMission.zone) : null;
+
+      // Xác định trạng thái nghiệp vụ chuẩn xác
+      let computedStatus = "TẠM DỪNG";
+      if (activeMission) {
+        if (activeMission.status === "NEEDS_HELP") {
+          computedStatus = "CẦN HỖ TRỢ";
+        } else if (activeMission.status === "ACTIVE" || isInZone) {
+          computedStatus = "ĐANG CỨU HỘ";
+        } else if (activeMission.status === "ON_MY_WAY" || activeMission.status === "ACCEPTED") {
+          computedStatus = "ĐANG DI CHUYỂN";
+        } else {
+          computedStatus = "ĐANG DI CHUYỂN";
+        }
+      } else {
+        if (profile.is_on_duty) {
+          computedStatus = "SẴN SÀNG";
+        } else {
+          computedStatus = "NGHỈ CA";
+        }
+      }
+
+      // ── Logic phát hiện bất thường hợp lý ──
+      const teamAnomalies: string[] = [];
+
+      // 1. Cảnh báo đội gặp nguy hiểm
+      if (computedStatus === "CẦN HỖ TRỢ") {
+        teamAnomalies.push("YÊU CẦU CHI VIỆN");
+        detectedAnomalies.push({
+          id: `sos-${team.id}`,
+          type: "danger",
+          title: "ĐỘI PHÁT TÍN HIỆU CẦN HỖ TRỢ",
+          desc: `Đội ${profile.unit_name || team.full_name} đang gặp nguy hiểm hoặc quá tải tại khu vực ${assignedZoneName || "chưa rõ"}.`,
+          teamId: team.id,
+        });
+      }
+
+      // 2. Cảnh báo không di chuyển (> 5 phút)
+      if (hasGps && lat !== null && lng !== null) {
+        const history = movementHistoryRef.current[team.id];
+        if (!history) {
+          movementHistoryRef.current[team.id] = { lat, lng, lastMovedAt: now };
+        } else {
+          const distMoved = calculateDistance(history.lat, history.lng, lat, lng);
+          if (distMoved > 0.05) {
+            // Đã di chuyển hơn 50 mét
+            movementHistoryRef.current[team.id] = { lat, lng, lastMovedAt: now };
+          } else {
+            const stationaryDurationMs = now - history.lastMovedAt;
+            // Nếu đang có trạng thái DI CHUYỂN mà đứng yên hơn 5 phút
+            if (computedStatus === "ĐANG DI CHUYỂN" && stationaryDurationMs > 5 * 60 * 1000) {
+              const minutes = Math.floor(stationaryDurationMs / 60000);
+              teamAnomalies.push(`ĐỨNG YÊN (${minutes}p)`);
+              detectedAnomalies.push({
+                id: `stationary-${team.id}`,
+                type: "warning",
+                title: "ĐỨNG YÊN BẤT THƯỜNG",
+                desc: `Đội ${profile.unit_name || team.full_name} đang nhận nhiệm vụ di chuyển nhưng không thay đổi vị trí trong ${minutes} phút.`,
+                teamId: team.id,
+              });
+            }
+          }
+        }
+      }
+
+      // 3. Cảnh báo sai vùng phân công (chỉ khi đang ở trạng thái CỨU HỘ)
+      if (
+        computedStatus === "ĐANG CỨU HỘ" &&
+        currentZone &&
+        assignedZoneName &&
+        currentZone.name !== assignedZoneName
+      ) {
+        teamAnomalies.push("SAI VÙNG PHÂN CÔNG");
+        detectedAnomalies.push({
+          id: `wrong-zone-${team.id}`,
+          type: "danger",
+          title: "SAI VÙNG PHÂN CÔNG",
+          desc: `Đội ${profile.unit_name || team.full_name} đang cứu hộ tại ${currentZone.name} nhưng nhiệm vụ được phân công là ở ${assignedZoneName}.`,
+          teamId: team.id,
+        });
+      }
+
+      // 4. Dấu hiệu bất thường từ Backend (lưu lịch sử & bằng chứng)
+      const backendAnomalies = fetchedAnomalies.filter((a: any) => String(a.rescuer_id) === String(team.id));
+      const ANOMALY_BADGES: Record<string, string> = {
+        GPS_SPOOF: "NGHI VẤN GPS",
+        WRONG_ZONE: "SAI VÙNG",
+        ABANDONED_MISSION: "BỎ NHIỆM VỤ",
+        ACCEPTANCE_TIMEOUT: "QUÁ HẠN NHẬN NV",
+        LOW_ACCEPTANCE: "ÍT XÁC NHẬN NV",
+      };
+      backendAnomalies.forEach((a: any) => {
+        const badge = ANOMALY_BADGES[a.anomaly_type] || a.anomaly_type;
+        if (!teamAnomalies.includes(badge)) {
+          teamAnomalies.push(badge);
+        }
+        if (a.severity === "HIGH" || a.severity === "MEDIUM") {
+          detectedAnomalies.push({
+            id: `backend-${a.id}`,
+            type: a.severity === "HIGH" ? "danger" : "warning",
+            title: `${badge}: ${profile.unit_name || team.full_name}`,
+            desc: a.description,
+            teamId: team.id,
+          });
+        }
+      });
+
+      // Gắn tài nguyên (nếu có)
+      const teamResource = fetchedResources.find(
+        (r: any) => r.rescuer === team.id || r.rescuer?.id === team.id
+      );
+
+      return {
+        ...team,
+        computed: {
+          hasGps,
+          lat,
+          lng,
+          minDistance: hasGps ? minDistance : null,
+          status: computedStatus,
+          currentZone,
+          assignedZoneName,
+          assignedZoneId,
+          activeMission,
+          anomalies: teamAnomalies,
+          resource: teamResource || null,
+        },
+      };
+    });
+
+    setRescuers(processed);
+    setSelectedDetailTeam((prev: any) => (prev ? processed.find((t: any) => t.id === prev.id) || prev : null));
+    setAnomalies(detectedAnomalies);
+
+    // Gợi ý phân bổ thông minh
+    const newSuggestions: any[] = [];
+    fetchedZones.forEach((z: any) => {
+      if (z.status === "ACTIVE") {
+        const activeTeams = fetchedMissions.filter((m: any) => {
+          const zId = typeof m.zone === "object" ? m.zone?.id : m.zone;
+          return zId === z.id && !["COMPLETED", "CANCELLED"].includes(m.status);
+        }).length;
+
+        if (z.severity === "CRITICAL" && activeTeams < 2) {
+          newSuggestions.push({
+            id: `sug-crit-${z.id}`,
+            type: "danger",
+            title: `VÙNG NGUY CẤP THIẾU QUÂN`,
+            desc: `Vùng ${z.name} mức độ NGUY CẤP nhưng chỉ có ${activeTeams} đội phụ trách. Đề xuất bổ sung gấp.`,
+          });
+        } else if ((z.people_affected || 0) > 30 && activeTeams < 2) {
+          newSuggestions.push({
+            id: `sug-peo-${z.id}`,
+            type: "warning",
+            title: `CẦN TĂNG CƯỜNG NHÂN LỰC`,
+            desc: `Vùng ${z.name} có ${z.people_affected} người bị nạn nhưng chỉ có ${activeTeams} đội hoạt động.`,
+          });
+        }
+      }
+    });
+    setSuggestions(newSuggestions);
+
+    // Tự động căn khung hình (FitBounds) nếu chưa có thao tác tay
+    if (validCoordinates.length > 0 && !fittedInitialBounds.current) {
+      fittedInitialBounds.current = true;
+      setMapBounds(validCoordinates);
+    }
+  }, []);
+
+  // ── Lấy dữ liệu (toàn bộ khi mở/làm mới, hoặc chỉ phần thay đổi theo realtime) ──
+  const fetchRescuers = useCallback(async (keys: FollowDataKey[] = ALL_FOLLOW_KEYS, isManual = false) => {
+    if (loadPending.current) {
+      keys.forEach((key) => queuedKeys.current.add(key));
+      return;
+    }
     loadPending.current = true;
     if (isManual) setIsRefreshing(true);
     try {
-      const [rescuersRes, zonesRes, missionsRes, sosRes, resourcesRes, anomaliesRes] = await Promise.all([
-        api.rescuers.getAll(),
-        api.zones.getAll(),
-        api.missions.getAll(),
-        api.sos.getAll(),
-        api.resources.getAll().catch(() => ({ data: { results: [] } })),
-        api.anomalies.getAll({ is_resolved: "false" }).catch(() => ({ data: { results: [] } })),
-      ]);
+      await Promise.all(
+        keys.map(async (key) => {
+          const res = await FOLLOW_DATA_SOURCES[key]();
+          const rows = res?.data?.results || res?.data || [];
+          if (Array.isArray(rows)) {
+            lastData.current[key] = rows;
+          }
+        })
+      );
       if (!mounted.current) return;
 
-      const fetchedZones = zonesRes.data?.results || zonesRes.data || [];
-      const fetchedRescuers = rescuersRes.data?.results || rescuersRes.data || [];
-      const fetchedMissions = missionsRes.data?.results || missionsRes.data || [];
-      const fetchedSos = sosRes.data?.results || sosRes.data || [];
-      const fetchedResources = resourcesRes.data?.results || resourcesRes.data || [];
-      const fetchedAnomalies = anomaliesRes.data?.results || anomaliesRes.data || [];
-
-      setZones(fetchedZones);
-      setMissions(fetchedMissions);
-      setSosSignals(
-        fetchedSos.filter(
-          (s: any) => s.status === "PENDING" || s.status === "ACKNOWLEDGED"
-        )
-      );
-
-      const now = Date.now();
-      const detectedAnomalies: any[] = [];
-      const validCoordinates: [number, number][] = [];
-
-      // Xử lý từng đội cứu hộ
-      const processed = fetchedRescuers.map((team: any) => {
-        const profile = team.rescuer_profile || {};
-        const rawLat = parseFloat(profile.current_lat);
-        const rawLng = parseFloat(profile.current_lng);
-        const hasGps = !isNaN(rawLat) && !isNaN(rawLng) && rawLat !== 0 && rawLng !== 0;
-
-        const lat = hasGps ? rawLat : null;
-        const lng = hasGps ? rawLng : null;
-
-        if (hasGps && lat !== null && lng !== null) {
-          validCoordinates.push([lat, lng]);
-        }
-
-        // Tìm mission đang hoạt động của đội
-        const activeMission = fetchedMissions.find(
-          (m: any) =>
-            m.rescuer === team.id &&
-            ["PENDING_ACCEPTANCE", "ACCEPTED", "ON_MY_WAY", "ACTIVE", "NEEDS_HELP"].includes(m.status)
-        );
-
-        // Xác định vùng gần nhất nếu có GPS
-        let closestZone: any = null;
-        let minDistance = Infinity;
-
-        if (hasGps && lat !== null && lng !== null) {
-          fetchedZones.forEach((z: any) => {
-            const zLat = parseFloat(z.location_lat);
-            const zLng = parseFloat(z.location_lng);
-            if (!isNaN(zLat) && !isNaN(zLng)) {
-              const dist = calculateDistance(lat, lng, zLat, zLng);
-              if (dist < minDistance) {
-                minDistance = dist;
-                closestZone = z;
-              }
-            }
-          });
-        }
-
-        // Đang trong phạm vi vùng (bán kính tối thiểu 3km hoặc theo radius_meters của vùng)
-        const zoneRadiusKm = Math.max(3, (Number(closestZone?.radius_meters) || 0) / 1000);
-        const isInZone = hasGps && minDistance <= zoneRadiusKm && closestZone !== null;
-        const currentZone = isInZone ? closestZone : null;
-        const assignedZoneName = activeMission ? activeMission.zone_name : null;
-        const assignedZoneId = activeMission ? (typeof activeMission.zone === "object" ? activeMission.zone?.id : activeMission.zone) : null;
-
-        // Xác định trạng thái nghiệp vụ chuẩn xác
-        let computedStatus = "TẠM DỪNG";
-        if (activeMission) {
-          if (activeMission.status === "NEEDS_HELP") {
-            computedStatus = "CẦN HỖ TRỢ";
-          } else if (activeMission.status === "ACTIVE" || isInZone) {
-            computedStatus = "ĐANG CỨU HỘ";
-          } else if (activeMission.status === "ON_MY_WAY" || activeMission.status === "ACCEPTED") {
-            computedStatus = "ĐANG DI CHUYỂN";
-          } else {
-            computedStatus = "ĐANG DI CHUYỂN";
-          }
-        } else {
-          if (profile.is_on_duty) {
-            computedStatus = "SẴN SÀNG";
-          } else {
-            computedStatus = "NGHỈ CA";
-          }
-        }
-
-        // ── Logic phát hiện bất thường hợp lý ──
-        const teamAnomalies: string[] = [];
-
-        // 1. Cảnh báo đội gặp nguy hiểm
-        if (computedStatus === "CẦN HỖ TRỢ") {
-          teamAnomalies.push("YÊU CẦU CHI VIỆN");
-          detectedAnomalies.push({
-            id: `sos-${team.id}`,
-            type: "danger",
-            title: "ĐỘI PHÁT TÍN HIỆU CẦN HỖ TRỢ",
-            desc: `Đội ${profile.unit_name || team.full_name} đang gặp nguy hiểm hoặc quá tải tại khu vực ${assignedZoneName || "chưa rõ"}.`,
-            teamId: team.id,
-          });
-        }
-
-        // 2. Cảnh báo không di chuyển (> 5 phút)
-        if (hasGps && lat !== null && lng !== null) {
-          const history = movementHistoryRef.current[team.id];
-          if (!history) {
-            movementHistoryRef.current[team.id] = { lat, lng, lastMovedAt: now };
-          } else {
-            const distMoved = calculateDistance(history.lat, history.lng, lat, lng);
-            if (distMoved > 0.05) {
-              // Đã di chuyển hơn 50 mét
-              movementHistoryRef.current[team.id] = { lat, lng, lastMovedAt: now };
-            } else {
-              const stationaryDurationMs = now - history.lastMovedAt;
-              // Nếu đang có trạng thái DI CHUYỂN mà đứng yên hơn 5 phút
-              if (computedStatus === "ĐANG DI CHUYỂN" && stationaryDurationMs > 5 * 60 * 1000) {
-                const minutes = Math.floor(stationaryDurationMs / 60000);
-                teamAnomalies.push(`ĐỨNG YÊN (${minutes}p)`);
-                detectedAnomalies.push({
-                  id: `stationary-${team.id}`,
-                  type: "warning",
-                  title: "ĐỨNG YÊN BẤT THƯỜNG",
-                  desc: `Đội ${profile.unit_name || team.full_name} đang nhận nhiệm vụ di chuyển nhưng không thay đổi vị trí trong ${minutes} phút.`,
-                  teamId: team.id,
-                });
-              }
-            }
-          }
-        }
-
-        // 3. Cảnh báo sai vùng phân công (chỉ khi đang ở trạng thái CỨU HỘ)
-        if (
-          computedStatus === "ĐANG CỨU HỘ" &&
-          currentZone &&
-          assignedZoneName &&
-          currentZone.name !== assignedZoneName
-        ) {
-          teamAnomalies.push("SAI VÙNG PHÂN CÔNG");
-          detectedAnomalies.push({
-            id: `wrong-zone-${team.id}`,
-            type: "danger",
-            title: "SAI VÙNG PHÂN CÔNG",
-            desc: `Đội ${profile.unit_name || team.full_name} đang cứu hộ tại ${currentZone.name} nhưng nhiệm vụ được phân công là ở ${assignedZoneName}.`,
-            teamId: team.id,
-          });
-        }
-
-        // 4. Dấu hiệu bất thường từ Backend (lưu lịch sử & bằng chứng)
-        const backendAnomalies = fetchedAnomalies.filter((a: any) => String(a.rescuer_id) === String(team.id));
-        const ANOMALY_BADGES: Record<string, string> = {
-          GPS_SPOOF: "NGHI VẤN GPS",
-          WRONG_ZONE: "SAI VÙNG",
-          ABANDONED_MISSION: "BỎ NHIỆM VỤ",
-          ACCEPTANCE_TIMEOUT: "QUÁ HẠN NHẬN NV",
-          LOW_ACCEPTANCE: "ÍT XÁC NHẬN NV",
-        };
-        backendAnomalies.forEach((a: any) => {
-          const badge = ANOMALY_BADGES[a.anomaly_type] || a.anomaly_type;
-          if (!teamAnomalies.includes(badge)) {
-            teamAnomalies.push(badge);
-          }
-          if (a.severity === "HIGH" || a.severity === "MEDIUM") {
-            detectedAnomalies.push({
-              id: `backend-${a.id}`,
-              type: a.severity === "HIGH" ? "danger" : "warning",
-              title: `${badge}: ${profile.unit_name || team.full_name}`,
-              desc: a.description,
-              teamId: team.id,
-            });
-          }
-        });
-
-        // Gắn tài nguyên (nếu có)
-        const teamResource = fetchedResources.find(
-          (r: any) => r.rescuer === team.id || r.rescuer?.id === team.id
-        );
-
-        return {
-          ...team,
-          computed: {
-            hasGps,
-            lat,
-            lng,
-            minDistance: hasGps ? minDistance : null,
-            status: computedStatus,
-            currentZone,
-            assignedZoneName,
-            assignedZoneId,
-            activeMission,
-            anomalies: teamAnomalies,
-            resource: teamResource || null,
-          },
-        };
-      });
-
-      setRescuers(processed);
-      setSelectedDetailTeam((prev: any) => (prev ? processed.find((t: any) => t.id === prev.id) || prev : null));
-      setAnomalies(detectedAnomalies);
-
-      // Gợi ý phân bổ thông minh
-      const newSuggestions: any[] = [];
-      fetchedZones.forEach((z: any) => {
-        if (z.status === "ACTIVE") {
-          const activeTeams = fetchedMissions.filter((m: any) => {
-            const zId = typeof m.zone === "object" ? m.zone?.id : m.zone;
-            return zId === z.id && !["COMPLETED", "CANCELLED"].includes(m.status);
-          }).length;
-
-          if (z.severity === "CRITICAL" && activeTeams < 2) {
-            newSuggestions.push({
-              id: `sug-crit-${z.id}`,
-              type: "danger",
-              title: `VÙNG NGUY CẤP THIẾU QUÂN`,
-              desc: `Vùng ${z.name} mức độ NGUY CẤP nhưng chỉ có ${activeTeams} đội phụ trách. Đề xuất bổ sung gấp.`,
-            });
-          } else if ((z.people_affected || 0) > 30 && activeTeams < 2) {
-            newSuggestions.push({
-              id: `sug-peo-${z.id}`,
-              type: "warning",
-              title: `CẦN TĂNG CƯỜNG NHÂN LỰC`,
-              desc: `Vùng ${z.name} có ${z.people_affected} người bị nạn nhưng chỉ có ${activeTeams} đội hoạt động.`,
-            });
-          }
-        }
-      });
-      setSuggestions(newSuggestions);
-
-      // Tự động căn khung hình (FitBounds) nếu chưa có thao tác tay
-      if (validCoordinates.length > 0 && !fittedInitialBounds.current) {
-        fittedInitialBounds.current = true;
-        setMapBounds(validCoordinates);
-      }
-
-      if (mounted.current) { setLastUpdated(new Date()); setLoadError(''); }
+      applyData();
+      setLastUpdated(new Date());
+      setLoadError("");
     } catch (error) {
       console.error("Lỗi cập nhật dữ liệu đội cứu trợ:", error);
       if (mounted.current) setLoadError(apiErrorMessage(error));
     } finally {
       loadPending.current = false;
       if (mounted.current) { setLoading(false); setIsRefreshing(false); }
+      if (mounted.current && queuedKeys.current.size > 0) {
+        const nextKeys = [...queuedKeys.current];
+        queuedKeys.current.clear();
+        void fetchRescuers(nextKeys);
+      }
     }
-  }, []);
+  }, [applyData]);
 
   useEffect(() => {
     mounted.current = true;
-    fetchRescuers();
-    const interval = setInterval(() => { if (!document.hidden) fetchRescuers(); }, 20000); // tần sất cập nhật
-    return () => { mounted.current = false; clearInterval(interval); };
+    void fetchRescuers();
+    return () => { mounted.current = false; };
   }, [fetchRescuers]);
+
+  useRescuerRealtime(() => {
+    void fetchRescuers(["rescuers"]);
+  });
+
+  useZoneRealtime(() => {
+    void fetchRescuers(["zones"]);
+  });
+
+  useRescueRealtime(() => {
+    void fetchRescuers(["missions"]);
+  });
+
+  useSosRealtime(() => {
+    void fetchRescuers(["sos"]);
+  });
+
+  useResourceRealtime(() => {
+    void fetchRescuers(["resources"]);
+  });
+
+  useAnomalyRealtime(() => {
+    void fetchRescuers(["anomalies"]);
+  });
 
   // Căn bản đồ bao quát tất cả
   const handleFitBoundsAll = () => {
@@ -562,7 +628,7 @@ export default function FollowTheRescueTeamPage() {
       setAssigningTeam(null);
       setAssignZoneId("");
       setAssignNotes("");
-      fetchRescuers();
+      void fetchRescuers(["missions", "zones"]);
     } catch (err: any) {
       alert(err?.response?.data?.detail || err?.response?.data?.error || "Lỗi khi gán nhiệm vụ.");
     } finally {
@@ -626,7 +692,7 @@ export default function FollowTheRescueTeamPage() {
   return (
     <AdminLayout>
       <div className="space-y-6">
-        <DataNotice loading={loading} error={loadError} onRetry={() => fetchRescuers(true)} hasData={rescuers.length > 0 || zones.length > 0} />
+        <DataNotice loading={loading} error={loadError} onRetry={() => void fetchRescuers(ALL_FOLLOW_KEYS, true)} hasData={rescuers.length > 0 || zones.length > 0} />
         {/* Header Action Bar */}
         <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 pb-2 border-b border-slate-200">
           <div>
@@ -648,7 +714,7 @@ export default function FollowTheRescueTeamPage() {
               <Clock size={14} className="text-slate-400" />
               <span>Cập nhật: {lastUpdated.toLocaleTimeString("vi-VN")}</span>
               <button
-                onClick={() => fetchRescuers(true)}
+                onClick={() => void fetchRescuers(ALL_FOLLOW_KEYS, true)}
                 disabled={isRefreshing}
                 title="Làm mới ngay"
                 className="ml-1 text-blue-600 hover:text-blue-800 disabled:opacity-50 cursor-pointer"
@@ -1304,7 +1370,7 @@ export default function FollowTheRescueTeamPage() {
               <AIAssignment
                 isModal={true}
                 onAssigned={() => {
-                  fetchRescuers();
+                  void fetchRescuers(["missions", "rescuers", "zones"]);
                 }}
               />
             </div>

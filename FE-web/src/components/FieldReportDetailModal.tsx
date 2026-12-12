@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
 import { apiErrorMessage } from "../utils/apiError";
 import {
@@ -70,35 +70,38 @@ export default function FieldReportDetailModal({
   const [waterLevelInput, setWaterLevelInput] = useState<string>("");
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
+  const detailRequest = useRef<AbortController | null>(null);
+
   const loadDetail = async (id: string) => {
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
     setLoading(true);
     setFeedbackMsg(null);
     try {
-      const res = await api.fieldReports.getDetail(id);
+      const res = await api.fieldReports.getDetail(id, controller.signal);
+      if (controller.signal.aborted) return;
       setReport(res.data);
-      if (res.data?.water_level_cm !== undefined && res.data?.water_level_cm !== null) {
-        setWaterLevelInput(String(res.data.water_level_cm));
-      }
+      setWaterLevelInput(res.data?.water_level_cm == null ? "" : String(res.data.water_level_cm));
     } catch (err) {
-      setFeedbackMsg({ type: "err", text: apiErrorMessage(err) });
+      if (!controller.signal.aborted) setFeedbackMsg({ type: "err", text: apiErrorMessage(err) });
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (isOpen && reportId) {
-      if (initialReport && initialReport.id === reportId) {
-        setReport(initialReport);
-      }
+      setReport(initialReport?.id === reportId ? initialReport : null);
       void loadDetail(reportId);
     } else if (!isOpen) {
       setFeedbackMsg(null);
       setNote("");
     }
+    return () => detailRequest.current?.abort();
   }, [isOpen, reportId]);
 
-  if (!isOpen || (!report && !loading)) return null;
+  if (!isOpen) return null;
 
   const handleAdminToggleHide = async () => {
     if (!report?.id) return;
@@ -192,7 +195,7 @@ export default function FieldReportDetailModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[1200] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-label="Chi tiết báo cáo hiện trường" className="fixed inset-0 z-[1200] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
@@ -226,6 +229,7 @@ export default function FieldReportDetailModal({
 
           <button
             onClick={onClose}
+            aria-label="Đóng báo cáo"
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -234,10 +238,17 @@ export default function FieldReportDetailModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {loading && !report ? (
+          {!report && (loading || !feedbackMsg) ? (
             <div className="py-12 text-center text-slate-500 text-sm flex items-center justify-center gap-2">
               <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
               <span>Đang tải dữ liệu hiện trường...</span>
+            </div>
+          ) : !report ? (
+            <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+              <p>{feedbackMsg?.text}</p>
+              <button type="button" className="mt-2 font-semibold underline" onClick={() => { if (reportId) void loadDetail(reportId); }}>
+                Thử lại
+              </button>
             </div>
           ) : (
             <>

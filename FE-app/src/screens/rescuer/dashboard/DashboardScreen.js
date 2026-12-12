@@ -10,12 +10,15 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView, ActivityIndicator,
-  RefreshControl, Dimensions,
+  TouchableOpacity, ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
@@ -38,6 +41,7 @@ import {
   parseSosDetails,
   formatTimeAgo,
   getEmergencyTypeLabel,
+  getSosVerificationMeta,
 } from '../../../utils/rescuerFormatters';
 
 const MISSION_STATUS_LABEL = {
@@ -53,8 +57,10 @@ const getMissionStatusText = (status) => MISSION_STATUS_LABEL[status] || status 
 
 const formatDisplayName = (name, desc, id) => formatZoneDisplayName(name, desc, id);
 
+const OPEN_SOS_STATUSES = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'];
 const DashboardScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
+  const dataRequest = useRef(0);
   const [zones, setZones] = useState([]);
   const [pendingSos, setPendingSos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -110,15 +116,20 @@ const DashboardScreen = ({ navigation }) => {
   }, []);
   useLiveRefresh(loadNews, 45000);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    const requestId = ++dataRequest.current;
     try {
       const [zonesData, missionsData, resourcesData, sosData] = await Promise.all([
         API.zones.getAll(),
         API.missions.getAll({ rescuer_id: userInfo?.id }),
         API.resources.current(),
-        API.sos.getAll().catch(() => ({ results: [] })),
+        API.sos.getAll({ signal_type: 'SOS' }).catch(() => ({ results: [] })),
       ]);
+      if (requestId !== dataRequest.current) return;
       setError('');
+
+      const rawSos = Array.isArray(sosData) ? sosData : (sosData?.results || []);
+      const openSos = rawSos.filter(sos => OPEN_SOS_STATUSES.includes(sos.status));
 
       const rawMissions = Array.isArray(missionsData) ? missionsData : (missionsData?.results || []);
       const activeStatuses = ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'];
@@ -127,7 +138,8 @@ const DashboardScreen = ({ navigation }) => {
       const rawZones = Array.isArray(zonesData) ? zonesData : (zonesData?.results || []);
       const myZones = myMissions.map(m => {
         const matchedZone = rawZones.find(z => z.id === m.zone);
-        const directSos = m.sos?.[0];
+        const assignedSos = openSos.filter(sos => sos.assigned_mission === m.id);
+        const directSos = m.zone ? null : assignedSos[0];
         return {
           ...matchedZone,
           id: m.zone || m.id,
@@ -136,6 +148,7 @@ const DashboardScreen = ({ navigation }) => {
           severity: matchedZone?.severity || 'HIGH',
           _mission: m,
           _isDirect: !m.zone,
+          _openSos: assignedSos,
         };
       });
 
@@ -145,25 +158,25 @@ const DashboardScreen = ({ navigation }) => {
       const totalStaff = resourcesData?.resource?.number_staff || 1;
       setExtraStats({ completed: completedCount, staff: totalStaff });
 
-      // Lọc các SOS chưa có đội phụ trách
-      const rawSos = Array.isArray(sosData) ? sosData : (sosData?.results || []);
-      const unassigned = rawSos.filter(s =>
-        !s.assigned_mission &&
-        ['PENDING', 'ACKNOWLEDGED'].includes(s.status)
-      ).slice(0, 4);
+      const unassigned = openSos.filter(sos => !sos.assigned_mission).slice(0, 4);
       setPendingSos(unassigned);
 
     } catch (err) {
-      setError(err.message || 'Không thể tải dữ liệu điều hành tác chiến.');
+      if (requestId === dataRequest.current) {
+        setError(err.message || 'Không thể tải dữ liệu điều hành tác chiến.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === dataRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, [userInfo?.id]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     fetchData();
-  }, []);
+    return () => { dataRequest.current += 1; };
+  }, [fetchData]));
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -195,14 +208,15 @@ const DashboardScreen = ({ navigation }) => {
   };
 
   const topActiveMission = zones[0];
+  const visibleSos = topActiveMission ? zones.flatMap(zone => zone._openSos) : pendingSos;
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader />
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, readableContent]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} color={RCOLORS.primary} />
@@ -228,7 +242,7 @@ const DashboardScreen = ({ navigation }) => {
                   <View style={styles.heroMetaRight}>
                     <MaterialCommunityIcons name="alert-circle-outline" size={14} color="#64748B" />
                     <Text style={styles.heroTimeLabel}>
-                      {topActiveMission._mission?.sos?.length || 1} điểm SOS
+                      {topActiveMission._openSos.length} SOS còn mở
                     </Text>
                   </View>
                 </View>
@@ -343,19 +357,24 @@ const DashboardScreen = ({ navigation }) => {
               <MaterialCommunityIcons name="chevron-right" size={22} color="#38BDF8" />
             </TouchableOpacity>
 
-            {/* ─── 2. DANH SÁCH SOS CHƯA CÓ ĐỘI TIẾP NHẬN ─── */}
-            {pendingSos.length > 0 && !topActiveMission && (
+            {/* ─── 2. DANH SÁCH SOS CÒN MỞ ─── */}
+            {visibleSos.length > 0 && (
               <View style={styles.sectionContainer}>
                 <View style={styles.sectionHeaderRow}>
-                  <Text style={styles.sectionTitle}>Tín hiệu SOS cần ứng cứu</Text>
+                  <Text style={styles.sectionTitle}>
+                    {topActiveMission ? 'SOS đang phụ trách' : 'Tín hiệu SOS cần ứng cứu'}
+                  </Text>
                   <View style={styles.urgentCountBadge}>
-                    <Text style={styles.urgentCountText}>{pendingSos.length} ca chờ</Text>
+                    <Text style={styles.urgentCountText}>
+                      {visibleSos.length} {topActiveMission ? 'ca còn mở' : 'ca chờ'}
+                    </Text>
                   </View>
                 </View>
 
-                {pendingSos.map(sos => {
+                {visibleSos.map(sos => {
                   const parsed = parseSosDetails(sos);
                   const timeAgo = formatTimeAgo(sos.created_at);
+                  const verification = getSosVerificationMeta(sos.verification_status);
                   return (
                     <View key={sos.id} style={styles.sosCard}>
                       <View style={styles.sosHeader}>
@@ -366,6 +385,18 @@ const DashboardScreen = ({ navigation }) => {
                           {timeAgo ? <Text style={styles.sosTimeText}>{timeAgo}</Text> : null}
                           <Text style={styles.sosPeopleText}>👥 {sos.people_count || 1} người</Text>
                         </View>
+                      </View>
+
+                      <View style={styles.sosVerificationRow}>
+                        <Text style={[styles.sosVerificationBadge, {
+                          color: verification.color,
+                          backgroundColor: verification.backgroundColor,
+                        }]}>
+                          {verification.label}
+                        </Text>
+                        <Text style={styles.sosZoneText}>
+                          {sos.zone ? (sos.zone_name || 'SOS trong khu vực') : 'SOS đơn lẻ'}
+                        </Text>
                       </View>
 
                       <Text style={styles.sosAddress} numberOfLines={2}>
@@ -389,7 +420,12 @@ const DashboardScreen = ({ navigation }) => {
                         <TouchableOpacity
                           style={styles.sosAcceptBtn}
                           onPress={() => {
-                            if (sos.zone) {
+                            if (sos.assigned_mission) {
+                              navigation.navigate('MissionsTab', {
+                                screen: 'ActiveMissionScreen',
+                                params: { missionId: sos.assigned_mission },
+                              });
+                            } else if (sos.zone) {
                               navigation.navigate('MissionsTab', {
                                 screen: 'ZoneDetailScreen',
                                 params: { zoneId: sos.zone }
@@ -399,7 +435,9 @@ const DashboardScreen = ({ navigation }) => {
                             }
                           }}
                         >
-                          <Text style={styles.sosAcceptText}>XEM & TIẾP NHẬN</Text>
+                          <Text style={styles.sosAcceptText}>
+                            {sos.assigned_mission ? 'XEM NHIỆM VỤ' : 'XEM & TIẾP NHẬN'}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -562,7 +600,7 @@ const DashboardScreen = ({ navigation }) => {
         onDismissLater={() => markPermissionPromptCooldown('dashboard_auto')}
         onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -643,38 +681,45 @@ const styles = StyleSheet.create({
   },
   heroActionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
     marginTop: 4,
   },
   heroBtnPrimary: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 132,
     backgroundColor: RCOLORS.primary,
     borderRadius: 10,
-    height: 48,
+    minHeight: 48,
+    padding: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
   heroBtnPrimaryText: {
+    flexShrink: 1,
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 14,
     letterSpacing: 0.3,
   },
   heroBtnSecondary: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 132,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
     borderRadius: 10,
-    height: 48,
+    minHeight: 48,
+    padding: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
   heroBtnSecondaryText: {
+    flexShrink: 1,
     color: RCOLORS.primary,
     fontWeight: '700',
     fontSize: 14,
@@ -792,6 +837,24 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#D97706',
+  },
+  sosVerificationRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sosVerificationBadge: {
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  sosZoneText: {
+    flexShrink: 1,
+    color: RCOLORS.textSecondary,
+    fontSize: 12,
   },
   sosPeopleText: {
     fontSize: 12,

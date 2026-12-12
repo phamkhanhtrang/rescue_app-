@@ -1,16 +1,50 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Case, When, Value, IntegerField, Exists, OuterRef
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rescue_operations.flow import admin
 from .access import coordinates, visible_alerts
-from .models import Alert, AlertVote, AlertRead, PushDevice
+from .models import Alert, AlertVote, AlertRead, Notification, PushDevice
 from .serializers import AlertSerializer, AlertListSerializer, AlertVoteSerializer
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_notification_list(request):
+    if not admin(request.user):
+        raise PermissionDenied()
+    notifications = Notification.objects.annotate(
+        report_id=Coalesce('crowd_report_id', 'crowd_report_vote__report_id')
+    ).values('id', 'title', 'message', 'report_id', 'zone_id', 'mission_id', 'is_read', 'created_at')
+    return Response({'results': list(notifications)})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_notification_unread_count(request):
+    if not admin(request.user):
+        raise PermissionDenied()
+    notifications = Notification.objects.all()
+    return Response({
+        'count': notifications.filter(is_read=False).count(),
+        'latest_id': notifications.values_list('id', flat=True).first(),
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_admin_notification_read(request, pk):
+    if not admin(request.user):
+        raise PermissionDenied()
+    if not Notification.objects.filter(pk=pk).update(is_read=True):
+        get_object_or_404(Notification.objects.only('pk'), pk=pk)
+    return Response({'is_read': True})
 
 
 def feed(request, management=False):

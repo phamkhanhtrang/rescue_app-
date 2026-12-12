@@ -71,8 +71,9 @@ SUPPLIES_META = {
 class Resource(models.Model):
     """
     Nguồn lực khai báo bởi cứu hộ viên.
-    supplies lưu dưới dạng JSON (chỉ giữ món có số lượng > 0):
-    {"food": 100, "water": 50, "medicine": 20}
+    supplies lưu dưới dạng JSON danh sách mã vật tư đã chọn:
+    ["food", "rice"]
+    (vẫn tương thích dữ liệu cũ dạng dict {"food": 100, "water": 50}).
     """
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     rescuer = models.ForeignKey(
@@ -88,7 +89,7 @@ class Resource(models.Model):
     number_staff = models.IntegerField(default=1, verbose_name='Số lượng thành viên trong nhóm')
     vehicle_count = models.PositiveIntegerField(default=1)
     specialties = models.JSONField(default=list, blank=True)
-    supplies = models.JSONField(default=dict, blank=True, verbose_name='Chi tiết vật tư (JSON)')
+    supplies = models.JSONField(default=list, blank=True, verbose_name='Chi tiết vật tư (JSON)')
     verification_status = models.CharField(max_length=20, default='SELF_DECLARED')
     confirmed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -100,7 +101,14 @@ class Resource(models.Model):
         db_table = 'resources'
 
     def save(self, *args, **kwargs):
-        if isinstance(self.supplies, dict):
+        if isinstance(self.supplies, list):
+            self.supplies = list(
+                dict.fromkeys(
+                    k for k in self.supplies
+                    if isinstance(k, str) and k in SUPPLIES_META
+                )
+            )
+        elif isinstance(self.supplies, dict):
             self.supplies = {
                 k: int(v)
                 for k, v in self.supplies.items()
@@ -110,7 +118,7 @@ class Resource(models.Model):
                 and int(v) > 0
             }
         else:
-            self.supplies = {}
+            self.supplies = []
         super().save(*args, **kwargs)
 
     def __str__(self):

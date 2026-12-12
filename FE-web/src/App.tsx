@@ -10,6 +10,7 @@ const RescueZoneManagement = lazy(() => import("./pages/RescueZoneManagement"));
 const FollowTheRescueTeam = lazy(() => import("./pages/FollowTheRescueTeam"));
 const RegionStatus = lazy(() => import("./pages/RegionStatus"));
 const Account = lazy(() => import("./pages/Account"));
+const Notification = lazy(() => import("./pages/Notification"));
 const NotificationBroadcast = lazy(() => import("./pages/NotificationBroadcast"));
 const Report = lazy(() => import("./pages/Report"));
 const DetailReport = lazy(() => import("./pages/DetailReport"));
@@ -89,6 +90,7 @@ function App() {
               <Route path="/region-status" element={<RegionStatus />} />
               <Route path="/region-status/:id" element={<RegionStatus />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/notification" element={<Notification />} />
               <Route path="/notification-broadcast" element={<NotificationBroadcast />} />
               <Route path="/report" element={<Report />} />
               <Route path="/detail-report" element={<DetailReport />} />

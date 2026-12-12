@@ -18,6 +18,7 @@ import logging
 import math
 from decimal import Decimal
 from typing import Optional
+from django.db import transaction
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -210,17 +211,18 @@ def run_clustering(only_unassigned: bool = True) -> dict:
             zone_name = _auto_zone_name(center_lat, center_lng, len(cluster), cluster)
             max_dist = max((haversine_m(center_lat, center_lng, lat, lng) for lat, lng in lats_lngs), default=0.0)
             radius_m = int(math.ceil(max(float(CLUSTER_RADIUS_M), max_dist)))
-            zone = Zone.objects.create(
-                name=zone_name,
-                status='ACTIVE',
-                severity=severity,
-                incident_type=_dominant_incident_type(cluster),
-                location_lat=Decimal(str(center_lat)),
-                location_lng=Decimal(str(center_lng)),
-                radius_meters=radius_m,
-                people_affected=total_people,
-                rescuers_needed=max(1, total_people // 5),
-            )
+            with transaction.atomic():
+                zone = Zone.objects.create(
+                    name=zone_name,
+                    status='ACTIVE',
+                    severity=severity,
+                    incident_type=_dominant_incident_type(cluster),
+                    location_lat=Decimal(str(center_lat)),
+                    location_lng=Decimal(str(center_lng)),
+                    radius_meters=radius_m,
+                    people_affected=total_people,
+                    rescuers_needed=max(1, total_people // 5),
+                )
             stats['zones_created'] += 1
         else:
             # SOS đơn lẻ (1 SOS) đứng độc lập và không gần zone nào -> Giữ nguyên zone=None (SOS phản ứng nhanh)

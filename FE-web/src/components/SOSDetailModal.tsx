@@ -12,6 +12,7 @@ interface SOSDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   onUpdated?: () => void;
+  onViewed?: (id: string) => void;
 }
 
 const VERIFICATION_MAP: Record<string, { label: string; bg: string; text: string; border: string }> = {
@@ -39,8 +40,38 @@ const PRESET_FAKE_REASONS = [
   'Địa chỉ và tọa độ không có thật',
 ];
 const SUPPLY_LABELS: Record<string, string> = {
-  water: 'Nước uống', food: 'Thực phẩm/mì', medicine: 'Thuốc men',
+  water: 'Nước uống', food: 'Thực phẩm', medicine: 'Thuốc men',
   life_jacket: 'Áo phao', rice: 'Gạo/muối',
+};
+
+const EDITABLE_SUPPLIES = ['food', 'life_jacket', 'medicine', 'water'] as const;
+type EditableSupply = typeof EDITABLE_SUPPLIES[number];
+
+type SupplyNeeds = string[] | Record<string, unknown>;
+
+function readSupplyNeeds(needs?: SupplyNeeds | null) {
+  const types = Array.isArray(needs) ? needs : needs?.supply_types;
+  const items = new Map<string, number | null>();
+  if (Array.isArray(types)) {
+    for (const item of types) {
+      if (typeof item === 'string') items.set(item, null);
+    }
+  }
+  if (needs && !Array.isArray(needs)) {
+    for (const [item, value] of Object.entries(needs)) {
+      if (value === null && EDITABLE_SUPPLIES.some(key => key === item)) {
+        items.set(item, null);
+      } else if ((typeof value === 'number' || typeof value === 'string') && Number(value) > 0) {
+        items.set(item, Number(value));
+      }
+    }
+  }
+  return items;
+}
+
+const readSupplySelection = (needs?: SupplyNeeds | null) => {
+  const items = readSupplyNeeds(needs);
+  return EDITABLE_SUPPLIES.filter(key => items.has(key));
 };
 
 const EVENT_KIND_META: Record<string, { label: string; cls: string }> = {
@@ -54,13 +85,13 @@ const EVENT_KIND_META: Record<string, { label: string; cls: string }> = {
   REQUEST_INFO: { label: '📞 Yêu cầu bổ sung', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
 };
 
-export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SOSDetailModalProps) {
+export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onViewed }: SOSDetailModalProps) {
   const [sos, setSos] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const [supplyNeeds, setSupplyNeeds] = useState<Record<string, string>>({ water: '0', food: '0', medicine: '0', life_jacket: '0' });
+  const [supplyTypes, setSupplyTypes] = useState<EditableSupply[]>([]);
 
   // Reject / Fake modal state
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -68,29 +99,28 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
   const [customReason, setCustomReason] = useState('');
   const [enforcementNotice, setEnforcementNotice] = useState('');
 
-  const fetchDetail = async () => {
+  const fetchDetail = async (signal: AbortSignal) => {
     if (!sosId) return;
     setLoading(true);
     setError('');
     try {
       const res = await api.sos.getDetail(sosId);
+      if (signal.aborted) return;
       setSos(res.data);
-      setSupplyNeeds({
-        water: String(res.data.supplies_needed?.water || 0),
-        food: String(res.data.supplies_needed?.food || 0),
-        medicine: String(res.data.supplies_needed?.medicine || 0),
-        life_jacket: String(res.data.supplies_needed?.life_jacket || 0),
-      });
+      onViewed?.(sosId);
+      setSupplyTypes(readSupplySelection(res.data.supplies_needed));
     } catch (err: any) {
+      if (signal.aborted) return;
       setError(err?.response?.data?.error || err?.message || 'Không thể tải thông tin SOS');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
+    const controller = new AbortController();
     if (isOpen && sosId) {
-      fetchDetail();
+      void fetchDetail(controller.signal);
       setShowRejectModal(false);
       setSelectedImage(null);
       setEnforcementNotice('');
@@ -98,6 +128,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
       setSos(null);
       setEnforcementNotice('');
     }
+    return () => controller.abort();
   }, [isOpen, sosId]);
 
   if (!isOpen) return null;
@@ -129,13 +160,25 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
   const vInfo = VERIFICATION_MAP[sos?.verification_status || 'UNVERIFIED'] || VERIFICATION_MAP.UNVERIFIED;
   const eInfo = EMERGENCY_MAP[sos?.emergency_type?.toUpperCase()] || { label: sos?.emergency_type || 'Cứu hộ', icon: '🚨' };
 
+  const supplyEntries = [...readSupplyNeeds(sos?.supplies_needed)];
+
+  const toggleSupplyNeed = (key: EditableSupply) => {
+    setSupplyTypes(current => current.includes(key)
+      ? current.filter(item => item !== key)
+      : [...current, key]);
+  };
+
   const saveSupplyNeeds = async () => {
     if (!sosId) return;
     setSubmitting(true);
     try {
-      const supplies_needed = Object.fromEntries(Object.entries(supplyNeeds).map(([key, value]) => [key, Math.max(0, Number(value) || 0)]));
-      const res = await api.sos.action(sosId, { action: 'update_supplies_needed', supplies_needed, message: 'Admin cập nhật nhu cầu tiếp tế.' });
+      const res = await api.sos.action(sosId, {
+        action: 'update_supplies_needed',
+        supply_types: supplyTypes,
+        message: 'Admin cập nhật nhu cầu tiếp tế.',
+      });
       setSos(res.data);
+      setSupplyTypes(readSupplySelection(res.data.supplies_needed));
       onUpdated?.();
     } catch (err: any) {
       alert(err?.response?.data?.error || err?.message || 'Không thể cập nhật nhu cầu tiếp tế.');
@@ -490,20 +533,21 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                     )}
 
                     {/* Relief Supplies Needs & Delivered */}
-                    {(sos.supplies_needed || sos.supplies_delivered) && (
+                    {(supplyEntries.length > 0 || sos.supplies_delivered) && (
                       <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
                         <h4 className="text-xs font-black uppercase text-slate-500 tracking-wider flex items-center gap-1.5">
                           <Package size={14} className="text-[#B7131A]" /> Sổ Tiếp Tế & Nhu Cầu Cứu Trợ
                         </h4>
 
                         {/* Needs */}
-                        {sos.supplies_needed && Object.keys(sos.supplies_needed).length > 0 && (
+                        {supplyEntries.length > 0 && (
                           <div>
                             <p className="text-[11px] text-slate-500 font-bold mb-1">Nhu cầu cần hỗ trợ:</p>
                             <div className="flex flex-wrap gap-1.5">
-                              {Object.entries(sos.supplies_needed).map(([item, qty]: any) => (
+                              {supplyEntries.map(([item, qty]) => (
                                 <span key={item} className="px-2 py-0.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-md text-xs font-black">
-                                  {SUPPLY_LABELS[item] || item}: cần {qty} · còn {Math.max(0, Number(qty) - Number(sos.supplies_delivered?.[item] || 0))}
+                                  {SUPPLY_LABELS[item] || item}
+                                  {qty !== null && `: cần ${qty} · còn ${Math.max(0, Number(qty) - Number(sos.supplies_delivered?.[item] || 0))}`}
                                 </span>
                               ))}
                             </div>
@@ -641,20 +685,30 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated }: SO
                       <div className="p-5 rounded-2xl border border-slate-200 bg-white space-y-3">
                         <div>
                           <h3 className="text-sm font-black text-slate-900 flex items-center gap-2"><Package size={17} className="text-[#B7131A]" /> Khai báo nhu cầu tiếp tế</h3>
-                          <p className="text-[11px] text-slate-500 mt-1">Nhập tổng nhu cầu của hộ. Hệ thống tự trừ phần các đội đã giao.</p>
+                          <p className="mt-1 text-[11px] text-slate-500">Chọn các vật phẩm cần tiếp tế.</p>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          {[
-                            ['water', 'Nước uống'], ['food', 'Thực phẩm/mì'],
-                            ['medicine', 'Thuốc men'], ['life_jacket', 'Áo phao'],
-                          ].map(([key, label]) => (
-                            <label key={key} className="text-[11px] font-bold text-slate-600">
-                              {label}
-                              <input type="number" min="0" value={supplyNeeds[key]} onChange={event => setSupplyNeeds(current => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black" />
-                            </label>
-                          ))}
+                          {EDITABLE_SUPPLIES.map(key => {
+                            const selected = supplyTypes.includes(key);
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                aria-pressed={selected}
+                                disabled={submitting}
+                                onClick={() => toggleSupplyNeed(key)}
+                                className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2.5 text-left text-xs font-bold transition-colors disabled:opacity-50 ${selected
+                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                              >
+                                {SUPPLY_LABELS[key]}
+                                {selected && <CheckCircle size={14} className="shrink-0" aria-hidden="true" />}
+                              </button>
+                            );
+                          })}
                         </div>
-                        <button onClick={saveSupplyNeeds} disabled={submitting} className="w-full py-2.5 bg-slate-900 disabled:opacity-40 text-white rounded-xl text-xs font-black">Lưu nhu cầu tiếp tế</button>
+                        <button type="button" onClick={saveSupplyNeeds} disabled={submitting} className="w-full py-2.5 bg-slate-900 disabled:opacity-40 text-white rounded-xl text-xs font-black">Lưu nhu cầu tiếp tế</button>
                       </div>
                       <div className="p-6 rounded-2xl border border-slate-200 bg-slate-50 space-y-4">
                         <div>

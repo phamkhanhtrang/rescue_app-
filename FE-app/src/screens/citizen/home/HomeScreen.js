@@ -14,9 +14,12 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView, Platform, Dimensions,
+  TouchableOpacity, Platform,
   Linking, ActivityIndicator, Modal, RefreshControl
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 import MapView, { Marker, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 
@@ -32,21 +35,20 @@ import {
   markPermissionPromptCooldown,
 } from '../../../services/permissionService';
 
-const { width } = Dimensions.get('window');
 
 const PLATFORM_CONFIG = {
   VNEXPRESS: { label: 'VnExpress', color: '#991B1B', bg: '#FEE2E2', border: '#FECACA' },
-  TUOITRE:   { label: 'Tuổi Trẻ',  color: '#B91C1C', bg: '#FEE2E2', border: '#FECACA' },
+  TUOITRE: { label: 'Tuổi Trẻ', color: '#B91C1C', bg: '#FEE2E2', border: '#FECACA' },
   THANHNIEN: { label: 'Thanh Niên', color: '#1D4ED8', bg: '#DBEAFE', border: '#BFDBFE' },
-  DANTRI:    { label: 'Dân Trí',   color: '#047857', bg: '#D1FAE5', border: '#A7F3D0' },
-  GDACS:     { label: 'GDACS',     color: '#C2410C', bg: '#FFEDD5', border: '#FED7AA' },
+  DANTRI: { label: 'Dân Trí', color: '#047857', bg: '#D1FAE5', border: '#A7F3D0' },
+  GDACS: { label: 'GDACS', color: '#C2410C', bg: '#FFEDD5', border: '#FED7AA' },
 };
 
 const SEVERITY_CONFIG = {
   CRITICAL: { label: 'Khẩn cấp', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA', icon: '🔴' },
-  HIGH:     { label: 'Nguy cơ cao', color: '#EA580C', bg: '#FFF7ED', border: '#FFEDD5', icon: '🟠' },
-  MEDIUM:   { label: 'Theo dõi', color: '#0284C7', bg: '#F0F9FF', border: '#BAE6FD', icon: '🔵' },
-  LOW:      { label: 'Thông tin', color: '#475569', bg: '#F8FAFC', border: '#E2E8F0', icon: '⚪' },
+  HIGH: { label: 'Nguy cơ cao', color: '#EA580C', bg: '#FFF7ED', border: '#FFEDD5', icon: '🟠' },
+  MEDIUM: { label: 'Theo dõi', color: '#0284C7', bg: '#F0F9FF', border: '#BAE6FD', icon: '🔵' },
+  LOW: { label: 'Thông tin', color: '#475569', bg: '#F8FAFC', border: '#E2E8F0', icon: '⚪' },
 };
 
 const cleanHtml = (str) => {
@@ -181,12 +183,12 @@ const HomeScreen = ({ navigation }) => {
 
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader />
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, readableContent]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -204,16 +206,16 @@ const HomeScreen = ({ navigation }) => {
           const isWarning = level === 'WARNING';
           const theme = isDanger
             ? {
-                bg: '#FEF2F2',
-                border: '#FECACA',
-                iconBg: '#FEE2E2',
-                iconColor: '#DC2626',
-                iconName: 'alert-circle',
-                badgeText: 'Cảnh báo nguy hiểm · 1km',
-                badgeColor: '#B91C1C',
-              }
+              bg: '#FEF2F2',
+              border: '#FECACA',
+              iconBg: '#FEE2E2',
+              iconColor: '#DC2626',
+              iconName: 'alert-circle',
+              badgeText: 'Cảnh báo nguy hiểm · 1km',
+              badgeColor: '#B91C1C',
+            }
             : isWarning
-            ? {
+              ? {
                 bg: '#FFFBEB',
                 border: '#FDE68A',
                 iconBg: '#FEF3C7',
@@ -222,25 +224,25 @@ const HomeScreen = ({ navigation }) => {
                 badgeText: 'Cần chú ý · 1km',
                 badgeColor: '#B45309',
               }
-            : isOffline && !safetyStatus
-            ? {
-                bg: '#F1F5F9',
-                border: '#CBD5E1',
-                iconBg: '#E2E8F0',
-                iconColor: '#475569',
-                iconName: 'cloud-offline',
-                badgeText: 'Đang ngoại tuyến',
-                badgeColor: '#475569',
-              }
-            : {
-                bg: '#F0FDF4',
-                border: '#BBF7D0',
-                iconBg: '#DCFCE7',
-                iconColor: '#16A34A',
-                iconName: 'shield-checkmark',
-                badgeText: userLocation ? 'Khu vực quanh bạn · 1km' : 'Đang định vị GPS',
-                badgeColor: '#15803D',
-              };
+              : isOffline && !safetyStatus
+                ? {
+                  bg: '#F1F5F9',
+                  border: '#CBD5E1',
+                  iconBg: '#E2E8F0',
+                  iconColor: '#475569',
+                  iconName: 'cloud-offline',
+                  badgeText: 'Đang ngoại tuyến',
+                  badgeColor: '#475569',
+                }
+                : {
+                  bg: '#F0FDF4',
+                  border: '#BBF7D0',
+                  iconBg: '#DCFCE7',
+                  iconColor: '#16A34A',
+                  iconName: 'shield-checkmark',
+                  badgeText: userLocation ? 'Khu vực quanh bạn · 1km' : 'Đang định vị GPS',
+                  badgeColor: '#15803D',
+                };
 
           return (
             <TouchableOpacity
@@ -264,8 +266,8 @@ const HomeScreen = ({ navigation }) => {
                     (isOffline
                       ? 'Chưa có kết nối Internet'
                       : userLocation
-                      ? 'Khu vực hiện tại ổn định'
-                      : 'Đang xác định vị trí của bạn...')}
+                        ? 'Khu vực hiện tại ổn định'
+                        : 'Đang xác định vị trí của bạn...')}
                 </Text>
                 <Text style={styles.safetySubtitle} numberOfLines={2}>
                   {safetyStatus?.subtitle ||
@@ -432,7 +434,7 @@ const HomeScreen = ({ navigation }) => {
         onRequestClose={() => setSelectedNews(null)}
       >
         <View style={styles.modalOverlay}>
-          <SafeAreaView style={styles.modalSafeContainer}>
+          <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={styles.modalSafeContainer}>
             <View style={styles.modalCard}>
               {/* Modal Header */}
               <View style={styles.modalHeader}>
@@ -523,7 +525,7 @@ const HomeScreen = ({ navigation }) => {
                     style={styles.modalOpenWebBtn}
                     onPress={() => {
                       const target = selectedNews?.source_url || selectedNews?.url;
-                      if (target) Linking.openURL(target).catch(() => {});
+                      if (target) Linking.openURL(target).catch(() => { });
                     }}
                     activeOpacity={0.85}
                   >
@@ -554,7 +556,7 @@ const HomeScreen = ({ navigation }) => {
         onDismissLater={() => markPermissionPromptCooldown('home_auto')}
         onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -685,10 +687,12 @@ const styles = StyleSheet.create({
   },
   quickGridContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   quickTile: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 148,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 12,

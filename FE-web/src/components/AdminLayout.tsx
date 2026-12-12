@@ -5,9 +5,12 @@ import Header from "./Header";
 interface AdminLayoutProps {
   children: React.ReactNode;
   fullWidth?: boolean;
+  sosUnreadRevision?: number;
+  accountUnreadRevision?: number;
+  zoneUnreadRevision?: number;
 }
 
-export default function AdminLayout({ children, fullWidth = false }: AdminLayoutProps) {
+export default function AdminLayout({ children, fullWidth = false, sosUnreadRevision, accountUnreadRevision, zoneUnreadRevision }: AdminLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
@@ -26,7 +29,11 @@ export default function AdminLayout({ children, fullWidth = false }: AdminLayout
           sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         }`}
       >
-        <SliderBar />
+        <SliderBar
+          sosUnreadRevision={sosUnreadRevision}
+          accountUnreadRevision={accountUnreadRevision}
+          zoneUnreadRevision={zoneUnreadRevision}
+        />
       </div>
 
       {/* Main container */}

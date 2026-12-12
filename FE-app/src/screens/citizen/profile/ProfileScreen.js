@@ -2,9 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TextInput,
-  TouchableOpacity, SafeAreaView, ActivityIndicator,
+  TouchableOpacity, ActivityIndicator,
   KeyboardAvoidingView, Platform, Image, Modal,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
+import { readableContent } from '../../../constants/layout';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -234,11 +236,11 @@ const ProfileScreen = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader />
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, readableContent]}
         showsVerticalScrollIndicator={false}
       >
         {/* Error / Loading State */}
@@ -711,7 +713,7 @@ const ProfileScreen = ({ navigation }) => {
         onConfirm={modalConfig.onConfirm}
         onCancel={modalConfig.onCancel}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

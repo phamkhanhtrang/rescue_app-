@@ -14,14 +14,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  SafeAreaView, ActivityIndicator, Dimensions, ScrollView, Modal, Pressable, Linking
+  ActivityIndicator, ScrollView, Modal, Pressable, Linking
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, Circle, PROVIDER_GOOGLE, Polyline } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import ActionLoading from '../../../components/common/ActionLoading';
+import usePendingAction from '../../../hooks/usePendingAction';
 import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
@@ -36,7 +40,6 @@ import {
   getEmergencyTypeLabel,
 } from '../../../utils/rescuerFormatters';
 
-const { width } = Dimensions.get('window');
 
 const RescuerMapScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
@@ -49,7 +52,7 @@ const RescuerMapScreen = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showSideMenu, setShowSideMenu] = useState(false);
-  const [votingHazard, setVotingHazard] = useState(false);
+  const { busy: votingHazard, run: runHazardVote } = usePendingAction();
 
   // Map view custom options
   const [mapType, setMapType] = useState('standard'); // 'standard' | 'satellite'
@@ -141,7 +144,7 @@ const RescuerMapScreen = ({ navigation }) => {
     }
   };
 
-  const handleRescuerHazardVote = async (reportId, verdict, defaultNote) => {
+  const handleRescuerHazardVote = (reportId, verdict, defaultNote) => runHazardVote(async () => {
     if (verdict !== 'HIDE' && selectedItem?.item?.id === reportId && selectedItem?.item?.my_active_vote === verdict) {
       setModalConfig({
         visible: true,
@@ -189,10 +192,8 @@ const RescuerMapScreen = ({ navigation }) => {
         title: 'Lỗi cập nhật',
         message: err?.message || 'Không thể gửi đánh giá hiện trường.',
       });
-    } finally {
-      setVotingHazard(false);
     }
-  };
+  });
 
   useEffect(() => {
     const initMap = async () => {
@@ -302,7 +303,7 @@ const RescuerMapScreen = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader />
 
       {/* ─── 1. BỘ LỌC TÁC CHIẾN (CHIP TABS) ─────────────────────────── */}
@@ -813,7 +814,7 @@ const RescuerMapScreen = ({ navigation }) => {
       >
         <View style={styles.sheetBackdrop}>
           <Pressable style={StyleSheet.absoluteFillObject} onPress={() => { setShowSideMenu(false); setSelectedItem(null); }} />
-          <SafeAreaView style={styles.sheetContainer}>
+          <SafeAreaView edges={['right', 'bottom', 'left']} style={styles.sheetContainer}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>
@@ -920,6 +921,7 @@ const RescuerMapScreen = ({ navigation }) => {
 
                       return (
                         <View style={styles.detailDataBox}>
+                          {votingHazard && <ActionLoading label="Đang gửi đánh giá…" />}
                           <Text style={styles.detailItemText}>
                             📍 Vị trí: {item.address || `${Number(item.location_lat).toFixed(5)}, ${Number(item.location_lng).toFixed(5)}`}
                           </Text>
@@ -1192,7 +1194,7 @@ const RescuerMapScreen = ({ navigation }) => {
         onConfirm={() => setModalConfig(prev => ({ ...prev, visible: false }))}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

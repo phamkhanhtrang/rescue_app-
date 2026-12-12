@@ -8,11 +8,13 @@
 import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView,
+  TouchableOpacity, ActivityIndicator,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import usePendingAction from '../../../hooks/usePendingAction';
 import { RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
@@ -42,6 +44,7 @@ const ROLES = [
 const JoinConfirmScreen = ({ navigation, route }) => {
   const { zoneId, zoneName = 'Vùng 7G', missionsCount = 0, rescuersNeeded = 0 } = route?.params ?? {};
   const [selectedRole, setSelectedRole] = useState('rescue');
+  const { busy: joining, run: runJoin } = usePendingAction();
   const { userInfo } = useAuth();
   const [modalConfig, setModalConfig] = useState({
     visible: false,
@@ -54,7 +57,7 @@ const JoinConfirmScreen = ({ navigation, route }) => {
 
   const isFull = rescuersNeeded > 0 && missionsCount >= rescuersNeeded;
 
-  const handleConfirm = async () => {
+  const handleConfirm = () => {
     if (isFull) {
       setModalConfig({
         visible: true,
@@ -66,61 +69,53 @@ const JoinConfirmScreen = ({ navigation, route }) => {
       return;
     }
 
-    try {
-      if (userInfo?.id) {
-        // Kiểm tra xem cứu hộ viên có nhiệm vụ nào chưa hoàn tất không
-        const rescuerMissions = await API.missions.getAll({ rescuer_id: userInfo.id });
-        const activeMission = (rescuerMissions.results || []).find(
-          m => m.status !== 'COMPLETED' && m.status !== 'CANCELLED'
-        );
-        if (activeMission) {
-          setModalConfig({
-            visible: true,
-            type: 'warning',
-            title: 'Nhiệm vụ chưa hoàn tất',
-            message: 'Bạn đang ở trong một nhiệm vụ khác. Vui lòng hoàn thành nhiệm vụ hiện tại trước khi tham gia nhiệm vụ mới.',
-            confirmText: 'Đã hiểu',
-          });
-          return;
+    return runJoin(async () => {
+      try {
+        if (userInfo?.id) {
+          // Kiểm tra xem cứu hộ viên có nhiệm vụ nào chưa hoàn tất không
+          const rescuerMissions = await API.missions.getAll({ rescuer_id: userInfo.id });
+          const activeMission = (rescuerMissions.results || []).find(
+            m => m.status !== 'COMPLETED' && m.status !== 'CANCELLED'
+          );
+          if (activeMission) {
+            setModalConfig({
+              visible: true,
+              type: 'warning',
+              title: 'Nhiệm vụ chưa hoàn tất',
+              message: 'Bạn đang ở trong một nhiệm vụ khác. Vui lòng hoàn thành nhiệm vụ hiện tại trước khi tham gia nhiệm vụ mới.',
+              confirmText: 'Đã hiểu',
+            });
+            return;
+          }
         }
+
+        // Gọi API tạo nhiệm vụ mới (Tham gia)
+        const missionData = {
+          zone: zoneId,
+          rescuer: userInfo?.id,
+          role: ROLES.find(r => r.id === selectedRole)?.title,
+          status: 'ACCEPTED'
+        };
+
+        const createdMission = await API.missions.create(missionData);
+        navigation.navigate('ActiveMissionScreen', { zoneName, zoneId, missionId: createdMission.id });
+      } catch (error) {
+        console.error('Join mission error:', error);
+        setModalConfig({
+          visible: true,
+          type: 'error',
+          title: 'Lỗi',
+          message: error?.response?.data?.error || error?.message || 'Không thể tham gia vùng cứu hộ. Vui lòng thử lại.',
+        });
       }
-
-      // Gọi API tạo nhiệm vụ mới (Tham gia)
-      const missionData = {
-        zone: zoneId,
-        rescuer: userInfo?.id,
-        role: ROLES.find(r => r.id === selectedRole)?.title,
-        status: 'ACCEPTED'
-      };
-
-      const createdMission = await API.missions.create(missionData);
-      navigation.navigate('ActiveMissionScreen', { zoneName, zoneId, missionId: createdMission.id });
-    } catch (error) {
-      console.error('Join mission error:', error);
-      setModalConfig({
-        visible: true,
-        type: 'error',
-        title: 'Lỗi',
-        message: error?.response?.data?.error || error?.message || 'Không thể tham gia vùng cứu hộ. Vui lòng thử lại.',
-      });
-    }
+    });
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <RescuerHeader showBack onBack={() => navigation.goBack()} showAvatar={false} />
 
       <ScrollView contentContainerStyle={styles.content}>
-
-        {/* Zone badge */}
-        <View style={styles.aiBadge}>
-          <MaterialCommunityIcons
-            name="robot-outline"
-            size={20}
-            color="#666"
-          />
-          <Text style={styles.aiBadgeText}>KHU VỰC ĐIỀU PHỐI</Text>
-        </View>
 
         <Text style={styles.pageTitle}>Tham gia cứu hộ</Text>
         <Text style={styles.pageDesc}>
@@ -158,11 +153,14 @@ const JoinConfirmScreen = ({ navigation, route }) => {
         </View>
 
         {/* Confirm button */}
-        <TouchableOpacity 
-          style={[styles.confirmButton, isFull && { backgroundColor: '#9E9E9E', shadowColor: 'transparent', elevation: 0 }]} 
+        <TouchableOpacity
+          style={[styles.confirmButton, isFull && { backgroundColor: '#9E9E9E', shadowColor: 'transparent', elevation: 0 }]}
+          disabled={joining}
+          accessibilityState={{ busy: joining, disabled: joining }}
           onPress={handleConfirm}
         >
-          <Text style={styles.confirmText}>{isFull ? "ĐÃ ĐỦ ĐỘI" : "XÁC NHẬN THAM GIA  →"}</Text>
+          {joining && <ActivityIndicator size="small" color={RCOLORS.textWhite} />}
+          <Text style={styles.confirmText}>{joining ? 'Đang tham gia…' : isFull ? 'ĐÃ ĐỦ ĐỘI' : 'XÁC NHẬN THAM GIA  →'}</Text>
         </TouchableOpacity>
 
       </ScrollView>
@@ -176,7 +174,7 @@ const JoinConfirmScreen = ({ navigation, route }) => {
         onConfirm={modalConfig.onConfirm || (() => setModalConfig(prev => ({ ...prev, visible: false })))}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -199,7 +197,7 @@ const styles = StyleSheet.create({
   roleCheck: { width: 24, height: 24, borderRadius: 12, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center' },
   roleCheckText: { color: RCOLORS.textWhite, fontSize: RFONTS.sm, fontWeight: RFONTS.bold },
 
-  confirmButton: { backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, paddingVertical: RSPACING.base + 2, alignItems: 'center', ...RSHADOWS.redGlow },
+  confirmButton: { backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, paddingVertical: RSPACING.base + 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, ...RSHADOWS.redGlow },
   confirmText: { color: RCOLORS.textWhite, fontSize: RFONTS.lg, fontWeight: RFONTS.black, letterSpacing: 0.5 },
 });
 

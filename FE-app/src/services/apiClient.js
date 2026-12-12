@@ -11,10 +11,10 @@ const resolveBaseUrl = () => {
     }
     return 'http://127.0.0.1:8000';
   }
-  return 'http://192.168.1.204:8000';
+  return process.env.EXPO_PUBLIC_API_URL;
 };
 
-export const BASE_URL = resolveBaseUrl().replace(/\/$/, '');
+export const BASE_URL = (resolveBaseUrl() || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
 let authToken = null;
 let refreshToken = null;

@@ -68,6 +68,8 @@ export default function SOSAll() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [lastUpdated, setLastUpdated] = useState("");
+  const [seenError, setSeenError] = useState("");
+  const [sosUnreadRevision, setSosUnreadRevision] = useState(0);
 
   const [searchParams] = useSearchParams();
   const initialVerify = searchParams.get("verify") || "ALL";
@@ -88,23 +90,25 @@ export default function SOSAll() {
   // Modal
   const [selectedSosId, setSelectedSosId] = useState<string | null>(null);
   const mounted = useRef(false);
+  const listRequest = useRef(0);
 
   const fetchData = async () => {
+    const requestId = ++listRequest.current;
     setLoading(true);
     setErrorMsg("");
     try {
       const res = await api.sos.getAll({ limit: 1000 });
       const data = res?.data?.results || res?.data || [];
-      if (mounted.current) {
+      if (mounted.current && requestId === listRequest.current) {
         setSosList(Array.isArray(data) ? data : []);
         setLastUpdated(new Date().toLocaleTimeString("vi-VN"));
       }
     } catch (err) {
-      if (mounted.current) {
+      if (mounted.current && requestId === listRequest.current) {
         setErrorMsg(apiErrorMessage(err));
       }
     } finally {
-      if (mounted.current) {
+      if (mounted.current && requestId === listRequest.current) {
         setLoading(false);
       }
     }
@@ -121,6 +125,22 @@ export default function SOSAll() {
   useSosRealtime(() => {
     void fetchData();
   });
+
+  const markSeen = async (id: string) => {
+    if (sosList.find((item) => item.id === id)?.is_seen_by_admin !== false) return;
+    setSeenError("");
+    try {
+      await api.sos.markSeen(id);
+      if (!mounted.current) return;
+      setSosList((items) => items.map((item) =>
+        item.id === id ? { ...item, is_seen_by_admin: true } : item
+      ));
+      setSosUnreadRevision((revision) => revision + 1);
+      void fetchData();
+    } catch (err) {
+      if (mounted.current) setSeenError(apiErrorMessage(err));
+    }
+  };
 
   // Filtered results
   const filteredSos = useMemo(() => {
@@ -217,7 +237,7 @@ export default function SOSAll() {
   }, [sosList]);
 
   return (
-    <AdminLayout>
+    <AdminLayout sosUnreadRevision={sosUnreadRevision}>
       <div className="space-y-6">
         {/* Page Top Heading & Action */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
@@ -246,6 +266,7 @@ export default function SOSAll() {
 
         {/* Notice */}
         <DataNotice loading={loading} error={errorMsg} onRetry={fetchData} hasData={sosList.length > 0} />
+        {seenError && <p role="alert" className="text-sm text-red-700">Không thể đánh dấu SOS đã đọc. {seenError}</p>}
 
         {/* KPI Metrics */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -425,7 +446,9 @@ export default function SOSAll() {
                 <div
                   key={item.id}
                   onClick={() => setSelectedSosId(item.id)}
-                  className="card p-5 hover:shadow-md hover:border-slate-300 transition-all cursor-pointer flex flex-col justify-between group"
+                  className={`card p-5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group ${
+                    item.is_seen_by_admin === false ? "border-red-500 hover:border-red-600" : "hover:border-slate-300"
+                  }`}
                 >
                   <div className="space-y-3">
                     {/* Header Badges */}
@@ -577,6 +600,7 @@ export default function SOSAll() {
           isOpen={Boolean(selectedSosId)}
           onClose={() => setSelectedSosId(null)}
           onUpdated={fetchData}
+          onViewed={markSeen}
         />
       </div>
     </AdminLayout>

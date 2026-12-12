@@ -6,7 +6,7 @@
  */
 
 import React from 'react';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { NetworkProvider } from './src/context/NetworkContext';
 import { AuthProvider } from './src/context/AuthContext';
@@ -14,7 +14,7 @@ import RootNavigator from './src/navigation/RootNavigator';
 
 export default function App() {
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <NetworkProvider>
         <AuthProvider>
           <RootNavigator />

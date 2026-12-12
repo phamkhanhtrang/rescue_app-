@@ -8,13 +8,16 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, ActivityIndicator, Linking, Platform, AppState, SafeAreaView,
+  TextInput, ActivityIndicator, Linking, Platform, AppState,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import * as ImagePicker from 'expo-image-picker';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import CustomModal from '../../../components/common/CustomModal';
+import ActionLoading from '../../../components/common/ActionLoading';
+import usePendingAction from '../../../hooks/usePendingAction';
 import API from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
 
@@ -99,7 +102,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
   const sosId = route?.params?.sosId;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, run: runSosAction } = usePendingAction();
   const [message, setMessage] = useState('');
 
   // Custom Modal State
@@ -142,28 +145,26 @@ export default function SOSTrackingScreen({ navigation, route }) {
     return () => clearInterval(timer);
   }, [sosId]);
 
-  const act = async (action) => {
+  const act = (action) => {
     if (action !== 'confirmed' && !message.trim()) {
       showModal('warning', 'Cần nội dung', 'Vui lòng nhập ghi chú hoặc lý do trước khi gửi cập nhật.');
       return;
     }
-    setBusy(true);
-    try {
-      setData(await API.sos.action(sosId, action, message.trim()));
-      setMessage('');
-      showModal('success', 'Đã cập nhật', 'Thông tin bổ sung của bạn đã được chuyển tới trung tâm.');
-    } catch (e) {
-      showModal('error', 'Chưa cập nhật được', e.message || 'Đã xảy ra lỗi.');
-    } finally {
-      setBusy(false);
-    }
+    return runSosAction(async () => {
+      try {
+        setData(await API.sos.action(sosId, action, message.trim()));
+        setMessage('');
+        showModal('success', 'Đã cập nhật', 'Thông tin bổ sung của bạn đã được chuyển tới trung tâm.');
+      } catch (e) {
+        showModal('error', 'Chưa cập nhật được', e.message || 'Đã xảy ra lỗi.');
+      }
+    });
   };
 
-  const upload = async () => {
-    const choice = await ImagePicker.launchImageLibraryAsync({ quality: 0.65 });
-    if (choice.canceled) return;
-    setBusy(true);
+  const upload = () => runSosAction(async () => {
     try {
+      const choice = await ImagePicker.launchImageLibraryAsync({ quality: 0.65 });
+      if (choice.canceled) return;
       const photo = choice.assets[0];
       const form = new FormData();
       if (Platform.OS === 'web') form.append('image', await (await fetch(photo.uri)).blob(), 'scene.jpg');
@@ -173,10 +174,8 @@ export default function SOSTrackingScreen({ navigation, route }) {
       showModal('success', 'Tải ảnh thành công', 'Ảnh hiện trường đã được đính kèm.');
     } catch (e) {
       showModal('error', 'Chưa tải được ảnh', e.message);
-    } finally {
-      setBusy(false);
     }
-  };
+  });
 
   let status = STATUS[data?.status] || 'Đang tải...';
   if (!['RESOLVED', 'CANCELLED'].includes(data?.status)) {
@@ -189,10 +188,16 @@ export default function SOSTrackingScreen({ navigation, route }) {
   const valid = Number.isFinite(lat) && Number.isFinite(lng);
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader showBack onBack={() => navigation.goBack()} />
+      {busy && <ActionLoading />}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* Header Title */}
         <View style={styles.titleRow}>
           <View style={styles.pulseDot} />
@@ -449,6 +454,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
                   <View style={styles.btnRow}>
                     <TouchableOpacity
                       style={[styles.primaryBtn, { flex: 1 }]}
+                      disabled={busy}
                       onPress={() => act('confirmed')}
                     >
                       <Text style={styles.primaryBtnText}>✓ ĐÃ ĐƯỢC HỖ TRỢ</Text>
@@ -456,6 +462,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
 
                     <TouchableOpacity
                       style={[styles.dangerOutlineBtn, { flex: 1 }]}
+                      disabled={busy}
                       onPress={() => act('still_need_help')}
                     >
                       <Text style={styles.dangerBtnText}>⚠ VẪN CẦN GIÚP</Text>
@@ -478,7 +485,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
         message={modalConfig.message}
         onConfirm={modalConfig.onConfirm}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }
 

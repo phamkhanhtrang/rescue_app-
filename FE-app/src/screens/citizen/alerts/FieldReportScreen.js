@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  SafeAreaView, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform, Image,
+  TextInput, ActivityIndicator, KeyboardAvoidingView, Platform, Image,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
@@ -488,7 +489,7 @@ export default function FieldReportScreen({ navigation, route }) {
   const segmentMid = roadGeometry.length >= 2 ? roadGeometry[Math.floor(roadGeometry.length / 2)] : null;
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader title="Báo cáo tình hình" showBack onBack={() => navigation.goBack()} />
 
       <KeyboardAvoidingView
@@ -848,7 +849,7 @@ export default function FieldReportScreen({ navigation, route }) {
         onConfirm={modalConfig.onConfirm || (() => setModalConfig((prev) => ({ ...prev, visible: false })))}
         onCancel={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }
 

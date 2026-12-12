@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, SafeAreaView, ActivityIndicator, TextInput, Image, Platform, Modal,
+  TouchableOpacity, ActivityIndicator, TextInput, Image, Platform, Modal,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
@@ -124,7 +125,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
           const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
           setUserGps({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
         }
-      } catch {}
+      } catch { }
     })();
   }, []);
 
@@ -274,7 +275,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
               const resp = await fetch(votePhoto.uri);
               const blob = await resp.blob();
               formData.append('image', blob, votePhoto.name || 'vote_photo.jpg');
-            } catch {}
+            } catch { }
           } else {
             formData.append('image', {
               uri: votePhoto.uri,
@@ -336,13 +337,13 @@ export default function CommunityVerifyScreen({ navigation, route }) {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <SentinelHeader title="Chi tiết & Vote" showBack onBack={() => navigation.goBack()} />
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={COLORS.primary} />
           <Text style={styles.loadingText}>Đang tải thông tin...</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -355,11 +356,11 @@ export default function CommunityVerifyScreen({ navigation, route }) {
 
   const roadPoly = Array.isArray(reportData?.road_geometry)
     ? reportData.road_geometry
-        .map((pt) => ({
-          latitude: Number(Array.isArray(pt) ? pt[0] : pt.lat),
-          longitude: Number(Array.isArray(pt) ? pt[1] : pt.lng),
-        }))
-        .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
+      .map((pt) => ({
+        latitude: Number(Array.isArray(pt) ? pt[0] : pt.lat),
+        longitude: Number(Array.isArray(pt) ? pt[1] : pt.lng),
+      }))
+      .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
     : [];
   const hasSegment = roadPoly.length >= 2;
   const centerLat = Number(reportData?.location_lat);
@@ -390,10 +391,15 @@ export default function CommunityVerifyScreen({ navigation, route }) {
   );
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <ScreenSafeArea style={styles.safe}>
       <SentinelHeader title="Chi tiết & Vote" showBack onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {reportData && (
           <View style={styles.card}>
             {/* Top badges */}
@@ -708,7 +714,6 @@ export default function CommunityVerifyScreen({ navigation, route }) {
         onConfirm={modalConfig.onConfirm || (() => setModalConfig((prev) => ({ ...prev, visible: false })))}
         onCancel={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
       />
-
       <Modal
         visible={!!previewImageUrl}
         transparent
@@ -736,7 +741,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
           ) : null}
         </View>
       </Modal>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }
 

@@ -5,6 +5,238 @@ from .models import CrowdReport, CrowdReportVote
 from .views import _auto_expire_stale_reports
 
 
+class RoadReportNotificationTests(TestCase):
+    def test_admin_receives_new_and_merged_citizen_reports(self):
+        from unittest.mock import patch
+
+        from rest_framework.test import APIClient
+        from accounts.models import User
+        from communications.models import Notification
+
+        citizen = User.objects.create_user(username='road-citizen', phone='10001', role='CITIZEN', full_name='Citizen One')
+        admin = User.objects.create_user(username='road-admin', phone='10002', role='ADMIN')
+        client = APIClient()
+        list_path = '/communications/notifications/'
+        count_path = list_path + 'unread-count/'
+        create_path = '/rescue_operations/field-reports/create/'
+        payload = {
+            'hazard_type': 'FLOOD',
+            'water_level_cm': 60,
+            'location_lat': 16.06,
+            'location_lng': 108.22,
+            'address': 'Ham Nghi',
+            'description': 'First flooded segment report',
+        }
+        segment = {
+            'center_lat': 16.06,
+            'center_lng': 108.22,
+            'end_lat': 16.061,
+            'end_lng': 108.22,
+            'road_geometry': [[16.06, 108.22], [16.061, 108.22]],
+            'segment_length_m': 110,
+        }
+
+        client.force_authenticate(citizen)
+        with patch('rescue_operations.pathfinding.extract_road_segment', return_value=segment), \
+             patch('rescue_operations.pathfinding.min_distance_to_road_segment', return_value=10):
+            first = client.post(create_path, payload)
+            self.assertEqual(first.status_code, 201, first.data)
+
+            client.force_authenticate(None)
+            merged = client.post(create_path, {
+                **payload, 'reporter_name': 'Citizen Two', 'description': 'Second flooded segment report',
+            })
+            self.assertEqual(merged.status_code, 200, merged.data)
+            self.assertTrue(merged.data['corroborated'])
+            self.assertEqual(merged.data['id'], first.data['id'])
+
+        self.assertEqual(Notification.objects.count(), 2)
+        latest = Notification.objects.first()
+        read_path = f'{list_path}{latest.pk}/read/'
+
+        client.force_authenticate(citizen)
+        self.assertEqual(client.get(list_path).status_code, 403)
+        self.assertEqual(client.get(count_path).status_code, 403)
+        self.assertEqual(client.post(read_path).status_code, 403)
+
+        client.force_authenticate(admin)
+        feed = client.get(list_path).data['results']
+        self.assertEqual([str(item['report_id']) for item in feed], [first.data['id']] * 2)
+        self.assertIn('Citizen Two', feed[0]['message'])
+        self.assertIn('Second flooded segment report', feed[0]['message'])
+        self.assertIn('60 cm', feed[0]['message'])
+        self.assertIn('First flooded segment report', feed[1]['message'])
+        self.assertIsNotNone(latest.crowd_report_vote_id)
+        self.assertEqual(client.get(count_path).data['count'], 2)
+        self.assertEqual(client.get(count_path).data['latest_id'], latest.pk)
+
+        for _ in range(2):
+            self.assertEqual(client.post(read_path).data, {'is_read': True})
+        self.assertEqual(client.get(count_path).data['count'], 1)
+        latest.refresh_from_db()
+        self.assertTrue(latest.is_read)
+
+
+    def test_admin_receives_road_report_vote_notifications(self):
+        from rest_framework.test import APIClient
+        from accounts.models import User
+        from communications.models import Notification
+
+        citizen = User.objects.create_user(
+            username='vote-citizen', phone='10003', role='CITIZEN', full_name='Citizen Voter',
+        )
+        rescuer = User.objects.create_user(
+            username='vote-rescuer', phone='10004', role='RESCUER', full_name='Rescuer Voter',
+        )
+        admin = User.objects.create_user(username='vote-admin', phone='10005', role='ADMIN')
+        report = CrowdReport.objects.create(
+            address='Ham Nghi', hazard_type='FLOOD', location_lat=16.06, location_lng=108.22,
+        )
+        client = APIClient()
+        vote_path = f'/rescue_operations/field-reports/{report.pk}/vote/'
+        list_path = '/communications/notifications/'
+
+        for voter, submitted_verdict, saved_verdict in (
+            (citizen, 'WATER_RECEDING', 'RECEDING'),
+            (rescuer, 'ROAD_CLEARED', 'CLEARED'),
+            (None, 'FALSE_REPORT', 'FALSE_REPORT'),
+        ):
+            with self.subTest(verdict=submitted_verdict):
+                client.force_authenticate(voter)
+                response = client.post(vote_path, {
+                    'verdict': submitted_verdict,
+                    'voter_name': 'Guest Voter',
+                    'voter_id': 'guest-notice-test',
+                    'note': f'Observation for {submitted_verdict}',
+                    'water_level_cm': 23,
+                })
+                self.assertEqual(response.status_code, 201, response.data)
+                vote = CrowdReportVote.objects.get(pk=response.data['latest_vote']['id'])
+                self.assertEqual(vote.verdict, saved_verdict)
+                notification = Notification.objects.get(crowd_report_vote=vote)
+                self.assertEqual(notification.crowd_report_id, report.pk)
+                self.assertFalse(notification.is_read)
+                self.assertIn(vote.get_verdict_display(), notification.title)
+                self.assertIn(voter.full_name if voter else 'Guest Voter', notification.message)
+                self.assertIn(f'Observation for {submitted_verdict}', notification.message)
+                self.assertIn('Ham Nghi', notification.message)
+                self.assertIn('23 cm', notification.message)
+
+        self.assertEqual(Notification.objects.count(), 3)
+        client.force_authenticate(citizen)
+        self.assertEqual(client.post(vote_path, {'verdict': 'INVALID'}).status_code, 400)
+
+        client.force_authenticate(admin)
+        self.assertEqual(client.post(vote_path, {'verdict': 'CONFIRM_DANGER'}).status_code, 201)
+        self.assertEqual(client.post(vote_path, {'verdict': 'HIDE'}).status_code, 200)
+        self.assertEqual(Notification.objects.count(), 3)
+
+        feed = client.get(list_path).data['results']
+        self.assertEqual([entry['report_id'] for entry in feed], [report.pk] * 3)
+        self.assertEqual(client.get(list_path + 'unread-count/').data['count'], 3)
+        target_id = feed[0]['id']
+        self.assertEqual(client.post(f'{list_path}{target_id}/read/').data, {'is_read': True})
+        self.assertEqual(client.get(list_path + 'unread-count/').data['count'], 2)
+
+
+class ZoneNotificationTests(TestCase):
+    def setUp(self):
+        from accounts.models import User
+        from rest_framework.test import APIClient
+
+        self.admin = User.objects.create_user(username='zone-admin', phone='20001', role='ADMIN')
+        self.rescuer = User.objects.create_user(username='zone-rescuer', phone='20002', role='RESCUER')
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.list_path = '/communications/notifications/'
+
+    def test_zone_created_through_admin_api_is_listed(self):
+        from communications.models import Notification
+
+        created = self.client.post('/rescue_operations/zones/create/', {
+            'name': 'Zone from web', 'location_lat': 16, 'location_lng': 108,
+        })
+        self.assertEqual(created.status_code, 201, created.data)
+        notice = Notification.objects.get(zone_id=created.data['id'])
+        self.assertEqual(notice.title, 'Khu vực mới: Zone from web')
+        self.assertFalse(notice.is_read)
+
+        zone_url = f"/rescue_operations/zones/{created.data['id']}/"
+        edited = self.client.put(zone_url, {'name': 'Renamed zone'})
+        self.assertEqual(edited.status_code, 200, edited.data)
+        self.assertEqual(Notification.objects.filter(zone_id=created.data['id']).count(), 1)
+        feed = self.client.get(self.list_path).data['results']
+        self.assertEqual(str(feed[0]['zone_id']), created.data['id'])
+        self.assertIsNone(feed[0]['report_id'])
+        self.assertEqual(self.client.post(f'{self.list_path}{notice.pk}/read/').status_code, 200)
+        self.assertEqual(self.client.get(self.list_path + 'unread-count/').data['count'], 0)
+
+    def test_ai_created_zone_also_sends_notification(self):
+        from unittest.mock import patch
+        from ai.clustering import run_clustering
+        from communications.models import Notification
+        from .models import SOSSignal
+
+        signals = [
+            SOSSignal.objects.create(location_lat=16 + offset, location_lng=108)
+            for offset in (0, 0.0001)
+        ]
+        with patch('ai.clustering._auto_zone_name', return_value='AI fixture zone'):
+            stats = run_clustering()
+        self.assertEqual(stats['zones_created'], 1)
+        notice = Notification.objects.get(zone_id=stats['zone_ids'][0])
+        self.assertEqual(notice.title, 'Khu vực mới: AI fixture zone')
+        for sos in signals:
+            sos.refresh_from_db()
+            self.assertEqual(sos.zone_id, notice.zone_id)
+
+    def test_rescuer_resolving_final_sos_sends_one_success_notification(self):
+        from communications.models import Notification
+        from reporting.models import Mission
+        from .flow import recount
+        from .models import SOSSignal, Zone
+
+        zone = Zone.objects.create(name='Rescue fixture zone', location_lat=16, location_lng=108)
+        mission = Mission.objects.create(zone=zone, rescuer=self.rescuer, status='ACTIVE')
+        signals = [
+            SOSSignal.objects.create(
+                zone=zone, assigned_mission=mission, status='IN_PROGRESS', location_lat=16, location_lng=108,
+            )
+            for _ in range(2)
+        ]
+
+        self.client.force_authenticate(self.rescuer)
+        path = f'/reporting/missions/{mission.pk}/'
+        for index, sos in enumerate(signals):
+            response = self.client.post(path, {
+                'action': 'resolve_sos', 'sos_id': str(sos.pk), 'message': 'People reached safety',
+            })
+            self.assertEqual(response.status_code, 200, response.data)
+            zone.refresh_from_db()
+            self.assertEqual(zone.status, 'ACTIVE' if index == 0 else 'RESOLVED')
+            self.assertEqual(Notification.objects.filter(zone=zone).count(), index + 1)
+
+        recount(zone.pk)
+        self.assertEqual(Notification.objects.filter(zone=zone).count(), 2)
+        notice = Notification.objects.filter(zone=zone).first()
+        self.assertEqual(notice.title, 'Khu vực đã giải quyết: Rescue fixture zone')
+        self.assertIn('2 SOS', notice.message)
+        self.assertFalse(notice.is_read)
+
+    def test_cancelling_all_sos_does_not_send_rescue_success(self):
+        from communications.models import Notification
+        from .models import SOSSignal, Zone
+
+        zone = Zone.objects.create(name='Cancellation fixture zone', location_lat=16, location_lng=108)
+        sos = SOSSignal.objects.create(zone=zone, location_lat=16, location_lng=108)
+        sos.status = 'CANCELLED'
+        sos.save(update_fields=['status'])
+
+        zone.refresh_from_db()
+        self.assertEqual(zone.status, 'RESOLVED')
+        self.assertEqual(Notification.objects.filter(zone=zone).count(), 1)
+
+
 class RoadVoteUpgradeTests(TestCase):
     def setUp(self):
         from rest_framework.test import APIClient

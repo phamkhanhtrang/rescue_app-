@@ -14,9 +14,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  SafeAreaView, Dimensions, Linking, ActivityIndicator,
-  Modal, ScrollView, Platform, StatusBar,
+  Linking, ActivityIndicator, Modal, ScrollView, StatusBar,
 } from 'react-native';
+import ScreenSafeArea, { useScreenTopInset } from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, Polyline, Circle, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -37,7 +37,6 @@ try {
   Speech = null;
 }
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 const getManeuverIcon = (maneuverType, modifier) => {
   if (maneuverType === 'arrive') return 'flag-checkered';
@@ -89,6 +88,8 @@ const MissionNavScreen = ({ navigation, route }) => {
   const [followMode, setFollowMode] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [showStepsModal, setShowStepsModal] = useState(false);
+  const [hudHeight, setHudHeight] = useState(201);
+  const topInset = useScreenTopInset();
   const [isRouting, setIsRouting] = useState(false);
   const [modalState, setModalState] = useState({ visible: false, type: 'warning', title: '', message: '' });
 
@@ -341,7 +342,7 @@ const MissionNavScreen = ({ navigation, route }) => {
 
   if (!validTarget) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <ScreenSafeArea style={styles.safe}>
         <View style={styles.invalidHeader}>
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backCircleBtn}>
             <MaterialCommunityIcons name="arrow-left" size={22} color="#0F172A" />
@@ -352,7 +353,7 @@ const MissionNavScreen = ({ navigation, route }) => {
           <MaterialCommunityIcons name="map-marker-off" size={44} color={RCOLORS.primary} />
           <Text style={styles.errorBoxText}>Nhiệm vụ này chưa có tọa độ GPS hợp lệ để dẫn đường.</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -424,7 +425,7 @@ const MissionNavScreen = ({ navigation, route }) => {
       </MapView>
 
       {/* ── TOP MANEUVER BANNER (CHỈ DẪN NGÃ RẼ THỰC THỤ) ───────────────── */}
-      <SafeAreaView style={styles.topOverlay} pointerEvents="box-none">
+      <View style={[styles.topOverlay, { top: topInset + 6 }]} pointerEvents="box-none">
         <View style={styles.maneuverCard}>
           <View style={styles.maneuverTopRow}>
             <TouchableOpacity
@@ -489,10 +490,10 @@ const MissionNavScreen = ({ navigation, route }) => {
             </View>
           ) : null}
         </View>
-      </SafeAreaView>
+      </View>
 
       {/* ── CỤM ĐIỀU KHIỂN NỔI BÊN PHẢI ────────────────────────────────── */}
-      <View style={styles.fabContainer}>
+      <View style={[styles.fabContainer, { bottom: hudHeight + 24 }]}>
         <TouchableOpacity
           style={styles.fabBtn}
           onPress={() => setMapType(prev => (prev === 'standard' ? 'satellite' : 'standard'))}
@@ -525,14 +526,14 @@ const MissionNavScreen = ({ navigation, route }) => {
 
       {/* Nút Về tâm 3D khi người dùng kéo bản đồ ra chỗ khác */}
       {!followMode && (
-        <TouchableOpacity style={styles.recenterPill} onPress={resumeFollowMode} activeOpacity={0.9}>
+        <TouchableOpacity style={[styles.recenterPill, { bottom: hudHeight + 24 }]} onPress={resumeFollowMode} activeOpacity={0.9}>
           <MaterialCommunityIcons name="navigation-variant" size={18} color="#FFF" />
           <Text style={styles.recenterPillText}>Tiếp tục dẫn đường</Text>
         </TouchableOpacity>
       )}
 
       {/* ── BOTTOM HUD LÁI XE CHUYÊN NGHIỆP ───────────────────────────────── */}
-      <View style={styles.bottomHud}>
+      <View style={styles.bottomHud} onLayout={event => setHudHeight(event.nativeEvent.layout.height)}>
         {/* Tốc độ + Thanh trạng thái né ngập */}
         <View style={styles.hudTopStrip}>
           <View style={styles.speedBadge}>
@@ -706,7 +707,6 @@ const styles = StyleSheet.create({
   // Top Maneuver Banner
   topOverlay: {
     position: 'absolute',
-    top: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 6 : 6,
     left: 12,
     right: 12,
     zIndex: 20,
@@ -827,7 +827,6 @@ const styles = StyleSheet.create({
   fabContainer: {
     position: 'absolute',
     right: 12,
-    bottom: 225,
     gap: 10,
     zIndex: 15,
   },
@@ -845,7 +844,6 @@ const styles = StyleSheet.create({
   recenterPill: {
     position: 'absolute',
     left: 14,
-    bottom: 225,
     backgroundColor: '#1D4ED8',
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -984,7 +982,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    maxHeight: SCREEN_HEIGHT * 0.72,
+    maxHeight: '72%',
     paddingHorizontal: 18,
     paddingTop: 10,
   },

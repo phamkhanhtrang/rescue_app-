@@ -20,6 +20,7 @@ import SOSRequestsScreen from '../screens/citizen/sos/SOSRequestsScreen';
 
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import renderRoleScreen from './RoleScreenLayout';
 
 import WelcomeScreen          from '../screens/auth/WelcomeScreen';
 import CitizenLoginScreen     from '../screens/auth/citizen/CitizenLoginScreen';
@@ -44,8 +45,8 @@ const AuthStack = () => (
     }}
   >
     {/* ── Màn hình gốc: Chọn vai trò ──────────────────────────────────── */}
-    <Stack.Screen name="Password" component={PasswordScreen} options={{ headerShown: true, title: "Tài khoản & mật khẩu" }} />
-    <Stack.Screen name="SOSRequestsScreen" component={SOSRequestsScreen} />
+    <Stack.Screen name="Password" component={PasswordScreen} layout={renderRoleScreen} options={{ headerShown: true, title: "Tài khoản & mật khẩu" }} />
+    <Stack.Screen name="SOSRequestsScreen" component={SOSRequestsScreen} layout={renderRoleScreen} />
     <Stack.Screen
       name="Welcome"
       component={WelcomeScreen}
@@ -59,33 +60,39 @@ const AuthStack = () => (
     <Stack.Screen
       name="AnonymousSOSScreen"
       component={AnonymousSOSScreen}
+      layout={renderRoleScreen}
       options={{ animation: 'slide_from_bottom' }}
     />
     <Stack.Screen
       name="SOSScreen"
       component={AnonymousSOSScreen}
+      layout={renderRoleScreen}
       options={{ animation: 'slide_from_bottom' }}
     />
     <Stack.Screen
       name="OfflineModeScreen"
       component={OfflineModeScreen}
+      layout={renderRoleScreen}
       options={{ animation: 'slide_from_bottom' }}
     />
     <Stack.Screen
       name="RescuerOfflineScreen"
       component={RescuerOfflineScreen}
+      layout={renderRoleScreen}
       options={{ animation: 'slide_from_bottom' }}
     />
 
     <Stack.Screen
       name="SOSConfirmScreen"
       component={SOSConfirmScreen}
+      layout={renderRoleScreen}
       options={{ animation: 'slide_from_right', gestureEnabled: false }}
     />
 
     <Stack.Screen
       name="SOSTrackingScreen"
       component={SOSTrackingScreen}
+      layout={renderRoleScreen}
       options={{ animation: 'slide_from_right' }}
     />
 

@@ -143,3 +143,57 @@ class PushDelivery(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['alert', 'device', 'publication'], name='unique_alert_push')]
+
+
+class Notification(models.Model):
+    """
+    Thông báo cho admin về báo cáo cộng đồng và bình chọn báo cáo.
+    Dùng chung cho mọi admin (is_read là trạng thái đọc chung).
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=255, verbose_name='Tiêu đề')
+    message = models.TextField(blank=True, verbose_name='Nội dung')
+
+    crowd_report = models.ForeignKey(
+        'rescue_operations.CrowdReport',  
+        on_delete=models.CASCADE,
+        null=True, blank=True,
+        related_name='notifications',
+    )
+    crowd_report_vote = models.ForeignKey(
+        'rescue_operations.CrowdReportVote',  
+        on_delete=models.CASCADE,
+        null=True, blank=True,
+        related_name='notifications',
+    )
+    zone = models.ForeignKey(
+        'rescue_operations.Zone',  
+        on_delete=models.CASCADE,
+        null=True, blank=True,
+        related_name='notifications',
+    )
+    mission = models.ForeignKey(
+        'reporting.Mission',
+        on_delete=models.CASCADE,
+        null=True, blank=True,
+        related_name='notifications',
+    )
+
+    is_read = models.BooleanField(default=False, verbose_name='Đã đọc')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'notifications'
+        verbose_name = 'Thông báo'
+        verbose_name_plural = 'Thông báo'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['is_read', '-created_at'], name='idx_notif_read_created'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(crowd_report__isnull=False) | models.Q(crowd_report_vote__isnull=False) | models.Q(zone__isnull=False) | models.Q(mission__isnull=False),
+                name='notif_has_target',
+            )
+        ]
+    

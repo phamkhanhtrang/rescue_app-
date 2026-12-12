@@ -37,6 +37,31 @@ class AccountFlowTests(TestCase):
         self.assertEqual(self.client.get('/accounts/summary/').status_code, 403)
         self.assertEqual(self.client.get('/accounts/profiles/' + str(self.admin.pk) + '/').status_code, 403)
 
+    def test_account_seen_status_is_shared_and_admin_only(self):
+        profile_url = f'/accounts/profiles/{self.citizen.pk}/'
+        count_url = '/accounts/profiles/unread-count/'
+        self.auth(self.citizen)
+        self.assertNotIn('is_seen_by_admin', self.client.get(profile_url).data)
+        self.assertEqual(self.client.post(profile_url + 'seen/').status_code, 403)
+        self.assertEqual(self.client.get(count_url).status_code, 403)
+
+        self.auth(self.admin)
+        rows = self.client.get('/accounts/profiles/?role=CITIZEN').data['results']
+        self.assertIs(rows[0]['is_seen_by_admin'], False)
+        self.assertIn('fake_sos_count', rows[0])
+        self.assertIs(self.client.get(profile_url).data['is_seen_by_admin'], False)
+        self.assertEqual(self.client.get(count_url).data['count'], 2)
+
+        for _ in range(2):
+            response = self.client.post(profile_url + 'seen/')
+            self.assertEqual(response.status_code, 200)
+            self.assertIs(response.data['is_seen_by_admin'], True)
+
+        self.citizen.refresh_from_db()
+        self.assertTrue(self.citizen.is_seen_by_admin)
+        self.assertEqual(self.client.get(count_url).data['count'], 1)
+        self.assertIs(self.client.get(profile_url).data['is_seen_by_admin'], True)
+
     def test_directory_excludes_private_fields(self):
         rescuer = self.register_rescuer()
         rescuer.is_active = True; rescuer.save()
@@ -83,6 +108,33 @@ class AccountFlowTests(TestCase):
         self.admin.email = 'admin@example.com'; self.admin.save()
         response = self.client.put('/accounts/profiles/' + str(self.citizen.pk) + '/', {'email': 'ADMIN@example.com', 'current_password': 'StrongPass!39'})
         self.assertEqual(response.status_code, 400)
+
+    def test_rescuer_can_set_cccd_once_and_keep_editing_profile(self):
+        rescuer = self.register_rescuer()
+        rescuer.is_active = True
+        rescuer.save(update_fields=['is_active'])
+        self.auth(rescuer)
+        url = f'/accounts/rescuers/{rescuer.pk}/'
+        id_number = '012345678901'
+
+        response = self.client.put(url, {'id_number': id_number})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['id_number'], id_number)
+
+        for replacement in ['109876543210', '', None]:
+            with self.subTest(replacement=replacement):
+                response = self.client.put(url, {'id_number': replacement, 'unit_name': 'Đội B'}, format='json')
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn('id_number', response.data)
+
+        profile = rescuer.rescuer_profile
+        profile.refresh_from_db()
+        self.assertEqual(profile.id_number, id_number)
+        self.assertEqual(profile.unit_name, 'Đội A')
+        response = self.client.put(url, {'unit_name': 'Đội B'})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['id_number'], id_number)
+        self.assertEqual(response.data['unit_name'], 'Đội B')
 
     def test_registration_validation(self):
         for extra in [{'password': 'a'}, {'phone': 'x'}, {'specialty': 'Y tế, Hậu cần'}]:

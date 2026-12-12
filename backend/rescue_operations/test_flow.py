@@ -58,6 +58,98 @@ class RescueFlowTests(TestCase):
         restored = self.client.get('/rescue_operations/sos/draft/', HTTP_X_SOS_KEY=key)
         self.assertEqual(restored.data['sos']['id'], sid)
 
+    def test_admin_marks_sos_seen_and_updates_unread_count(self):
+        sos = SOSSignal.objects.create(citizen=self.citizen, location_lat=16, location_lng=108)
+        count_url = '/rescue_operations/sos/unread-count/'
+        seen_url = f'/rescue_operations/sos/{sos.pk}/seen/'
+
+        for user in (None, self.citizen, self.team):
+            self.client.force_authenticate(user)
+            self.assertEqual(self.client.get(count_url).status_code, 403)
+            self.assertEqual(self.client.post(seen_url).status_code, 403)
+
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.get(count_url).data['count'], 1)
+        first_page = self.client.get('/rescue_operations/sos/?include_images=0')
+        self.assertIs(first_page.data['results'][0]['is_seen_by_admin'], False)
+
+        for _ in range(2):
+            response = self.client.post(seen_url)
+            self.assertEqual(response.status_code, 200)
+            self.assertIs(response.data['is_seen_by_admin'], True)
+
+        sos.refresh_from_db()
+        self.assertTrue(sos.is_seen_by_admin)
+        self.assertEqual(self.client.get(count_url).data['count'], 0)
+        updated_page = self.client.get('/rescue_operations/sos/?include_images=0')
+        self.assertIs(updated_page.data['results'][0]['is_seen_by_admin'], True)
+
+    def test_citizen_sos_requires_previous_request_to_be_finished(self):
+        self.client.force_authenticate(self.citizen)
+        draft_path = '/rescue_operations/sos/draft/'
+        create_path = '/rescue_operations/sos/create/'
+        next_key = self.client.get(draft_path).data['tracking_key']
+        SOSSignal.objects.create(
+            citizen=self.citizen, signal_type='PING', location_lat=16, location_lng=108,
+        )
+
+        with patch('ai.sos_pipeline.schedule_new_sos'):
+            first_id, first_key = self.submit()
+            for active_status in ('PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'):
+                with self.subTest(active_status=active_status):
+                    SOSSignal.objects.filter(pk=first_id).update(status=active_status)
+                    draft = self.client.get(draft_path)
+                    self.assertEqual(draft.status_code, 409)
+                    self.assertEqual(draft.data['code'], 'active_sos_exists')
+                    self.assertEqual(draft.data['sos_id'], first_id)
+                    blocked = self.client.post(
+                        create_path, self.payload, format='json', HTTP_X_SOS_KEY=next_key,
+                    )
+                    self.assertEqual(blocked.status_code, 409)
+                    self.assertEqual(blocked.data['sos_id'], first_id)
+
+            retry = self.client.post(
+                create_path, self.payload, format='json', HTTP_X_SOS_KEY=first_key,
+            )
+            self.assertEqual(retry.status_code, 200)
+            self.assertEqual(retry.data['id'], first_id)
+            self.assertEqual(SOSSignal.objects.filter(citizen=self.citizen, signal_type='SOS').count(), 1)
+
+            SOSSignal.objects.filter(pk=first_id).update(status='RESOLVED')
+            second = self.client.post(
+                create_path, self.payload, format='json', HTTP_X_SOS_KEY=next_key,
+            )
+            self.assertEqual(second.status_code, 201, second.data)
+            self.assertNotEqual(second.data['id'], first_id)
+            cancelled = self.client.post(
+                f"/rescue_operations/sos/{second.data['id']}/",
+                {'action': 'cancel', 'message': 'No longer needed'},
+            )
+            self.assertEqual(cancelled.status_code, 200, cancelled.data)
+            self.assertEqual(cancelled.data['status'], 'CANCELLED')
+            third_id, _ = self.submit()
+            self.assertNotEqual(third_id, second.data['id'])
+
+    def test_guest_sos_checks_previous_signed_tickets_from_form(self):
+        path = '/rescue_operations/sos/create/'
+        with patch('ai.sos_pipeline.schedule_new_sos'):
+            original_id, original_key = self.submit()
+            next_key = self.client.get('/rescue_operations/sos/draft/').data['tracking_key']
+            payload = {**self.payload, 'previous_sos_keys': ['invalid-key', original_key]}
+            blocked = self.client.post(path, payload, format='multipart', HTTP_X_SOS_KEY=next_key)
+            self.assertEqual(blocked.status_code, 409)
+            self.assertEqual(blocked.data['sos_id'], original_id)
+            self.assertEqual(SOSSignal.objects.count(), 1)
+
+            self.client.post(
+                f'/rescue_operations/sos/{original_id}/',
+                {'action': 'cancel', 'message': 'No longer needed'},
+                HTTP_X_SOS_KEY=original_key,
+            )
+            accepted = self.client.post(path, payload, format='multipart', HTTP_X_SOS_KEY=next_key)
+            self.assertEqual(accepted.status_code, 201, accepted.data)
+            self.assertNotEqual(accepted.data['id'], original_id)
+
     def test_wrong_guest_key_rejected(self):
         self.assertEqual(self.client.post('/rescue_operations/sos/create/', self.payload).status_code, 403)
         sid, key = self.submit()
@@ -142,6 +234,59 @@ class RescueFlowTests(TestCase):
         self.assertIsNone(self.sos.assigned_mission_id)
         self.assertEqual(self.sos.status, 'PENDING')
         self.assertFalse(self.client.get('/reporting/resources/current/').data['reserved'])
+
+    def test_release_sos_returns_only_the_selected_point_to_the_zone_queue(self):
+        mission = Mission.objects.create(rescuer=self.team, zone=self.zone, status='ACTIVE')
+        other_mission = Mission.objects.create(rescuer=self.other, zone=self.zone, status='ACCEPTED')
+        released = SOSSignal.objects.create(
+            citizen=self.citizen, zone=self.zone, assigned_mission=mission, status='IN_PROGRESS',
+            location_lat=16, location_lng=108, supplies_delivered={'water': 1},
+        )
+        kept = SOSSignal.objects.create(
+            citizen=self.citizen, zone=self.zone, assigned_mission=mission, status='RESOLVED',
+            location_lat=16, location_lng=108,
+        )
+        self.client.force_authenticate(self.other)
+        forbidden = self.action(mission.pk, 'release_sos', sos_id=str(released.pk))
+        self.assertEqual(forbidden.status_code, 403)
+        wrong_mission = self.action(other_mission.pk, 'release_sos', sos_id=str(released.pk))
+        self.assertEqual(wrong_mission.status_code, 404)
+
+        self.client.force_authenticate(self.team)
+        closed = self.action(mission.pk, 'release_sos', sos_id=str(kept.pk))
+        self.assertEqual(closed.status_code, 400)
+        response = self.action(mission.pk, 'release_sos', sos_id=str(released.pk))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['status'], 'ACTIVE')
+        self.assertEqual([row['id'] for row in response.data['sos']], [str(kept.pk)])
+        released.refresh_from_db()
+        self.assertEqual(released.status, 'PENDING')
+        self.assertIsNone(released.assigned_mission_id)
+        self.assertEqual(released.zone_id, self.zone.pk)
+        self.assertEqual(released.supplies_delivered, {'water': 1})
+        self.assertTrue(released.events.filter(kind='HANDOVER', actor=self.team).exists())
+
+        self.client.force_authenticate(self.other)
+        claimed = self.action(other_mission.pk, 'claim_sos', sos_id=str(released.pk))
+        self.assertEqual(claimed.status_code, 200, claimed.data)
+        released.refresh_from_db()
+        self.assertEqual(released.assigned_mission_id, other_mission.pk)
+
+    def test_release_last_standalone_sos_closes_empty_mission(self):
+        mission = Mission.objects.create(rescuer=self.team, status='ACCEPTED')
+        sos = SOSSignal.objects.create(
+            citizen=self.citizen, assigned_mission=mission, status='ACKNOWLEDGED',
+            location_lat=16, location_lng=108,
+        )
+        self.client.force_authenticate(self.team)
+        response = self.action(mission.pk, 'release_sos', sos_id=str(sos.pk))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['status'], 'CANCELLED')
+        mission.refresh_from_db()
+        self.assertIsNotNone(mission.completed_at)
+        sos.refresh_from_db()
+        self.assertIsNone(sos.assigned_mission_id)
+        self.assertEqual(sos.status, 'PENDING')
 
     def test_support_does_not_change_main_status(self):
         mid = self.new_mission()
@@ -256,6 +401,30 @@ class RescueFlowTests(TestCase):
         self.assertEqual(response.status_code, 400)
         sos.refresh_from_db()
         self.assertIsNone(sos.assigned_mission_id)
+
+    def test_only_admin_can_mark_zone_seen(self):
+        zone_url = f'/rescue_operations/zones/{self.zone.pk}/'
+        count_url = '/rescue_operations/zones/unread-count/'
+        for user in (None, self.citizen, self.team):
+            self.client.force_authenticate(user)
+            self.assertIs(self.client.get(zone_url).data['is_seen_by_admin'], False)
+            self.assertEqual(self.client.post(zone_url + 'seen/').status_code, 403)
+            self.assertEqual(self.client.get(count_url).status_code, 403)
+
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.get(count_url).data['count'], 1)
+        for _ in range(2):
+            response = self.client.post(zone_url + 'seen/')
+            self.assertEqual(response.status_code, 200)
+            self.assertIs(response.data['is_seen_by_admin'], True)
+
+        self.zone.refresh_from_db()
+        self.assertTrue(self.zone.is_seen_by_admin)
+        self.assertEqual(self.client.get(count_url).data['count'], 0)
+        self.assertIs(self.client.get('/rescue_operations/zones/').data['results'][0]['is_seen_by_admin'], True)
+        edited = self.client.put(zone_url, {'name': 'Updated zone', 'is_seen_by_admin': False})
+        self.assertEqual(edited.status_code, 200)
+        self.assertIs(edited.data['is_seen_by_admin'], True)
 
     def test_zone_cannot_close_while_work_is_open(self):
         self.sos = SOSSignal.objects.create(zone=self.zone, citizen=self.citizen, location_lat=16, location_lng=108)

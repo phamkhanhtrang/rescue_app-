@@ -118,7 +118,26 @@ def profile_list(request):
         users = users.filter(is_active=False).exclude(role='RESCUER', rescuer_profile__status__in=['PENDING', 'REJECTED'])
     elif state:
         return Response({'error': 'Trạng thái không hợp lệ.'}, status=400)
-    return Response({'count': users.count(), 'results': ProfileSerializer(users, many=True).data})
+    return Response({'count': users.count(), 'results': ProfileListSerializer(users, many=True).data})
+
+
+@api_view(['GET'])
+def profile_unread_count(request):
+    denied = account_denied(request, admin_only=True)
+    if denied is not None:
+        return denied
+    return Response({'count': User.objects.filter(is_seen_by_admin=False).count()})
+
+
+@api_view(['POST'])
+def mark_profile_seen(request, pk):
+    denied = account_denied(request, admin_only=True)
+    if denied is not None:
+        return denied
+    profiles = User.objects.filter(pk=pk)
+    if not profiles.filter(is_seen_by_admin=False).update(is_seen_by_admin=True):
+        get_object_or_404(profiles.only('pk'))
+    return Response({'is_seen_by_admin': True})
 
 
 def change_account(request, pk, action):
@@ -218,6 +237,7 @@ def profile_detail(request, pk):
     if request.method == 'GET':
         data = ProfileSerializer(profile).data
         if admin(request.user):
+            data['is_seen_by_admin'] = profile.is_seen_by_admin
             data['history'] = list(profile.account_events.order_by('-created_at').values('action', 'reason', 'created_at', 'actor__full_name')[:50])
             from rescue_operations.models import SOSSignal
             fake_signals = SOSSignal.objects.filter(
