@@ -1,9 +1,20 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const axios = require('axios');
+
+// Các module TypeScript mà api.ts import theo đường dẫn tương đối.
+function localModule(name) {
+  const exports = {};
+  const source = fs.readFileSync(path.join('src/services', `${name}.ts`), 'utf8');
+  vm.runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText, { exports });
+  return exports;
+}
 
 function setup(adapter, stored = { access_token: 'old', refresh_token: 'refresh' }) {
   const values = new Map(Object.entries(stored));
@@ -12,9 +23,10 @@ function setup(adapter, stored = { access_token: 'old', refresh_token: 'refresh'
   const exports = {};
   const source = fs.readFileSync('src/services/api.ts', 'utf8')
     .replaceAll('import.meta.env', '({ VITE_API_BASE_URL: "", DEV: true })');
+  const load = name => name.startsWith('.') ? localModule(name) : require(name);
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
-  }).outputText, { exports, require, localStorage: {
+  }).outputText, { exports, require: load, localStorage: {
     getItem: key => values.get(key) || null,
     setItem: (key, value) => values.set(key, value),
     removeItem: key => values.delete(key),

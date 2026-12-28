@@ -5,6 +5,21 @@ const ENTITY_NAMES: Record<string, string> = {
   LOCATION: 'Địa điểm', PEOPLE_COUNT: 'Số người', VULNERABLE_GROUP: 'Nhóm dễ tổn thương', RESOURCE: 'Vật tư cần',
 };
 
+/** Bản dành cho admin: chỉ nêu kết quả cần kiểm tra, không có chi tiết kỹ thuật. */
+export function DetectionSummary({ result }: { result: any }) {
+  if (!result) return null;
+  if (result.error) return <p role="alert" className="rounded-lg bg-amber-50 p-3 text-amber-900">{result.error}</p>;
+  const found = Object.keys(ENTITY_NAMES)
+    .map((kind) => ({ kind, texts: [...new Set((result.entities || []).filter((e: any) => e.label === kind).map((e: any) => e.text))] }))
+    .filter(({ texts }) => texts.length > 0);
+  return <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+    <h3 className="font-semibold">Gợi ý tự động, cần kiểm tra</h3>
+    {typeof result.is_request === 'boolean' && <p>{result.is_request ? 'Có vẻ là yêu cầu hỗ trợ' : 'Có vẻ không phải yêu cầu hỗ trợ'}{result.request_score != null && ` (điểm ${(result.request_score * 100).toFixed(0)}/100)`}</p>}
+    {result.needs?.length > 0 && <p>Nhu cầu: {result.needs.map((n: string) => NEED_NAMES[n] || n).join(', ')}</p>}
+    {found.map(({ kind, texts }) => <p key={kind}>{ENTITY_NAMES[kind]}: {texts.join('; ')}</p>)}
+  </section>;
+}
+
 export default function ModelResults({ result }: { result: any }) {
   if (!result) return null;
   if (result.error) return <p role="alert" className="rounded-lg bg-amber-50 p-3 text-amber-900">{result.error}</p>;

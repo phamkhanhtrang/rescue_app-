@@ -147,8 +147,8 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
               type="button"
               aria-pressed={filter === value}
               onClick={() => { setFilter(value); setLimit(PAGE_SIZE); }}
-              className={`whitespace-nowrap rounded-full border px-2.5 py-1.5 sm:px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 ${filter === value
-                ? "border-teal-950 bg-teal-950 text-white"
+              className={`whitespace-nowrap rounded-full border px-2.5 py-1.5 sm:px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 ${filter === value
+                ? "border-slate-950 bg-slate-950 text-white"
                 : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
             >
@@ -160,7 +160,7 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
           type="button"
           onClick={() => void markRead(unread)}
           disabled={saving || loading || unread.length === 0}
-          className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-lg bg-teal-950 px-2 py-2 sm:px-3 text-xs font-semibold text-white hover:bg-teal-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:opacity-50"
+          className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-lg bg-slate-950 px-2 py-2 sm:px-3 text-xs font-semibold text-white hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 disabled:opacity-50"
         >
           <CheckCheck size={15} className="shrink-0" aria-hidden="true" />
           <span className="leading-tight">{saving ? "Đang đánh dấu…" : "Đánh dấu tất cả đã đọc"}</span>
@@ -201,7 +201,7 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
             : "bg-emerald-100 text-emerald-800";
           return (
             <li key={item.id}>
-              <article className={`overflow-hidden rounded-[10px] border ${isUnread ? "border-teal-200 bg-teal-50/90" : "border-slate-200 bg-white"}`}>
+              <article className={`overflow-hidden rounded-[10px] border ${isUnread ? "border-slate-200 bg-slate-50/90" : "border-slate-200 bg-white"}`}>
                 <button
                   type="button"
                   aria-expanded={target ? undefined : isExpanded}
@@ -213,9 +213,9 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
                       setExpanded(isExpanded ? null : item.id);
                     }
                   }}
-                  className="flex w-full items-start gap-2.5 px-3 py-3 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-teal-800 sm:items-center sm:gap-3 sm:px-4"
+                  className="flex w-full items-start gap-2.5 px-3 py-3 text-left focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-slate-800 sm:items-center sm:gap-3 sm:px-4"
                 >
-                  <span aria-hidden="true" className={`mt-3 h-1.5 w-1.5 shrink-0 rounded-full sm:mt-0 ${isUnread ? "bg-teal-800" : "bg-transparent"}`} />
+                  <span aria-hidden="true" className={`mt-3 h-1.5 w-1.5 shrink-0 rounded-full sm:mt-0 ${isUnread ? "bg-slate-800" : "bg-transparent"}`} />
                   <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${iconStyle}`}>
                     <MapPin size={17} aria-hidden="true" />
                   </span>
@@ -225,8 +225,8 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
                     {isUnread && <span className="sr-only">Chưa đọc</span>}
                   </span>
                   <span className="shrink-0 space-y-1.5 text-right">
-                    <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeStyle}`}>{badgeLabel}</span>
-                    <time dateTime={item.created_at} title={item.created_at} className="block text-[10px] text-slate-600">{timeLabel(item.created_at)}</time>
+                    <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${badgeStyle}`}>{badgeLabel}</span>
+                    <time dateTime={item.created_at} title={item.created_at} className="block text-xs text-slate-600">{timeLabel(item.created_at)}</time>
                   </span>
                   {target ? (
                     <ArrowUpRight size={13} aria-hidden="true" className="mt-2 hidden shrink-0 text-slate-500 sm:mt-0 sm:block" />

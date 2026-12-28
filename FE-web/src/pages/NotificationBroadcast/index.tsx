@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
+import { confirmDialog, toast } from "../../utils/feedback";
+import { apiErrorMessage } from "../../utils/apiError";
 import { contentParts } from "../../utils/contentLinks";
 import ActionMenu, { ActionMenuItem } from "../../components/ActionMenu";
 import {
@@ -18,6 +20,12 @@ import {
   Smartphone,
   ExternalLink,
 } from "lucide-react";
+
+const AUDIENCE_LABELS: Record<string, string> = {
+  ALL: "Tất cả người dân và cứu hộ",
+  CITIZEN: "Chỉ người dân",
+  RESCUER: "Chỉ lực lượng cứu hộ",
+};
 
 export default function NotificationBroadcastPage() {
   const [searchParams] = useSearchParams();
@@ -95,6 +103,10 @@ export default function NotificationBroadcastPage() {
 
   useEffect(() => {
     mounted.current = true;
+    const cachedZones = api.zones.getAll.peek();
+    if (cachedZones) setZones(cachedZones.results || []);
+    const cachedAlerts = api.communications.getAll.peek({ tab: "all" });
+    if (cachedAlerts) setAlertsList(cachedAlerts.results || []);
     fetchData();
     fetchAlerts();
     const timer = window.setInterval(() => {
@@ -121,7 +133,7 @@ export default function NotificationBroadcastPage() {
       .then((res) => {
         if (!active) return;
         if (res.data.source_platform === "FACEBOOK" || !res.data.is_published) {
-          setSourceError("Bài báo chưa xuất bản hoặc đã được gỡ. Hãy kiểm tra ở AI Tìm tin.");
+          setSourceError("Bài báo chưa xuất bản hoặc đã được gỡ. Hãy kiểm tra ở Thu thập tin.");
           return;
         }
         setSourceArticle(res.data);
@@ -136,7 +148,7 @@ export default function NotificationBroadcastPage() {
         }));
       })
       .catch(() => {
-        if (active) setSourceError("Không tải được bài nguồn. Hãy mở lại từ AI Tìm tin.");
+        if (active) setSourceError("Không tải được bài nguồn. Hãy mở lại từ Thu thập tin.");
       })
       .finally(() => {
         if (active) setSourceLoading(false);
@@ -154,21 +166,36 @@ export default function NotificationBroadcastPage() {
   const handleSend = async () => {
     if (submitting || sourceLoading || (articleId && (!sourceArticle || sourceArticle.linked_alert_id))) return;
     if (!formData.title.trim() || !formData.message.trim()) {
-      alert("Vui lòng nhập đầy đủ tiêu đề và nội dung!");
+      toast.info("Vui lòng nhập đầy đủ tiêu đề và nội dung!");
       return;
     }
     if (formData.scope === "zone" && !formData.selectedId) {
-      alert("Vui lòng chọn khu vực nhận tin!");
+      toast.info("Vui lòng chọn khu vực nhận tin!");
       return;
     }
 
     if (formData.expiresAt && new Date(formData.expiresAt).getTime() <= Date.now()) {
-      alert("Thời điểm hết hạn phải ở tương lai.");
+      toast.info("Thời điểm hết hạn phải ở tương lai.");
       return;
     }
+    const isEmergency = formData.msgType === "EMERGENCY";
+    const targetZone = zones.find((z) => z.id === formData.selectedId);
+    const accepted = await confirmDialog({
+      title: isEmergency ? "Phát cảnh báo khẩn cấp?" : "Gửi thông báo chỉ đạo?",
+      message: "Tin được gửi tới điện thoại người nhận ngay khi xác nhận và không thu hồi được thông báo đã đến máy.",
+      details: [
+        { label: "Người nhận", value: AUDIENCE_LABELS[formData.audience] },
+        { label: "Phạm vi", value: formData.scope === "zone" ? targetZone?.name || "Khu vực đã chọn" : "Toàn hệ thống" },
+        { label: "Hiệu lực", value: formData.expiresAt ? `Đến ${new Date(formData.expiresAt).toLocaleString("vi-VN")}` : "Đến khi thu hồi" },
+        { label: "Tiêu đề", value: formData.title.trim() },
+        { label: "Nội dung", value: formData.message.trim() },
+      ],
+      confirmLabel: isEmergency ? "Phát cảnh báo" : "Gửi thông báo",
+      danger: isEmergency,
+    });
+    if (!accepted) return;
     setSubmitting(true);
     try {
-      const isEmergency = formData.msgType === "EMERGENCY";
       const payload = {
         zone: formData.scope === "zone" && formData.selectedId ? formData.selectedId : null,
         title: formData.title.trim(),
@@ -185,12 +212,12 @@ export default function NotificationBroadcastPage() {
         ? await api.ai.createNewsAlert(articleId, payload)
         : await api.communications.createAlert(payload);
       if (articleId) setSourceArticle((prev: any) => ({ ...prev, linked_alert_id: result.data.id }));
-      alert("Đã đăng bản tin. Kết quả gửi push và lượt đọc được cập nhật trong danh sách bên dưới.");
+      toast.success("Đã đăng bản tin. Kết quả gửi push và lượt đọc được cập nhật trong danh sách bên dưới.");
       setFormData((prev) => ({ ...prev, title: "", message: "" }));
       fetchAlerts();
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data ? JSON.stringify(err.response.data) : "Gửi thất bại, vui lòng thử lại!");
+      toast.error(apiErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -199,16 +226,19 @@ export default function NotificationBroadcastPage() {
   const handleToggleStatus = async (alertItem: any) => {
     if (busyId) return;
     const nextStatus = !alertItem.is_active;
-    const confirmMsg = nextStatus
-      ? `Kích hoạt lại cảnh báo "${alertItem.title}"?`
-      : `Thu hồi / Tắt cảnh báo "${alertItem.title}"?`;
-    if (!window.confirm(confirmMsg)) return;
+    const accepted = await confirmDialog({
+      title: nextStatus ? "Bật lại cảnh báo?" : "Thu hồi cảnh báo?",
+      message: alertItem.title,
+      confirmLabel: nextStatus ? "Bật lại" : "Thu hồi",
+      danger: !nextStatus,
+    });
+    if (!accepted) return;
     setBusyId(alertItem.id);
     try {
       await api.communications.updateAlert(alertItem.id, { is_active: nextStatus });
       fetchAlerts();
     } catch (err: any) {
-      alert(err.response?.data ? JSON.stringify(err.response.data) : "Lỗi khi cập nhật trạng thái cảnh báo");
+      toast.error(apiErrorMessage(err));
     } finally {
       setBusyId(null);
     }
@@ -216,13 +246,13 @@ export default function NotificationBroadcastPage() {
 
   const handleDeleteAlert = async (id: string, title: string) => {
     if (busyId) return;
-    if (!window.confirm(`Bạn có chắc muốn XÓA hẳn bản tin "${title}" khỏi hệ thống?`)) return;
+    if (!(await confirmDialog({ title: "Xóa hẳn bản tin?", message: title, confirmLabel: "Xóa bản tin", danger: true }))) return;
     setBusyId(id);
     try {
       await api.communications.deleteAlert(id);
       fetchAlerts();
     } catch (err) {
-      alert("Lỗi khi xóa cảnh báo");
+      toast.error("Lỗi khi xóa cảnh báo");
     } finally {
       setBusyId(null);
     }
@@ -252,14 +282,6 @@ export default function NotificationBroadcastPage() {
   return (
     <AdminLayout>
       <div className="space-y-6">
-        {/* Top Header */}
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Phát tin cảnh báo & điều phối</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Gửi cảnh báo thiên tai khẩn cấp hoặc phát thông báo hướng dẫn cứu trợ đến người dân và lực lượng cứu nạn
-          </p>
-        </div>
-
         {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">{error}</div>}
         {sourceLoading && <p className="text-xs text-slate-500">Đang tải bài nguồn...</p>}
         {sourceError && <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">{sourceError}</div>}
@@ -286,7 +308,7 @@ export default function NotificationBroadcastPage() {
           <div className="lg:col-span-8 card p-6 space-y-5">
             {/* 1. Message Type */}
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              <label className="text-xs font-semibold text-slate-500">
                 1. Loại thông điệp
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -299,8 +321,8 @@ export default function NotificationBroadcastPage() {
                     }`}
                 >
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-lg">🚨</span>
-                    <p className="text-sm font-bold text-red-700">CẢNH BÁO KHẨN CẤP</p>
+                    <AlertTriangle size={16} className="text-red-700" aria-hidden="true" />
+                    <p className="text-sm font-bold text-red-700">Cảnh báo khẩn cấp</p>
                   </div>
                   <p className="text-xs text-slate-600">
                     Bão lũ, sạt lở, lệnh sơ tán, nguy hiểm tính mạng. Âm báo ưu tiên cao.
@@ -316,8 +338,8 @@ export default function NotificationBroadcastPage() {
                     }`}
                 >
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-lg">🔔</span>
-                    <p className="text-sm font-bold text-accent">THÔNG BÁO CHỈ ĐẠO</p>
+                    <Bell size={16} className="text-accent" aria-hidden="true" />
+                    <p className="text-sm font-bold text-accent">Thông báo chỉ đạo</p>
                   </div>
                   <p className="text-xs text-slate-600">
                     Hướng dẫn cứu trợ, phân bổ nhu yếu phẩm, thông tin điều phối chung.
@@ -328,7 +350,7 @@ export default function NotificationBroadcastPage() {
 
             {/* 2. Audience & Scope */}
             <div className="space-y-3">
-              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              <label className="text-xs font-semibold text-slate-500">
                 2. Đối tượng & phạm vi nhận tin
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -406,7 +428,7 @@ export default function NotificationBroadcastPage() {
 
             {/* 3. Title & Message */}
             <div className="space-y-3">
-              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              <label className="text-xs font-semibold text-slate-500">
                 3. Tiêu đề & nội dung bản tin
               </label>
               <input
@@ -472,12 +494,12 @@ export default function NotificationBroadcastPage() {
                   }`}
               >
                 <div className="flex items-center gap-2">
-                  <span>{formData.msgType === "EMERGENCY" ? "🚨" : "🔔"}</span>
+                  {formData.msgType === "EMERGENCY" ? <AlertTriangle size={16} className="text-red-700" aria-hidden="true" /> : <Bell size={16} className="text-accent" aria-hidden="true" />}
                   <span
-                    className={`font-bold text-[11px] uppercase ${formData.msgType === "EMERGENCY" ? "text-red-700" : "text-accent"
+                    className={`font-bold text-xs ${formData.msgType === "EMERGENCY" ? "text-red-700" : "text-accent"
                       }`}
                   >
-                    {formData.msgType === "EMERGENCY" ? "CẢNH BÁO KHẨN CẤP" : "THÔNG BÁO CHỈ ĐẠO"}
+                    {formData.msgType === "EMERGENCY" ? "Cảnh báo khẩn cấp" : "Thông báo chỉ đạo"}
                   </span>
                 </div>
                 <p className="font-bold text-slate-900 text-sm">
@@ -486,7 +508,7 @@ export default function NotificationBroadcastPage() {
                 <p className="text-slate-600 line-clamp-3 leading-relaxed">
                   {formData.message || "Nội dung chỉ đạo ứng phó thiên tai sẽ hiển thị trên ứng dụng di động..."}
                 </p>
-                <p className="text-[10px] text-slate-400 pt-1 border-t border-slate-200/60">
+                <p className="text-xs text-slate-400 pt-1 border-t border-slate-200/60">
                   {formData.audience === "ALL" ? "Tất cả" : formData.audience === "CITIZEN" ? "Người dân" : "Cứu hộ"} ·{" "}
                   {formData.scope === "system" ? "Toàn hệ thống" : zones.find((z) => z.id === formData.selectedId)?.name || "Khu vực mục tiêu"}
                 </p>
@@ -558,10 +580,10 @@ export default function NotificationBroadcastPage() {
                     >
                       <td className="p-3.5 pl-5">
                         <span
-                          className={`badge border text-[11px] ${isCritical ? "bg-red-50 text-red-700 border-red-200" : "bg-blue-50 text-blue-700 border-blue-200"
+                          className={`badge border text-xs ${isCritical ? "bg-red-50 text-red-700 border-red-200" : "bg-blue-50 text-blue-700 border-blue-200"
                             }`}
                         >
-                          {isCritical ? "🚨 Khẩn cấp" : "🔔 Thông báo"}
+                          {isCritical ? "Khẩn cấp" : "Thông báo"}
                         </span>
                       </td>
                       <td className="p-3.5 max-w-sm">
@@ -581,7 +603,7 @@ export default function NotificationBroadcastPage() {
                       </td>
                       <td className="p-3.5 text-center">
                         <span
-                          className={`badge border text-[11px] ${item.is_active && !expired
+                          className={`badge border text-xs ${item.is_active && !expired
                             ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                             : "bg-slate-100 text-slate-500 border-slate-200"
                             }`}
@@ -611,7 +633,7 @@ export default function NotificationBroadcastPage() {
                                 disabled: !!busyId,
                                 dividerBefore: true,
                                 onClick: () => handleDeleteAlert(item.id, item.title),
-                                className: "text-rose-600 hover:bg-rose-50",
+                                className: "text-red-600 hover:bg-red-50",
                               },
                             ]}
                           />
@@ -702,7 +724,7 @@ export default function NotificationBroadcastPage() {
               <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
                 <div>
                   <span
-                    className={`badge border text-[11px] ${selectedAlert.message_type === "EMERGENCY"
+                    className={`badge border text-xs ${selectedAlert.message_type === "EMERGENCY"
                       ? "bg-red-50 text-red-700 border-red-200"
                       : "bg-blue-50 text-blue-700 border-blue-200"
                       }`}

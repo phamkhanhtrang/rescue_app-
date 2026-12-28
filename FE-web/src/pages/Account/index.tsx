@@ -8,12 +8,12 @@ const states: Record<string, { label: string; badge: string }> = {
   PENDING: { label: "Chờ duyệt", badge: "bg-amber-50 text-amber-700 border-amber-200" },
   ACTIVE: { label: "Đang hoạt động", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   REJECTED: { label: "Bị từ chối", badge: "bg-slate-100 text-slate-600 border-slate-200" },
-  BANNED: { label: "Bị khóa", badge: "bg-rose-50 text-rose-700 border-rose-200" },
+  BANNED: { label: "Bị khóa", badge: "bg-red-50 text-red-700 border-red-200" },
 };
 
 const roles: Record<string, { label: string; badge: string }> = {
   CITIZEN: { label: "Người dân", badge: "bg-blue-50 text-blue-700 border-blue-200" },
-  RESCUER: { label: "Cứu hộ", badge: "bg-purple-50 text-purple-700 border-purple-200" },
+  RESCUER: { label: "Cứu hộ", badge: "bg-slate-50 text-slate-700 border-slate-200" },
   ADMIN: { label: "Quản trị viên", badge: "bg-slate-800 text-white border-slate-800" },
 };
 
@@ -45,14 +45,17 @@ export default function Account() {
     setLoading(true);
     setError("");
     setPage(1);
+    const showUsers = (data: any) => setUsers((data.results || []).map((user: any) =>
+      seenAccountIds.current.has(user.id) ? { ...user, is_seen_by_admin: true } : user
+    ));
+    const cached = api.accounts.getAll.peek({ role, status, search });
+    if (cached) showUsers(cached);
     const timer = setTimeout(() => {
-      apiClient
-        .get("/accounts/profiles/", { params: { role, status, search }, signal: controller.signal })
+      api.accounts
+        .getAll({ role, status, search }, controller.signal)
         .then(({ data }) => {
           if (controller.signal.aborted) return;
-          setUsers((data.results || []).map((user: any) =>
-            seenAccountIds.current.has(user.id) ? { ...user, is_seen_by_admin: true } : user
-          ));
+          showUsers(data);
         })
         .catch((e) => {
           if (!controller.signal.aborted) {
@@ -63,7 +66,7 @@ export default function Account() {
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
         });
-    }, 250);
+    }, search ? 250 : 0);
     return () => {
       clearTimeout(timer);
       controller.abort();
@@ -203,14 +206,6 @@ export default function Account() {
   return (
     <AdminLayout accountUnreadRevision={accountUnreadRevision}>
       <div className="space-y-6">
-        {/* Header */}
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Quản lý tài khoản</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Xác minh danh tính người dân và duyệt hồ sơ lực lượng cứu hộ trên hệ thống
-          </p>
-        </div>
-
         {/* Filter bar */}
         <div className="card p-4 space-y-3">
           <div className="flex flex-wrap gap-3">
@@ -288,7 +283,7 @@ export default function Account() {
         {/* Data Table */}
         <div className="card p-0 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full border-separate border-spacing-x-0 border-spacing-y-1 text-sm text-left">
+            <table className="w-full min-w-[720px] border-separate border-spacing-x-0 border-spacing-y-1 text-sm text-left">
               <thead className="table-head">
                 <tr>
                   <th className="p-3.5 pl-5">Họ và tên</th>
@@ -324,7 +319,7 @@ export default function Account() {
                         </button>
                       </td>
                       <td className="p-3.5">
-                        <span className={`badge border text-[11px] ${rConfig.badge}`}>
+                        <span className={`badge whitespace-nowrap border text-xs ${rConfig.badge}`}>
                           {rConfig.label}
                         </span>
                       </td>
@@ -334,20 +329,20 @@ export default function Account() {
                       </td>
                       <td className="p-3.5">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`badge border text-[11px] ${sConfig.badge}`}>
+                          <span className={`badge border text-xs ${sConfig.badge}`}>
                             {sConfig.label}
                           </span>
                           {Number(u.fake_sos_count || 0) > 0 && (
                             <span
-                              className={`badge border text-[11px] ${
+                              className={`badge border text-xs ${
                                 u.fake_sos_count >= 4
-                                  ? "bg-rose-100 text-rose-800 border-rose-300"
+                                  ? "bg-red-100 text-red-800 border-red-300"
                                   : u.fake_sos_count >= 3
                                     ? "bg-orange-100 text-orange-800 border-orange-300"
                                     : "bg-amber-50 text-amber-700 border-amber-200"
                               }`}
                             >
-                              ⚠️ {u.fake_sos_count} SOS giả
+                              {u.fake_sos_count} SOS giả
                             </span>
                           )}
                         </div>
@@ -486,7 +481,7 @@ export default function Account() {
                   {/* Actions: Approve / Reject / Ban */}
                   {selected?.role !== "ADMIN" && (
                     <div className="space-y-3 border-t border-slate-100 pt-4">
-                      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                      <p className="text-xs font-semibold text-slate-500">
                         Phê duyệt & Quản trị tài khoản
                       </p>
                       <div className="flex flex-wrap gap-2.5">
@@ -505,7 +500,7 @@ export default function Account() {
                         {selected.account_status === "PENDING" && (
                           <button
                             disabled={busy}
-                            className="btn-secondary text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
+                            className="btn-secondary text-xs text-red-600 border-red-200 hover:bg-red-50"
                             onClick={() => {
                               setAction("reject");
                               setReason("");
@@ -517,7 +512,7 @@ export default function Account() {
                         {selected.account_status === "ACTIVE" && (
                           <button
                             disabled={busy}
-                            className="btn-secondary text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
+                            className="btn-secondary text-xs text-red-600 border-red-200 hover:bg-red-50"
                             onClick={() => {
                               setAction("ban");
                               setReason("");
@@ -578,7 +573,7 @@ export default function Account() {
                           Lịch sử SOS bị đánh dấu tin giả ({selected.fake_sos_count || 0} lần)
                         </h3>
                         {Number(selected.fake_sos_count || 0) >= 3 && (
-                          <span className="badge border text-[10px] bg-rose-50 text-rose-700 border-rose-200">
+                          <span className="badge border text-xs bg-red-50 text-red-700 border-red-200">
                             {selected.fake_sos_count >= 4 ? "Đã đạt ngưỡng khóa (≥4 lần)" : "Đang gắn cảnh báo (≥3 lần)"}
                           </span>
                         )}
@@ -588,9 +583,9 @@ export default function Account() {
                           {selected.fake_sos_list.map((s: any) => (
                             <div
                               key={s.id}
-                              className="p-2.5 rounded-lg bg-rose-50/60 border border-rose-200 text-xs space-y-1"
+                              className="p-2.5 rounded-lg bg-red-50/60 border border-red-200 text-xs space-y-1"
                             >
-                              <div className="flex items-center justify-between text-[11px] text-rose-800 font-semibold">
+                              <div className="flex items-center justify-between text-xs text-red-800 font-semibold">
                                 <span>
                                   SOS #{String(s.id).slice(0, 8)} · {s.emergency_type || "RESCUE"} ({s.people_count || 1} người)
                                 </span>
@@ -598,10 +593,10 @@ export default function Account() {
                                   {new Date(s.sent_at).toLocaleString("vi-VN")}
                                 </span>
                               </div>
-                              {s.address && <p className="text-slate-600">📍 {s.address}</p>}
-                              {s.note && <p className="text-slate-700 bg-white/80 p-1.5 rounded border border-rose-100">{s.note}</p>}
+                              {s.address && <p className="text-slate-600">{s.address}</p>}
+                              {s.note && <p className="text-slate-700 bg-white/80 p-1.5 rounded border border-red-100">{s.note}</p>}
                               {s.verify_reason && (
-                                <p className="text-rose-700 font-medium">Lý do đánh dấu giả: {s.verify_reason}</p>
+                                <p className="text-red-700 font-medium">Lý do đánh dấu giả: {s.verify_reason}</p>
                               )}
                             </div>
                           ))}

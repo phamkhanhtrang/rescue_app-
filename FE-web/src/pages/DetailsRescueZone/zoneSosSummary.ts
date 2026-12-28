@@ -1,16 +1,18 @@
+import { EMERGENCY_TYPE } from "../../constants/symbols";
+
 type ZoneSos = {
   emergency_type?: string | null;
   status: string;
   verification_status?: string | null;
 };
 
-const rescue = { label: "Cứu người", team: "Tìm kiếm và cứu nạn" };
-const medical = { label: "Y tế", team: "Y tế" };
-const supplies = { label: "Nhu yếu phẩm", team: "Hậu cần và tiếp tế" };
-const fire = { label: "Hỏa hoạn", team: "Phòng cháy, chữa cháy" };
-const evacuation = { label: "Sơ tán", team: "Hỗ trợ sơ tán" };
-const offline = { label: "Cứu nạn ngoại tuyến BLE", team: rescue.team };
-const other = { label: "Khác" };
+const rescue = { label: EMERGENCY_TYPE.RESCUE.label, team: "Tìm kiếm và cứu nạn" };
+const medical = { label: EMERGENCY_TYPE.MEDICAL.label, team: "Y tế" };
+const supplies = { label: EMERGENCY_TYPE.FOOD.label, team: "Hậu cần và tiếp tế" };
+const fire = { label: EMERGENCY_TYPE.FIRE.label, team: "Phòng cháy, chữa cháy" };
+const evacuation = { label: EMERGENCY_TYPE.EVACUATION.label, team: "Hỗ trợ sơ tán" };
+const offline = { label: EMERGENCY_TYPE.BLE.label, team: rescue.team };
+const other = { label: EMERGENCY_TYPE.OTHER.label };
 
 type SosType = { label: string; team?: string };
 

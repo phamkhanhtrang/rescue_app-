@@ -3,9 +3,15 @@ import { useSosRealtime } from "../../hooks/useSosRealtime";
 import { useAutoMarkSeenOnScroll } from "../../hooks/useAutoMarkSeenOnScroll";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
+import { confirmDialog, toast } from "../../utils/feedback";
+import { EMERGENCY_TYPE, SEVERITY, SOS_VERIFICATION, TEAM, ZONE, getSosVerification, getZoneSymbol } from "../../constants/symbols";
+import { createSosDivIcon } from "../../utils/mapIcons";
+import MapLayout from "../../components/MapCluster";
+import type { MapPoint } from "../../utils/mapLayout";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useNavigate } from "react-router-dom";
+import AssignTeamDialog from "../../components/AssignTeamDialog";
 import SOSDetailModal from "../../components/SOSDetailModal";
 
 // Leaflet & Icons
@@ -49,17 +55,9 @@ L.Icon.Default.mergeOptions({
   shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
 });
 
-// Bảng màu mức độ nguy hiểm
-const SEVERITY_COLORS: Record<string, { hex: string; bg: string; border: string; text: string; label: string }> = {
-  CRITICAL: { hex: "#DC2626", bg: "bg-red-50", border: "border-red-200", text: "text-red-700", label: "🔴 Nguy hiểm" },
-  HIGH: { hex: "#EA580C", bg: "bg-orange-50", border: "border-orange-200", text: "text-orange-700", label: "🟠 Khẩn cấp" },
-  MEDIUM: { hex: "#2563EB", bg: "bg-blue-50", border: "border-blue-200", text: "text-blue-700", label: "🔵 Trung bình" },
-  LOW: { hex: "#16A34A", bg: "bg-green-50", border: "border-green-200", text: "text-green-700", label: "🟢 Thấp" },
-};
-
 function severityPillClass(severity: string) {
-  const { bg, border, text } = SEVERITY_COLORS[severity] ?? SEVERITY_COLORS.MEDIUM;
-  return `cursor-pointer rounded-full border px-3 py-2 text-[10px] font-bold uppercase ${bg} ${border} ${text}`;
+  const { bg, border, text } = SEVERITY[severity] ?? SEVERITY.MEDIUM;
+  return `cursor-pointer rounded-full border px-3 py-2 text-xs font-bold ${bg} ${border} ${text}`;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -70,10 +68,10 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const ZONE_TABS = [
-  { value: "ACTIVE", label: "🚨 Đang có sự cố (SOS > 0)" },
+  { value: "ACTIVE", label: "Đang có SOS" },
   { value: "ALL", label: "Tất cả" },
-  { value: "SINGLE", label: "📍 SOS đơn lẻ" },
-  { value: "RESOLVED", label: "✅ Đã giải quyết" },
+  { value: "SINGLE", label: "SOS đơn lẻ" },
+  { value: "RESOLVED", label: "Đã giải quyết" },
 ] as const;
 
 type ZoneTab = (typeof ZONE_TABS)[number]["value"];
@@ -94,38 +92,20 @@ function rescueRowClass(item: { is_seen_by_admin?: boolean }, selected = false) 
 }
 
 // Custom Marker Icon cho Vùng cứu hộ
+const getZoneLabel = (zone: any): string => zone.sector_code || (zone.name ? zone.name.slice(0, 10) : "Vùng");
+
 const createZoneDivIcon = (zone: any) => {
-  const isResolved = zone.status === "RESOLVED";
-  const color = isResolved ? "#64748B" : (SEVERITY_COLORS[zone.severity]?.hex || "#2563EB");
-  const label = zone.sector_code || (zone.name ? zone.name.slice(0, 10) : "VÙNG");
+  const { hex: color, icon } = getZoneSymbol(zone, false);
+  const label = getZoneLabel(zone);
   const count = zone.sos_count || 0;
 
   return L.divIcon({
     className: "custom-zone-marker",
     html: `
       <div style="transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 4px; background-color: ${color}; color: white; padding: 4px 9px; border-radius: 9999px; font-size: 11px; font-weight: 800; white-space: nowrap; box-shadow: 0 3px 10px rgba(0,0,0,0.35); border: 2px solid white; cursor: pointer; user-select: none;">
-        <span>📍</span>
+        <span>${icon}</span>
         <span>${label}</span>
         ${count > 0 ? `<span style="background: rgba(255,255,255,0.3); padding: 1px 5px; border-radius: 9999px; font-size: 10px; font-weight: 900;">${count}</span>` : ""}
-      </div>
-    `,
-    iconSize: [0, 0],
-  });
-};
-
-// Custom Marker Icon cho SOS đơn lẻ (Pulsing Red/Orange dot)
-const createSingleSosDivIcon = (sos: any) => {
-  const isVerified = sos.verification_status === "VERIFIED";
-  const color = isVerified ? "#DC2626" : "#F59E0B";
-
-  return L.divIcon({
-    className: "custom-single-sos-marker",
-    html: `
-      <div style="position: relative; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; transform: translate(-13px, -13px); cursor: pointer;">
-        <span style="position: absolute; width: 100%; height: 100%; border-radius: 50%; background-color: ${color}; opacity: 0.5; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></span>
-        <div style="width: 20px; height: 20px; border-radius: 50%; background-color: ${color}; border: 2px solid #FFFFFF; display: flex; align-items: center; justify-content: center; color: #FFFFFF; font-size: 8px; font-weight: 900; box-shadow: 0 2px 6px rgba(0,0,0,0.35);">
-          SOS
-        </div>
       </div>
     `,
     iconSize: [0, 0],
@@ -168,8 +148,6 @@ export default function RescueZoneManagementPage() {
   const [selectedHelpZone, setSelectedHelpZone] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [seenError, setSeenError] = useState("");
-  const [sosUnreadRevision, setSosUnreadRevision] = useState(0);
   const [zoneUnreadRevision, setZoneUnreadRevision] = useState(0);
   const seenSosIds = useRef(new Set<string>());
   const seenZoneIds = useRef(new Set<string>());
@@ -288,13 +266,7 @@ export default function RescueZoneManagementPage() {
   const [movingSos, setMovingSos] = useState(false);
 
   // Modal Điều phối SOS đơn lẻ (giao đội)
-  const [rescuers, setRescuers] = useState<any[]>([]);
-  const [resources, setResources] = useState<any[]>([]);
   const [selectedSingleSos, setSelectedSingleSos] = useState<any>(null);
-  const [selectedRescuer, setSelectedRescuer] = useState("");
-  const [dispatchingSingle, setDispatchingSingle] = useState(false);
-  const [loadingDispatchData, setLoadingDispatchData] = useState(false);
-  const [dispatchDataLoaded, setDispatchDataLoaded] = useState(false);
 
   // SOS Detail Modal
   const [selectedSosDetailId, setSelectedSosDetailId] = useState<string | null>(null);
@@ -343,6 +315,18 @@ export default function RescueZoneManagementPage() {
         setSupportRequests(lastResponses.current.support || []);
         setLoadError(failures.size ? `Không cập nhật được ${[...failures.values()].join('; ')}.` : '');
       };
+      if (!Object.keys(lastResponses.current).length) {
+        const cached = [
+          api.zones.getAll.peek(),
+          api.sos.getAll.peek(),
+          api.missions.getAll.peek({ active: true }),
+          api.missions.getSupportRequests.peek(),
+        ];
+        if (cached.every(Boolean)) {
+          cached.forEach((data, index) => { lastResponses.current[names[index]] = data.results || []; });
+          applyData();
+        }
+      }
       await Promise.all(requests.map(async (request, index) => {
         try {
           const response = await request;
@@ -380,21 +364,11 @@ export default function RescueZoneManagementPage() {
     void fetchZones(false);
   });
 
-  const markSosSeen = async (id: string) => {
-    const sos = sosList.find((item) => item.id === id);
-    if (!sos || !isUnread(sos) || seenSosIds.current.has(id)) return;
-    setSeenError("");
-    try {
-      await api.sos.markSeen(id);
-      if (!mounted.current) return;
-      seenSosIds.current.add(id);
-      setSosList((items) => items.map((item) =>
-        item.id === id ? { ...item, is_seen_by_admin: true } : item
-      ));
-      setSosUnreadRevision((revision) => revision + 1);
-    } catch (error) {
-      if (mounted.current) setSeenError(`Không thể đánh dấu SOS đã đọc. ${apiErrorMessage(error)}`);
-    }
+  const showSosAsSeen = (id: string) => {
+    seenSosIds.current.add(id);
+    setSosList((items) => items.map((item) =>
+      item.id === id ? { ...item, is_seen_by_admin: true } : item
+    ));
   };
 
   const markZoneSeen = async (id: string) => {
@@ -413,30 +387,23 @@ export default function RescueZoneManagementPage() {
     }
   };
 
-  const registerSosSeenRef = useAutoMarkSeenOnScroll(markSosSeen);
   const registerZoneSeenRef = useAutoMarkSeenOnScroll(markZoneSeen);
 
   // Logic tính toán số liệu thống kê
-  const getTodayStr = () => new Date().toISOString().split("T")[0];
-  const getYesterdayStr = () => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return d.toISOString().split("T")[0];
+  // So theo ngày địa phương; máy chủ trả giờ UTC nên không cắt chuỗi được
+  const isSameDay = (value: string | undefined, daysAgo: number) => {
+    const day = new Date();
+    day.setDate(day.getDate() - daysAgo);
+    return Boolean(value) && new Date(value!).toDateString() === day.toDateString();
   };
-
-  const todayStr = getTodayStr();
-  const yesterdayStr = getYesterdayStr();
-
-  const newZonesToday = zones.filter((z) => z.created_at?.startsWith(todayStr)).length;
-  const sosToday = sosList.filter((s) => s.sent_at?.startsWith(todayStr)).length;
-  const sosYesterday = sosList.filter((s) => s.sent_at?.startsWith(yesterdayStr)).length;
+  const newZonesToday = zones.filter((z) => isSameDay(z.created_at, 0)).length;
+  const sosToday = sosList.filter((s) => isSameDay(s.sent_at, 0)).length;
+  const sosYesterday = sosList.filter((s) => isSameDay(s.sent_at, 1)).length;
 
   let sosTrend = "0";
   if (sosYesterday > 0) {
     const diff = ((sosToday - sosYesterday) / sosYesterday) * 100;
     sosTrend = (diff > 0 ? "+" : "") + diff.toFixed(0);
-  } else if (sosToday > 0) {
-    sosTrend = "+100";
   }
 
   // Danh sách phân loại
@@ -505,6 +472,23 @@ export default function RescueZoneManagementPage() {
     );
   }, [singleSos, showSingleOnMap]);
 
+  const mapPoints = useMemo<MapPoint[]>(() => [
+    ...mapZones.map((z) => ({
+      id: String(z.id), kind: "zone", icon: ZONE.icon,
+      lat: parseFloat(z.location_lat), lng: parseFloat(z.location_lng),
+      color: getZoneSymbol(z, false).hex,
+      rank: z.status === "RESOLVED" ? -1 : ["LOW", "MEDIUM", "HIGH", "CRITICAL"].indexOf(z.severity),
+      anchored: true,
+      width: 70 + getZoneLabel(z).length * 8, // bề ngang ước lượng của nhãn vùng
+    })),
+    ...mapSingleSos.map((s) => ({
+      id: String(s.id), kind: "sos", icon: "🆘",
+      lat: parseFloat(s.location_lat), lng: parseFloat(s.location_lng),
+      color: getSosVerification(s.verification_status).hex,
+      rank: ["VERIFIED", "CHECKING", "UNVERIFIED"].indexOf(s.verification_status || "UNVERIFIED"),
+    })),
+  ], [mapZones, mapSingleSos]);
+
   // Vị trí trung tâm ban đầu của bản đồ (ưu tiên vùng đầu tiên hoặc mặc định Đà Nẵng)
   const defaultCenter = useMemo<[number, number]>(() => {
     const firstZone = mapZones.find((z) => z.location_lat && z.location_lng);
@@ -522,14 +506,14 @@ export default function RescueZoneManagementPage() {
     if (points.length > 0) {
       setFitBoundsData([...points]);
     } else {
-      alert("Chưa có vị trí tọa độ nào trên bản đồ để căn chỉnh.");
+      toast.info("Chưa có vị trí tọa độ nào trên bản đồ để căn chỉnh.");
     }
   };
 
   // Di chuyển bản đồ đến một vùng cụ thể
   const handleFlyToZone = (z: any) => {
     if (!z.location_lat || !z.location_lng) {
-      alert("Vùng này chưa có tọa độ GPS để hiển thị trên bản đồ.");
+      toast.info("Vùng này chưa có tọa độ GPS để hiển thị trên bản đồ.");
       return;
     }
     const target: [number, number] = [parseFloat(z.location_lat), parseFloat(z.location_lng)];
@@ -540,7 +524,7 @@ export default function RescueZoneManagementPage() {
   // Điều hướng xem chi tiết vùng
   const handleViewDetail = (id: string) => {
     if (!id) {
-      alert("Không tìm thấy ID vùng cứu hộ!");
+      toast.info("Không tìm thấy ID vùng cứu hộ!");
       return;
     }
     navigate(`/details-rescue-zone/${id}`);
@@ -551,10 +535,10 @@ export default function RescueZoneManagementPage() {
     try {
       setRunningAI(true);
       await api.ai.runPipeline();
-      alert("Hệ thống AI đã quét các tín hiệu SOS và tự động gom cụm/cập nhật vùng thành công!");
+      toast.success("Đã gom SOS và cập nhật vùng thành công!");
       await fetchZones();
     } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Lỗi khi chạy gom cụm AI");
+      toast.error(err?.response?.data?.error || err?.message || "Không gom được SOS");
     } finally {
       setRunningAI(false);
     }
@@ -563,17 +547,20 @@ export default function RescueZoneManagementPage() {
   // ── XÓA VÙNG ──────────────────────────────────────────────────────────────
   const handleDeleteZone = async (id: string, name: string) => {
     if (
-      !window.confirm(
-        `Bạn có chắc chắn muốn xóa khu vực "${name}"?\n\nLưu ý: Chỉ có thể xóa vùng khi không còn tín hiệu SOS hoặc nhiệm vụ đang thực hiện.`
-      )
+      !(await confirmDialog({
+        title: `Xóa khu vực "${name}"?`,
+        message: "Chỉ xóa được vùng không còn tín hiệu SOS hoặc nhiệm vụ đang thực hiện.",
+        confirmLabel: "Xóa khu vực",
+        danger: true,
+      }))
     )
       return;
     try {
       await api.zones.delete(id);
-      alert(`Đã xóa khu vực "${name}" thành công!`);
+      toast.success(`Đã xóa khu vực "${name}" thành công!`);
       await fetchZones(false);
     } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Lỗi khi xóa khu vực");
+      toast.error(err?.response?.data?.error || err?.message || "Lỗi khi xóa khu vực");
     }
   };
 
@@ -581,11 +568,11 @@ export default function RescueZoneManagementPage() {
   const handleCreateZone = async () => {
     try {
       if (!newZone.name.trim()) {
-        alert("Vui lòng nhập tên khu vực.");
+        toast.info("Vui lòng nhập tên khu vực.");
         return;
       }
       if (!addressInput.trim()) {
-        alert("Vui lòng nhập địa chỉ để xác định đúng vị trí vùng.");
+        toast.info("Vui lòng nhập địa chỉ để xác định đúng vị trí vùng.");
         return;
       }
       let lat = newZone.location_lat;
@@ -600,7 +587,7 @@ export default function RescueZoneManagementPage() {
         lat = data[0].lat;
         lng = data[0].lon;
       } else {
-        alert("Không tìm thấy tọa độ của địa chỉ này. Vui lòng kiểm tra và thử lại.");
+        toast.info("Không tìm thấy tọa độ của địa chỉ này. Vui lòng kiểm tra và thử lại.");
         return;
       }
 
@@ -619,10 +606,10 @@ export default function RescueZoneManagementPage() {
         severity: "MEDIUM",
         status: "ACTIVE",
       });
-      alert("Tạo khu vực cứu hộ mới thành công!");
+      toast.success("Tạo khu vực cứu hộ mới thành công!");
       fetchZones();
     } catch (error) {
-      alert("Lỗi khi tạo vùng mới");
+      toast.error("Lỗi khi tạo vùng mới");
     }
   };
 
@@ -645,7 +632,7 @@ export default function RescueZoneManagementPage() {
 
   const handleEditGeocode = async () => {
     if (!editAddressInput.trim()) {
-      alert("Vui lòng nhập địa chỉ cần tìm kiếm tọa độ.");
+      toast.info("Vui lòng nhập địa chỉ cần tìm kiếm tọa độ.");
       return;
     }
     try {
@@ -660,18 +647,39 @@ export default function RescueZoneManagementPage() {
           location_lat: String(data[0].lat),
           location_lng: String(data[0].lon),
         }));
-        alert(`Đã tìm thấy tọa độ: ${data[0].lat}, ${data[0].lon}`);
+        toast.success(`Đã tìm thấy tọa độ: ${data[0].lat}, ${data[0].lon}`);
       } else {
-        alert("Không tìm thấy tọa độ cho địa chỉ này.");
+        toast.info("Không tìm thấy tọa độ cho địa chỉ này.");
       }
     } catch (err) {
-      alert("Lỗi khi tra cứu địa chỉ.");
+      toast.error("Lỗi khi tra cứu địa chỉ.");
     }
+  };
+
+  const confirmCloseZone = (id: string) => {
+    const openSos = sosList.filter(
+      (s) => s.zone === id && !["RESOLVED", "CANCELLED"].includes(s.status) && s.verification_status !== "INCORRECT"
+    ).length;
+    return confirmDialog({
+      title: "Đóng khu vực này?",
+      message: "Chỉ đóng được khi mọi SOS đã xử lý xong và các đội đã hoàn thành nhiệm vụ.",
+      details: [
+        { label: "Khu vực", value: zones.find((z) => z.id === id)?.name },
+        { label: "SOS còn mở", value: openSos },
+      ],
+      confirmLabel: "Đóng khu vực",
+    });
   };
 
   const handleUpdateZoneSubmit = async () => {
     if (!editingZone) return;
-    if (!editFormData.name.trim()) return alert("Tên vùng không được để trống.");
+    if (!editFormData.name.trim()) return toast.info("Tên vùng không được để trống.");
+    if (
+      editFormData.status === "RESOLVED" &&
+      editingZone.status !== "RESOLVED" &&
+      !(await confirmCloseZone(editingZone.id))
+    )
+      return;
 
     setSavingEdit(true);
     try {
@@ -685,12 +693,12 @@ export default function RescueZoneManagementPage() {
         rescuers_needed: Number(editFormData.rescuers_needed) || 0,
         description: editFormData.description,
       });
-      alert(`Đã cập nhật thông tin vùng "${editFormData.name}" thành công!`);
+      toast.success(`Đã cập nhật thông tin vùng "${editFormData.name}" thành công!`);
       setShowEditModal(false);
       setEditingZone(null);
       await fetchZones(false);
     } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Lỗi khi cập nhật khu vực");
+      toast.error(err?.response?.data?.error || err?.message || "Lỗi khi cập nhật khu vực");
     } finally {
       setSavingEdit(false);
     }
@@ -698,11 +706,12 @@ export default function RescueZoneManagementPage() {
 
   // Cập nhật nhanh trạng thái hoặc mức độ trực tiếp trên bảng
   const handleQuickUpdate = async (id: string, data: any) => {
+    if (data.status === "RESOLVED" && !(await confirmCloseZone(id))) return;
     try {
       await api.zones.update(id, data);
       await fetchZones(false);
     } catch (error: any) {
-      alert(error?.response?.data?.error || error?.message || "Lỗi khi cập nhật");
+      toast.error(error?.response?.data?.error || error?.message || "Lỗi khi cập nhật");
     }
   };
 
@@ -710,7 +719,7 @@ export default function RescueZoneManagementPage() {
   const openMergeModal = (preselectedZone?: any) => {
     const activeZones = zones.filter((z) => z.status !== "RESOLVED");
     if (activeZones.length < 2) {
-      alert("Cần ít nhất 2 vùng đang hoạt động để thực hiện gộp vùng.");
+      toast.info("Cần ít nhất 2 vùng đang hoạt động để thực hiện gộp vùng.");
       return;
     }
     if (preselectedZone) {
@@ -724,8 +733,8 @@ export default function RescueZoneManagementPage() {
   };
 
   const handleExecuteMerge = async () => {
-    if (!mergeTargetZoneId) return alert("Vui lòng chọn Vùng đích.");
-    if (mergeSourceZoneIds.length === 0) return alert("Vui lòng chọn ít nhất một Vùng nguồn để gộp.");
+    if (!mergeTargetZoneId) return toast.info("Vui lòng chọn Vùng đích.");
+    if (mergeSourceZoneIds.length === 0) return toast.info("Vui lòng chọn ít nhất một Vùng nguồn để gộp.");
 
     const target = zones.find((z) => z.id === mergeTargetZoneId);
     const sourceNames = zones
@@ -734,9 +743,15 @@ export default function RescueZoneManagementPage() {
       .join(", ");
 
     if (
-      !window.confirm(
-        `XÁC NHẬN GỘP VÙNG:\n\nBạn có chắc chắn muốn gộp các vùng:\n👉 [${sourceNames}]\nvào vùng đích:\n🎯 [${target?.name}]?\n\nToàn bộ các tín hiệu SOS từ vùng nguồn sẽ được chuyển sang vùng đích.`
-      )
+      !(await confirmDialog({
+        title: "Gộp vùng cứu hộ?",
+        message: "Toàn bộ SOS của vùng nguồn sẽ chuyển sang vùng đích.",
+        details: [
+          { label: "Vùng nguồn", value: sourceNames },
+          { label: "Vùng đích", value: target?.name },
+        ],
+        confirmLabel: "Gộp vùng",
+      }))
     ) {
       return;
     }
@@ -748,12 +763,12 @@ export default function RescueZoneManagementPage() {
         target_zone: mergeTargetZoneId,
         source_zone_ids: mergeSourceZoneIds,
       });
-      alert(res.data?.message || "Đã gộp vùng thành công!");
+      toast.success(res.data?.message || "Đã gộp vùng thành công!");
       setShowMergeModal(false);
       setMergeSourceZoneIds([]);
       await fetchZones(false);
     } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Lỗi khi gộp vùng cứu hộ");
+      toast.error(err?.response?.data?.error || err?.message || "Lỗi khi gộp vùng cứu hộ");
     } finally {
       setMerging(false);
     }
@@ -777,7 +792,7 @@ export default function RescueZoneManagementPage() {
   const handleExecuteDetach = async () => {
     if (!detachZone) return;
     if (selectedDetachSosIds.length === 0) {
-      alert("Vui lòng tick chọn ít nhất một tín hiệu SOS cần thao tác.");
+      toast.info("Vui lòng tick chọn ít nhất một tín hiệu SOS cần thao tác.");
       return;
     }
 
@@ -788,10 +803,10 @@ export default function RescueZoneManagementPage() {
           action: "detach_sos",
           sos_ids: selectedDetachSosIds,
         });
-        alert(`Đã tách thành công ${selectedDetachSosIds.length} SOS ra khỏi vùng "${detachZone.name}".`);
+        toast.success(`Đã tách thành công ${selectedDetachSosIds.length} SOS ra khỏi vùng "${detachZone.name}".`);
       } else {
         if (!detachTargetZoneId) {
-          alert("Vui lòng chọn vùng đích để chuyển SOS sang.");
+          toast.info("Vui lòng chọn vùng đích để chuyển SOS sang.");
           setDetaching(false);
           return;
         }
@@ -801,7 +816,7 @@ export default function RescueZoneManagementPage() {
           target_zone: detachTargetZoneId,
           sos_ids: selectedDetachSosIds,
         });
-        alert(
+        toast.success(
           `Đã chuyển thành công ${selectedDetachSosIds.length} SOS sang vùng "${target?.name}".`
         );
       }
@@ -810,7 +825,7 @@ export default function RescueZoneManagementPage() {
       setDetachZone(null);
       await fetchZones(false);
     } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Lỗi khi thực hiện tách/chuyển SOS");
+      toast.error(err?.response?.data?.error || err?.message || "Lỗi khi thực hiện tách/chuyển SOS");
     } finally {
       setDetaching(false);
     }
@@ -819,12 +834,12 @@ export default function RescueZoneManagementPage() {
   // ── GỘP SOS ĐƠN LẺ VÀO VÙNG (DEDICATED MOVE SOS MODAL) ────────────────────
   const openMoveSosModal = (preselectedSosIds?: string[]) => {
     if (singleSos.length === 0) {
-      alert("Hiện không có tín hiệu SOS đơn lẻ nào để gộp vào vùng.");
+      toast.info("Hiện không có tín hiệu SOS đơn lẻ nào để gộp vào vùng.");
       return;
     }
     const activeZones = zones.filter((z) => z.status !== "RESOLVED");
     if (activeZones.length === 0) {
-      alert("Hiện chưa có Vùng cứu hộ nào đang mở. Vui lòng tạo Vùng mới trước.");
+      toast.info("Hiện chưa có Vùng cứu hộ nào đang mở. Vui lòng tạo Vùng mới trước.");
       return;
     }
     setMoveSosTargetZoneId(activeZones[0]?.id || "");
@@ -838,8 +853,8 @@ export default function RescueZoneManagementPage() {
   };
 
   const handleExecuteMoveSos = async () => {
-    if (!moveSosTargetZoneId) return alert("Vui lòng chọn Vùng tiếp nhận.");
-    if (selectedSingleSosIds.length === 0) return alert("Vui lòng chọn ít nhất một tín hiệu SOS cần gộp.");
+    if (!moveSosTargetZoneId) return toast.info("Vui lòng chọn Vùng tiếp nhận.");
+    if (selectedSingleSosIds.length === 0) return toast.info("Vui lòng chọn ít nhất một tín hiệu SOS cần gộp.");
 
     const target = zones.find((z) => z.id === moveSosTargetZoneId);
     setMovingSos(true);
@@ -849,117 +864,60 @@ export default function RescueZoneManagementPage() {
         target_zone: moveSosTargetZoneId,
         sos_ids: selectedSingleSosIds,
       });
-      alert(
+      toast.success(
         `Đã gộp thành công ${selectedSingleSosIds.length} tín hiệu SOS vào vùng "${target?.name}"!`
       );
       setShowMoveSosModal(false);
       setSelectedSingleSosIds([]);
       await fetchZones(false);
     } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Lỗi khi gộp SOS vào vùng");
+      toast.error(err?.response?.data?.error || err?.message || "Lỗi khi gộp SOS vào vùng");
     } finally {
       setMovingSos(false);
     }
   };
 
-  // ── ĐIỀU PHỐI SOS ĐƠN LẺ (GIAO ĐỘI) ───────────────────────────────────────
-  const openSingleDispatch = async (sos: any) => {
-    setSelectedSingleSos(sos);
-    if (dispatchDataLoaded) return;
-    setLoadingDispatchData(true);
-    try {
-      const [rescuerRes, resourceRes] = await Promise.all([
-        api.accounts.getRescuers(),
-        api.resources.getAll(),
-      ]);
-      setRescuers(rescuerRes.data.results || rescuerRes.data || []);
-      setResources(resourceRes.data.results || []);
-      setDispatchDataLoaded(true);
-    } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Không tải được danh sách đội.");
-    } finally {
-      setLoadingDispatchData(false);
-    }
-  };
-
-  const dispatchSingleSos = async () => {
-    if (!selectedSingleSos || !selectedRescuer) return alert("Hãy chọn đội cứu hộ.");
-    setDispatchingSingle(true);
-    try {
-      await api.missions.create({
-        rescuer: selectedRescuer,
-        sos_ids: [selectedSingleSos.id],
-        role: "Cứu hộ ca SOS đơn lẻ",
-      });
-      alert("Đã phân công đội cứu hộ cho SOS đơn lẻ thành công!");
-      setSelectedSingleSos(null);
-      setSelectedRescuer("");
-      await fetchZones(false);
-    } catch (err: any) {
-      alert(err?.response?.data?.error || err?.message || "Không thể phân công SOS đơn lẻ.");
-    } finally {
-      setDispatchingSingle(false);
-    }
-  };
 
   return (
-    <AdminLayout sosUnreadRevision={sosUnreadRevision} zoneUnreadRevision={zoneUnreadRevision}>
+    <AdminLayout zoneUnreadRevision={zoneUnreadRevision}>
       <div className="space-y-6">
         <DataNotice loading={loading} error={loadError} onRetry={() => fetchZones(false)} hasData={Object.keys(lastResponses.current).length > 0} />
-        {/* Header Title */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <div className="inline-flex items-center bg-blue-50 py-0.5 px-2.5 gap-2 rounded-full mb-1.5 border border-blue-100">
-              <div className="bg-blue-600 w-1.5 h-1.5 rounded-full" />
-              <span className="text-blue-700 text-xs font-semibold uppercase tracking-wider">
-                Phân cụm tự động
-              </span>
-            </div>
-            <h1 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
-              Quản lý Vùng Cứu hộ
-            </h1>
-            <p className="text-slate-500 text-xs mt-0.5">
-              Quan sát trực quan bản đồ, điều phối và thực hiện các thao tác gộp vùng, gộp SOS đơn lẻ, tách, sửa, xóa vùng cứu hộ.
-            </p>
-          </div>
-        </div>
-
         {/* Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           <MetricCard
-            label="SOS KHẨN HÔM NAY"
+            label="SOS nhận hôm nay"
             val={sosToday}
-            sub={`Trend: ${sosTrend}% so với hôm qua`}
-            color="#B7131A"
+            sub={sosYesterday > 0 ? `${sosTrend}% so với hôm qua` : "Hôm qua không có SOS"}
+            color="#0F172A"
           />
           <MetricCard
-            label="TỔNG KHU VỰC"
+            label="Tổng khu vực"
             val={zones.length}
             sub={
               newZonesToday > 0 ? `+${newZonesToday} mới trong ngày` : "Cập nhật thời gian thực"
             }
-            color="#005FAF"
+            color="#0F172A"
           />
           <MetricCard
-            label="SOS ĐƠN LẺ CHƯA VÀO VÙNG"
+            label="SOS đơn lẻ chưa vào vùng"
             val={singleSos.length}
             sub="Cần gộp vào vùng hoặc giao đội"
-            color="#D97706"
+            color={singleSos.length > 0 ? "#D97706" : "#0F172A"}
           />
           <MetricCard
-            label="VÙNG ĐANG HOẠT ĐỘNG"
+            label="Vùng đang hoạt động"
             val={activeWithSos.length}
             sub={`${resolvedZones.length} vùng đã hoàn thành`}
-            color="#16A34A"
+            color="#0F172A"
           />
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════════
-              BẢN ĐỒ TỔNG QUAN VÙNG CỨU HỘ & ĐIỂM SOS (INTERACTIVE OVERVIEW MAP)
+              Bản đồ tổng quan vùng cứu hộ & điểm SOS (INTERACTIVE OVERVIEW MAP)
               ══════════════════════════════════════════════════════════════════════ */}
         <div
           ref={mapRef}
-          className="bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-hidden transition-all duration-300"
+          className="bg-white rounded-card shadow-sm border border-slate-200 overflow-hidden transition-all duration-300"
         >
           {/* Map Top Bar */}
           <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-50/70">
@@ -968,18 +926,18 @@ export default function RescueZoneManagementPage() {
                 <MapPin className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-sm font-black text-slate-900 flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
                   <span>Bản đồ Vùng Cứu hộ & Điểm SOS</span>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
                     {mapZones.length} vùng hiển thị
                   </span>
                   {showSingleOnMap && mapSingleSos.length > 0 && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
                       {mapSingleSos.length} SOS đơn lẻ
                     </span>
                   )}
                 </h2>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   Nhấp vào Vùng hoặc Điểm SOS để xem nhanh thông tin và thực hiện điều phối
                 </p>
               </div>
@@ -1033,7 +991,7 @@ export default function RescueZoneManagementPage() {
           {/* Sub-bar: Bộ 4 nút thao tác gắn liền với bản đồ */}
           <div className="px-4 sm:px-5 py-3 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-slate-400" />
                 <span>Công cụ quản trị vùng:</span>
               </span>
@@ -1042,7 +1000,7 @@ export default function RescueZoneManagementPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 onClick={() => openMoveSosModal()}
-                className="bg-[#005FAF] hover:bg-blue-700 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                className="btn-secondary flex items-center gap-1.5 text-xs"
                 title="Gộp một hoặc nhiều tín hiệu SOS đơn lẻ vào một vùng cứu hộ"
               >
                 <FolderInput className="w-3.5 h-3.5" />
@@ -1051,7 +1009,7 @@ export default function RescueZoneManagementPage() {
 
               <button
                 onClick={() => openMergeModal()}
-                className="bg-slate-900 hover:bg-slate-800 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                className="btn-secondary flex items-center gap-1.5 text-xs"
                 title="Gộp các vùng cứu hộ vào một vùng"
               >
                 <Merge className="w-3.5 h-3.5" />
@@ -1062,12 +1020,12 @@ export default function RescueZoneManagementPage() {
                 onClick={() => {
                   const activeWithSosList = zones.filter((z) => (z.sos_count || 0) > 0);
                   if (activeWithSosList.length === 0) {
-                    alert("Không có vùng nào đang chứa tín hiệu SOS để tách.");
+                    toast.info("Không có vùng nào đang chứa tín hiệu SOS để tách.");
                     return;
                   }
                   openDetachModal(activeWithSosList[0]);
                 }}
-                className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                className="btn-secondary flex items-center gap-1.5 text-xs"
                 title="Tách các tín hiệu SOS ra khỏi vùng"
               >
                 <Scissors className="w-3.5 h-3.5" />
@@ -1076,7 +1034,7 @@ export default function RescueZoneManagementPage() {
 
               <button
                 onClick={() => setShowCreateModal(true)}
-                className="bg-[#B7131A] hover:bg-red-700 text-white py-2 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm shadow-red-900/10 cursor-pointer"
+                className="btn-primary flex items-center gap-1.5 text-xs"
                 title="Tạo khu vực cứu hộ mới"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1108,13 +1066,17 @@ export default function RescueZoneManagementPage() {
                 fitBoundsPoints={fitBoundsData}
               />
 
+              <MapLayout points={mapPoints} labels={{ zone: "vùng", sos: "SOS đơn lẻ" }}>
+              {(singles) => <>
               {/* Circles & Markers cho các Vùng */}
               {mapZones.map((z) => {
                 const lat = parseFloat(z.location_lat);
                 const lng = parseFloat(z.location_lng);
+                const pin = singles.get(`zone:${z.id}`);
                 const isResolved = z.status === "RESOLVED";
-                const sevInfo = SEVERITY_COLORS[z.severity] || SEVERITY_COLORS.MEDIUM;
-                const color = isResolved ? "#64748B" : sevInfo.hex;
+                const sevInfo = SEVERITY[z.severity] || SEVERITY.MEDIUM;
+                const symbol = getZoneSymbol(z, (z.missionCount || 0) > 0);
+                const color = symbol.hex;
 
                 return (
                   <React.Fragment key={`zone-group-${z.id}`}>
@@ -1127,23 +1089,23 @@ export default function RescueZoneManagementPage() {
                         fillColor: color,
                         fillOpacity: isResolved ? 0.08 : 0.18,
                         weight: isResolved ? 1.5 : 2,
-                        dashArray: isResolved ? "6, 6" : undefined,
+                        dashArray: symbol.dash,
                       }}
                     />
 
                     {/* Marker tâm vùng */}
-                    <Marker position={[lat, lng]} icon={createZoneDivIcon(z)}>
+                    {pin && <Marker position={[pin.lat, pin.lng]} icon={createZoneDivIcon(z)}>
                       <Popup className="custom-zone-popup">
                         <div className="p-1 min-w-[220px] max-w-[260px] text-xs">
                           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 mb-2">
-                            <span className="font-black text-slate-900 text-sm truncate">
+                            <span className="font-bold text-slate-900 text-sm truncate">
                               {z.name}
                             </span>
                             <span
-                              className={`text-[9px] font-black px-2 py-0.5 rounded-full ${isResolved ? "bg-slate-100 text-slate-600" : sevInfo.bg + " " + sevInfo.text
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${isResolved ? "bg-green-50 text-green-700" : sevInfo.bg + " " + sevInfo.text
                                 }`}
                             >
-                              {isResolved ? "Đã giải quyết" : sevInfo.label}
+                              {isResolved ? `${ZONE.resolvedIcon} Đã giải quyết` : sevInfo.label}
                             </span>
                           </div>
 
@@ -1174,33 +1136,33 @@ export default function RescueZoneManagementPage() {
                           <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100">
                             <button
                               onClick={() => handleViewDetail(z.id)}
-                              className="px-2 py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-[10px] text-center cursor-pointer"
+                              className="px-2 py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-xs text-center cursor-pointer"
                             >
-                              🔎 Chi tiết
+                              Chi tiết
                             </button>
                             <button
                               onClick={() => openEditModal(z)}
-                              className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-[10px] text-center cursor-pointer"
+                              className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-xs text-center cursor-pointer"
                             >
-                              ✏️ Sửa vùng
+                              Sửa vùng
                             </button>
                             <button
                               onClick={() => openDetachModal(z)}
                               disabled={(z.sos_count || 0) === 0}
-                              className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-40 text-slate-700 rounded-lg font-bold text-[10px] text-center cursor-pointer"
+                              className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-40 text-slate-700 rounded-lg font-bold text-xs text-center cursor-pointer"
                             >
-                              ✂️ Tách SOS
+                              Tách SOS
                             </button>
                             <button
                               onClick={() => openMergeModal(z)}
-                              className="px-2 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold text-[10px] text-center cursor-pointer"
+                              className="px-2 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold text-xs text-center cursor-pointer"
                             >
-                              🔗 Gộp vùng
+                              Gộp vùng
                             </button>
                           </div>
                         </div>
                       </Popup>
-                    </Marker>
+                    </Marker>}
                   </React.Fragment>
                 );
               })}
@@ -1209,41 +1171,40 @@ export default function RescueZoneManagementPage() {
               {mapSingleSos.map((s) => {
                 const lat = parseFloat(s.location_lat);
                 const lng = parseFloat(s.location_lng);
+                const pin = singles.get(`sos:${s.id}`);
+                if (!pin) return null;
 
                 return (
                   <Marker
                     key={`single-sos-${s.id}`}
-                    position={[lat, lng]}
-                    icon={createSingleSosDivIcon(s)}
+                    position={[pin.lat, pin.lng]}
+                    icon={createSosDivIcon(s.verification_status)}
                   >
                     <Popup className="custom-sos-popup">
                       <div className="p-1 min-w-[220px] max-w-[260px] text-xs">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-1 mb-1.5">
-                          <span className="font-black text-red-600 text-xs uppercase">
-                            📍 SOS ĐƠN LẺ
+                          <span className="font-bold text-red-600 text-xs">
+                            SOS đơn lẻ
                           </span>
                           <span
-                            className={`text-[9px] font-black px-2 py-0.5 rounded-full ${s.verification_status === "VERIFIED"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-amber-100 text-amber-800"
-                              }`}
+                            className={`text-xs font-bold px-2 py-0.5 rounded-full border ${getSosVerification(s.verification_status).badge}`}
                           >
-                            {s.verification_status === "VERIFIED" ? "Đã xác minh" : "Chưa xác minh"}
+                            {getSosVerification(s.verification_status).label}
                           </span>
                         </div>
 
                         <p className="font-bold text-slate-900">
                           {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                         </p>
-                        <p className="text-slate-500 text-[10px]">
+                        <p className="text-slate-500 text-xs">
                           {s.people_count || 1} người · {s.contact_phone || "Không có SĐT"}
                         </p>
-                        <p className="text-slate-600 text-[10px] mt-1 line-clamp-2">
+                        <p className="text-slate-600 text-xs mt-1 line-clamp-2">
                           {s.address || `${lat.toFixed(4)}, ${lng.toFixed(4)}`}
                         </p>
                         {s.emergency_type && (
-                          <p className="text-red-700 font-bold text-[10px] mt-0.5">
-                            {s.emergency_type}
+                          <p className="text-red-700 font-bold text-xs mt-0.5">
+                            {EMERGENCY_TYPE[s.emergency_type.toUpperCase()]?.label || s.emergency_type}
                           </p>
                         )}
 
@@ -1251,7 +1212,7 @@ export default function RescueZoneManagementPage() {
                           {/* Nút Gộp SOS vào vùng trực tiếp từ Bản đồ */}
                           <button
                             onClick={() => openMoveSosModal([s.id])}
-                            className="w-full py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer shadow-sm"
+                            className="w-full py-1.5 bg-[#005FAF] hover:bg-blue-700 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1 cursor-pointer shadow-sm"
                           >
                             <FolderInput className="w-3.5 h-3.5" />
                             <span>Gộp SOS này vào vùng</span>
@@ -1259,16 +1220,16 @@ export default function RescueZoneManagementPage() {
 
                           <div className="flex gap-1.5">
                             <button
-                              onClick={() => openSingleDispatch(s)}
-                              className="flex-1 py-1 bg-red-50 text-[#B7131A] hover:bg-red-100 rounded-lg font-bold text-[10px] cursor-pointer"
+                              onClick={() => setSelectedSingleSos(s)}
+                              className="flex-1 py-1 bg-red-50 text-[#B7131A] hover:bg-red-100 rounded-lg font-bold text-xs cursor-pointer"
                             >
-                              🚑 Giao đội
+                              {TEAM.icon} Giao đội
                             </button>
                             <button
                               onClick={() => setSelectedSosDetailId(s.id)}
-                              className="flex-1 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg font-bold text-[10px] cursor-pointer"
+                              className="flex-1 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg font-bold text-xs cursor-pointer"
                             >
-                              📄 Chi tiết
+                              Chi tiết
                             </button>
                           </div>
                         </div>
@@ -1278,33 +1239,37 @@ export default function RescueZoneManagementPage() {
                 );
               })}
 
+              </>}
+              </MapLayout>
+
               {/* Chú thích màu sắc (Legend) nổi trên bản đồ - đặt trong MapContainer để popup (z-1000) đè lên trên */}
               <div
                 onMouseDown={(e) => e.stopPropagation()}
-                className="absolute bottom-3 left-3 z-[450] bg-white/90 backdrop-blur-md px-3 py-2 rounded-2xl border border-slate-200/80 shadow-md flex items-center gap-3 text-[10px] font-bold text-slate-700 pointer-events-auto"
+                className="absolute bottom-3 left-3 z-[450] bg-white/90 backdrop-blur-md px-3 py-2 rounded-2xl border border-slate-200/80 shadow-md flex flex-wrap items-center gap-x-3 gap-y-1 max-w-[calc(100%-1.5rem)] text-xs font-bold text-slate-700 pointer-events-auto"
               >
+                <span>{ZONE.icon} Vùng:</span>
+                {Object.values(SEVERITY).map((s) => (
+                  <span key={s.label} className="flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: s.hex }} /> {s.label}
+                  </span>
+                ))}
                 <span className="flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-600" /> Nguy cấp
+                  <span className="w-3 h-3 rounded-full border-2 border-dashed border-slate-600" /> Đã có đội
                 </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Khẩn cấp
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Trung bình
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-green-600" /> Thấp
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" /> SOS đơn lẻ
-                </span>
+                <span className="text-green-700">{ZONE.resolvedIcon} Đã giải quyết</span>
+                <span>SOS đơn lẻ:</span>
+                {[SOS_VERIFICATION.UNVERIFIED, SOS_VERIFICATION.CHECKING, SOS_VERIFICATION.VERIFIED].map((v) => (
+                  <span key={v.label} className="flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm rotate-45" style={{ backgroundColor: v.hex }} /> {v.label}
+                  </span>
+                ))}
               </div>
             </MapContainer>
           </div>
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════════
-              BẢNG DỮ LIỆU & BỘ LỌC QUẢN TRỊ VÙNG
+              Bảng dữ liệu & bộ lọc quản trị vùng
               ══════════════════════════════════════════════════════════════════════ */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           {/* Toolbar: Tabs, Search, and AI Clustering */}
@@ -1328,7 +1293,7 @@ export default function RescueZoneManagementPage() {
                     <span>{label}</span>
                     <span
                       aria-label={`${count} chưa đọc`}
-                      className={`min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold ${selected
+                      className={`min-w-5 rounded-full px-1.5 py-0.5 text-center text-xs font-bold ${selected
                         ? "bg-white/20 text-white"
                         : "bg-slate-100 text-slate-700"
                       }`}
@@ -1336,7 +1301,7 @@ export default function RescueZoneManagementPage() {
                       {count}
                     </span>
                     {count > 0 && (
-                      <span className={`absolute -right-2 -top-2 rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none shadow-sm ${selected
+                      <span className={`absolute -right-2 -top-2 rounded-full px-1.5 py-0.5 text-xs font-bold leading-none shadow-sm ${selected
                         ? "bg-amber-300 text-amber-950"
                         : "bg-red-600 text-white"
                       }`}>
@@ -1363,25 +1328,23 @@ export default function RescueZoneManagementPage() {
               <button
                 onClick={handleRunAIClustering}
                 disabled={runningAI}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-50 shrink-0"
-                title="Chạy thuật toán AI để tự động phân tích và gom các tín hiệu SOS lân cận vào Vùng"
+                className="btn-secondary flex shrink-0 items-center gap-1.5 text-xs disabled:opacity-50"
+                title="Tự động gom các SOS ở gần nhau vào một vùng"
               >
                 {runningAI ? (
                   <>
                     <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Đang gom cụm AI...</span>
+                    <span>Đang gom SOS…</span>
                   </>
                 ) : (
                   <>
-                    <span>⚡</span>
-                    <span>AI Quét & Gom Cụm SOS</span>
+                    <span>Gom SOS gần nhau</span>
                   </>
                 )}
               </button>
             </div>
           </div>
 
-          {seenError && <p role="alert" className="px-5 text-xs text-red-700">{seenError}</p>}
 
           {/* TAB: SOS ĐƠN LẺ */}
           {activeTab === "SINGLE" ? (
@@ -1390,8 +1353,8 @@ export default function RescueZoneManagementPage() {
               {selectedSingleSosIds.length > 0 && (
                 <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 animate-fadeIn">
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
-                    <p className="text-xs font-black text-blue-950">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+                    <p className="text-xs font-bold text-blue-950">
                       Đang chọn <strong>{selectedSingleSosIds.length}</strong> tín hiệu SOS đơn lẻ
                     </p>
                   </div>
@@ -1399,7 +1362,7 @@ export default function RescueZoneManagementPage() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => openMoveSosModal(selectedSingleSosIds)}
-                      className="px-4 py-2 bg-[#005FAF] hover:bg-blue-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-blue-900/10 cursor-pointer"
+                      className="px-4 py-2 bg-[#005FAF] hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md shadow-blue-900/10 cursor-pointer"
                     >
                       <FolderInput className="w-4 h-4" />
                       <span>Gộp {selectedSingleSosIds.length} SOS này vào Vùng</span>
@@ -1417,7 +1380,7 @@ export default function RescueZoneManagementPage() {
 
               <div className="overflow-x-auto px-1 sm:px-2">
                 <table className="w-full min-w-[730px] border-separate border-spacing-x-0 border-spacing-y-2 text-left">
-                  <thead className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                  <thead className="text-xs font-bold text-slate-400">
                     <tr>
                       <th className="px-4 py-4 w-10 text-center">
                         <input
@@ -1459,7 +1422,6 @@ export default function RescueZoneManagementPage() {
                         return (
                           <tr
                             key={s.id}
-                            ref={registerSosSeenRef(s.id, isUnread(s))}
                             className={rescueRowClass(s, isChecked)}
                           >
                             <td className="px-4 py-4 text-center">
@@ -1477,24 +1439,21 @@ export default function RescueZoneManagementPage() {
                               />
                             </td>
                             <td className="px-3 py-4 sm:px-4">
-                              <p className="text-sm font-black text-slate-900">
+                              <p className="text-sm font-bold text-slate-900">
                                 {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                               </p>
-                              <p className="text-[10px] text-slate-500">
+                              <p className="text-xs text-slate-500">
                                 {s.people_count || 1} người · {s.contact_phone || "Chưa có SĐT"}
                               </p>
                             </td>
-                            <td className="px-3 py-4 sm:px-4 text-xs font-black text-red-700">
+                            <td className="px-3 py-4 sm:px-4 text-xs font-bold text-red-700">
                               {s.emergency_type || "SOS"}
                             </td>
                             <td className="px-3 py-4 sm:px-4">
                               <span
-                                className={`text-[10px] font-black px-2 py-1 rounded-full ${s.verification_status === "VERIFIED"
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-amber-100 text-amber-800"
-                                  }`}
+                                className={`text-xs font-bold px-2 py-1 rounded-full border ${getSosVerification(s.verification_status).badge}`}
                               >
-                                {s.verification_status === "VERIFIED" ? "Đã xác minh" : "Chưa xác minh"}
+                                {getSosVerification(s.verification_status).label}
                               </span>
                             </td>
                             <td className="px-3 py-4 sm:px-4 max-w-xs">
@@ -1502,7 +1461,7 @@ export default function RescueZoneManagementPage() {
                                 {s.address || `${s.location_lat}, ${s.location_lng}`}
                               </p>
                             </td>
-                            <td className="px-3 py-4 sm:px-4 text-[10px] text-slate-500">
+                            <td className="px-3 py-4 sm:px-4 text-xs text-slate-500">
                               {s.sent_at ? new Date(s.sent_at).toLocaleString("vi-VN") : "N/A"}
                             </td>
                             <td className="px-3 py-4 sm:px-4 text-right whitespace-nowrap">
@@ -1542,7 +1501,7 @@ export default function RescueZoneManagementPage() {
                                       type="button"
                                       onClick={() => {
                                         setOpenMenu(null);
-                                        openSingleDispatch(s);
+                                        setSelectedSingleSos(s);
                                       }}
                                       className="w-full px-4 py-2 text-xs font-bold text-[#B7131A] hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
                                     >
@@ -1577,7 +1536,7 @@ export default function RescueZoneManagementPage() {
             /* TAB: DANH SÁCH VÙNG CỨU HỘ */
             <div className="overflow-x-auto px-1 sm:px-2">
               <table className="w-full min-w-[730px] border-separate border-spacing-x-0 border-spacing-y-2 text-left">
-                <thead className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                <thead className="text-xs font-bold text-slate-400">
                   <tr>
                     <th className="px-3 py-4 sm:px-4">Khu vực</th>
                     <th className="px-3 py-4 sm:px-4">Trạng thái</th>
@@ -1595,9 +1554,9 @@ export default function RescueZoneManagementPage() {
                       <td colSpan={8} className="py-16 text-center">
                         <div className="max-w-md mx-auto space-y-3">
                           <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto text-xl text-slate-400">
-                            🔍
+                            <Search className="h-5 w-5" aria-hidden="true" />
                           </div>
-                          <p className="text-sm font-black text-slate-800">
+                          <p className="text-sm font-bold text-slate-800">
                             {activeTab === "ACTIVE"
                               ? "Hiện không có khu vực nào có SOS chưa giải quyết."
                               : "Không tìm thấy khu vực nào phù hợp với bộ lọc."}
@@ -1612,7 +1571,7 @@ export default function RescueZoneManagementPage() {
                                 >
                                   Tất cả
                                 </button>{" "}
-                                hoặc nhấn nút gom cụm AI phía trên.
+                                hoặc bấm "Gom SOS gần nhau" phía trên.
                               </span>
                             )}
                           </p>
@@ -1629,8 +1588,8 @@ export default function RescueZoneManagementPage() {
                         <td className="px-3 py-4 sm:px-4">
                           <div className="flex items-center gap-2">
                             <div>
-                              <p className="text-sm font-black text-slate-900">{z.name}</p>
-                              <p className="text-[10px] text-slate-400">{z.sector_code || "N/A"}</p>
+                              <p className="text-sm font-bold text-slate-900">{z.name}</p>
+                              <p className="text-xs text-slate-400">{z.sector_code || "N/A"}</p>
                             </div>
                             {z.location_lat && z.location_lng && (
                               <button
@@ -1647,7 +1606,7 @@ export default function RescueZoneManagementPage() {
                           <select
                             value={z.status}
                             onChange={(e) => handleQuickUpdate(z.id, { status: e.target.value })}
-                            className="cursor-pointer rounded-full border border-slate-200 bg-slate-100 px-3 py-2 text-[10px] font-bold uppercase text-slate-700"
+                            className="cursor-pointer rounded-full border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700"
                           >
                             <option value="ACTIVE">{STATUS_LABELS.ACTIVE}</option>
                             <option value="STABILIZING">{STATUS_LABELS.STABILIZING}</option>
@@ -1660,15 +1619,15 @@ export default function RescueZoneManagementPage() {
                             onChange={(e) => handleQuickUpdate(z.id, { severity: e.target.value })}
                             className={severityPillClass(z.severity)}
                           >
-                            <option value="CRITICAL">🔴 Nguy hiểm</option>
-                            <option value="HIGH">🟠 Khẩn cấp</option>
-                            <option value="MEDIUM">🔵 Trung bình</option>
-                            <option value="LOW">🟢 Thấp</option>
+                            <option value="CRITICAL">Nguy cấp</option>
+                            <option value="HIGH">Cao</option>
+                            <option value="MEDIUM">Trung bình</option>
+                            <option value="LOW">Thấp</option>
                           </select>
                         </td>
                         <td className="px-3 py-4 sm:px-4">
                           {(z.sos_count || 0) === 0 ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
                               0 SOS (Trống)
                             </span>
                           ) : (
@@ -1683,17 +1642,17 @@ export default function RescueZoneManagementPage() {
                         <td className="px-3 py-4 sm:px-4">
                           <div className="flex items-center gap-2">
                             <span className="font-semibold text-slate-900">
-                              {`${z.missionCount}/${z.rescuers_needed || 0} ĐỘI`}
+                              {`${z.missionCount}/${z.rescuers_needed || 0} Đội`}
                             </span>
                             {supportRequests.some(
                               (request: any) => request.zone === z.id && request.status === "OPEN"
                             ) && (
                                 <button
                                   onClick={() => setSelectedHelpZone(z)}
-                                  className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-[#B7131A] rounded-xl text-[10px] font-black uppercase flex items-center gap-1 transition-all border border-red-200 animate-pulse cursor-pointer"
+                                  className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-[#B7131A] rounded-xl text-xs font-bold flex items-center gap-1 transition-all border border-red-200 cursor-pointer"
                                   title="Có đội cứu hộ yêu cầu chi viện"
                                 >
-                                  <span>🚨 Chi viện</span>
+                                  <span>Chi viện</span>
                                 </button>
                               )}
                           </div>
@@ -1774,7 +1733,7 @@ export default function RescueZoneManagementPage() {
                                     setOpenMenu(null);
                                     handleDeleteZone(z.id, z.name);
                                   }}
-                                  className="w-full px-4 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
+                                  className="w-full px-4 py-2 text-xs font-bold text-red-600 hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>Xóa</span>
@@ -1794,7 +1753,7 @@ export default function RescueZoneManagementPage() {
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════════
-          MODALS QUẢN TRỊ VÙNG
+          Modals quản trị vùng
           ══════════════════════════════════════════════════════════════════════ */}
 
       {/* SOS Detail Modal */}
@@ -1803,7 +1762,7 @@ export default function RescueZoneManagementPage() {
         isOpen={!!selectedSosDetailId}
         onClose={() => setSelectedSosDetailId(null)}
         onUpdated={() => fetchZones(false)}
-        onViewed={markSosSeen}
+        onViewed={showSosAsSeen}
       />
 
       {/* Modal 1: GỘP SOS ĐƠN LẺ VÀO VÙNG (DEDICATED MODAL) */}
@@ -1814,7 +1773,7 @@ export default function RescueZoneManagementPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <FolderInput className="w-5 h-5 text-blue-400" />
-                  <h2 className="text-xl font-black">Gộp SOS Đơn Lẻ Vào Vùng Cứu Hộ</h2>
+                  <h2 className="text-xl font-bold">Gộp SOS Đơn Lẻ Vào Vùng Cứu Hộ</h2>
                 </div>
                 <p className="opacity-70 text-xs mt-1">
                   Đưa các tín hiệu SOS tự do vào một Vùng cứu hộ để điều phối lực lượng tập trung.
@@ -1831,7 +1790,7 @@ export default function RescueZoneManagementPage() {
             <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
               {/* Bước 1: Chọn Vùng tiếp nhận */}
               <div>
-                <label className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1.5">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-blue-600" /> Bước 1: Chọn Vùng tiếp nhận
                 </label>
                 <select
@@ -1844,7 +1803,7 @@ export default function RescueZoneManagementPage() {
                     .filter((z) => z.status !== "RESOLVED")
                     .map((z) => (
                       <option key={z.id} value={z.id}>
-                        {z.name} ({z.sector_code || "N/A"}) · Hiện có {z.sos_count || 0} SOS · Mức độ {SEVERITY_COLORS[z.severity]?.label || z.severity}
+                        {z.name} ({z.sector_code || "N/A"}) · Hiện có {z.sos_count || 0} SOS · Mức độ {SEVERITY[z.severity]?.label || z.severity}
                       </option>
                     ))}
                 </select>
@@ -1853,7 +1812,7 @@ export default function RescueZoneManagementPage() {
               {/* Bước 2: Chọn các SOS đơn lẻ cần gộp */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-500" /> Bước 2: Chọn các SOS cần gộp ({selectedSingleSosIds.length}/{singleSos.length})
                   </label>
                   <button
@@ -1865,7 +1824,7 @@ export default function RescueZoneManagementPage() {
                         setSelectedSingleSosIds(singleSos.map((s) => s.id));
                       }
                     }}
-                    className="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                    className="text-xs font-bold text-blue-600 hover:underline cursor-pointer"
                   >
                     {selectedSingleSosIds.length === singleSos.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
                   </button>
@@ -1917,15 +1876,15 @@ export default function RescueZoneManagementPage() {
                               className="w-4 h-4 rounded text-blue-600 cursor-pointer shrink-0"
                             />
                             <div className="min-w-0">
-                              <p className="text-xs font-black text-slate-900 truncate">
+                              <p className="text-xs font-bold text-slate-900 truncate">
                                 {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                               </p>
-                              <p className="text-[10px] text-slate-500 truncate">
+                              <p className="text-xs text-slate-500 truncate">
                                 {s.people_count || 1} người · {s.contact_phone || "Không có SĐT"} · {s.address || "Chưa có địa chỉ"}
                               </p>
                             </div>
                           </div>
-                          <span className="text-[10px] font-black text-red-700 uppercase shrink-0 ml-2">
+                          <span className="text-xs font-bold text-red-700 shrink-0 ml-2">
                             {s.emergency_type || "SOS"}
                           </span>
                         </div>
@@ -1958,7 +1917,7 @@ export default function RescueZoneManagementPage() {
                 <button
                   onClick={handleExecuteMoveSos}
                   disabled={movingSos || !moveSosTargetZoneId || selectedSingleSosIds.length === 0}
-                  className="flex-1 py-3 bg-[#005FAF] hover:bg-blue-700 disabled:opacity-40 text-white font-black rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2"
+                  className="flex-1 py-3 bg-[#005FAF] hover:bg-blue-700 disabled:opacity-40 text-white font-bold rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2"
                 >
                   {movingSos ? (
                     <>
@@ -1983,14 +1942,14 @@ export default function RescueZoneManagementPage() {
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
           <div className="bg-white rounded-modal w-full max-w-md overflow-hidden shadow-2xl">
             <div className="p-6 bg-[#B7131A] text-white">
-              <h2 className="text-2xl font-black">Tạo Vùng Mới</h2>
+              <h2 className="text-2xl font-bold">Tạo Vùng Mới</h2>
               <p className="opacity-75 text-sm mt-1">
-                Xác định khu vực triển khai cứu hộ AI và điều phối lực lượng.
+                Xác định khu vực triển khai cứu hộ và điều phối lực lượng.
               </p>
             </div>
             <div className="p-6 space-y-4">
               <div>
-                <label className="text-[11px] font-black text-slate-500 uppercase">Tên khu vực</label>
+                <label className="text-xs font-bold text-slate-500">Tên khu vực</label>
                 <input
                   className="w-full mt-1 p-3 bg-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-[#B7131A]/50 text-sm font-bold"
                   placeholder="VD: Rốn lũ Nam Hòa Xuân..."
@@ -1999,7 +1958,7 @@ export default function RescueZoneManagementPage() {
                 />
               </div>
               <div>
-                <label className="text-[11px] font-black text-slate-500 uppercase">Mã Sector</label>
+                <label className="text-xs font-bold text-slate-500">Mã Sector</label>
                 <input
                   className="w-full mt-1 p-3 bg-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-[#B7131A]/50 text-sm font-bold"
                   placeholder="VD: HC-01..."
@@ -2008,7 +1967,7 @@ export default function RescueZoneManagementPage() {
                 />
               </div>
               <div>
-                <label className="text-[11px] font-black text-slate-500 uppercase">
+                <label className="text-xs font-bold text-slate-500">
                   Địa chỉ trung tâm (Hệ thống tự tìm tọa độ GPS)
                 </label>
                 <input
@@ -2020,20 +1979,20 @@ export default function RescueZoneManagementPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-black text-slate-500 uppercase">Mức độ khẩn cấp</label>
+                  <label className="text-xs font-bold text-slate-500">Mức độ khẩn cấp</label>
                   <select
                     value={newZone.severity}
                     onChange={(e) => setNewZone({ ...newZone, severity: e.target.value })}
                     className="w-full mt-1 p-3 bg-slate-100 rounded-xl text-xs font-bold"
                   >
-                    <option value="CRITICAL">🔴 Nguy hiểm</option>
-                    <option value="HIGH">🟠 Khẩn cấp</option>
-                    <option value="MEDIUM">🔵 Trung bình</option>
-                    <option value="LOW">🟢 Thấp</option>
+                    <option value="CRITICAL">Nguy cấp</option>
+                    <option value="HIGH">Cao</option>
+                    <option value="MEDIUM">Trung bình</option>
+                    <option value="LOW">Thấp</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-black text-slate-500 uppercase">Trạng thái</label>
+                  <label className="text-xs font-bold text-slate-500">Trạng thái</label>
                   <select
                     value={newZone.status}
                     onChange={(e) => setNewZone({ ...newZone, status: e.target.value })}
@@ -2070,7 +2029,7 @@ export default function RescueZoneManagementPage() {
           <div className="bg-white rounded-modal w-full max-w-lg overflow-hidden shadow-2xl">
             <div className="p-6 bg-slate-900 text-white flex justify-between items-center">
               <div>
-                <h2 className="text-xl font-black">Điều chỉnh Vùng Cứu hộ</h2>
+                <h2 className="text-xl font-bold">Điều chỉnh Vùng Cứu hộ</h2>
                 <p className="opacity-70 text-xs mt-0.5">{editingZone.name} · {editingZone.sector_code}</p>
               </div>
               <button
@@ -2083,7 +2042,7 @@ export default function RescueZoneManagementPage() {
 
             <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
               <div>
-                <label className="text-[11px] font-black text-slate-500 uppercase">Tên khu vực</label>
+                <label className="text-xs font-bold text-slate-500">Tên khu vực</label>
                 <input
                   className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 text-sm font-bold"
                   value={editFormData.name}
@@ -2093,7 +2052,7 @@ export default function RescueZoneManagementPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-black text-slate-500 uppercase">Mã Sector</label>
+                  <label className="text-xs font-bold text-slate-500">Mã Sector</label>
                   <input
                     className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 text-sm font-bold"
                     value={editFormData.sector_code}
@@ -2101,7 +2060,7 @@ export default function RescueZoneManagementPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-black text-slate-500 uppercase">Số đội cần</label>
+                  <label className="text-xs font-bold text-slate-500">Số đội cần</label>
                   <input
                     type="number"
                     min="0"
@@ -2116,20 +2075,20 @@ export default function RescueZoneManagementPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-black text-slate-500 uppercase">Mức độ khẩn cấp</label>
+                  <label className="text-xs font-bold text-slate-500">Mức độ khẩn cấp</label>
                   <select
                     value={editFormData.severity}
                     onChange={(e) => setEditFormData({ ...editFormData, severity: e.target.value })}
                     className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
                   >
-                    <option value="CRITICAL">🔴 Nguy hiểm</option>
-                    <option value="HIGH">🟠 Khẩn cấp</option>
-                    <option value="MEDIUM">🔵 Trung bình</option>
-                    <option value="LOW">🟢 Thấp</option>
+                    <option value="CRITICAL">Nguy cấp</option>
+                    <option value="HIGH">Cao</option>
+                    <option value="MEDIUM">Trung bình</option>
+                    <option value="LOW">Thấp</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-black text-slate-500 uppercase">Trạng thái</label>
+                  <label className="text-xs font-bold text-slate-500">Trạng thái</label>
                   <select
                     value={editFormData.status}
                     onChange={(e) => setEditFormData({ ...editFormData, status: e.target.value })}
@@ -2144,7 +2103,7 @@ export default function RescueZoneManagementPage() {
 
               {/* Tọa độ & Geocoding */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
-                <span className="text-[11px] font-black text-slate-600 uppercase flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-blue-600" /> Tọa độ trung tâm vùng
                 </span>
                 <div className="flex gap-2">
@@ -2163,7 +2122,7 @@ export default function RescueZoneManagementPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <label className="text-[10px] font-bold text-slate-400">Vĩ độ (Lat)</label>
+                    <label className="text-xs font-bold text-slate-400">Vĩ độ (Lat)</label>
                     <input
                       value={editFormData.location_lat}
                       onChange={(e) =>
@@ -2173,7 +2132,7 @@ export default function RescueZoneManagementPage() {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] font-bold text-slate-400">Kinh độ (Lng)</label>
+                    <label className="text-xs font-bold text-slate-400">Kinh độ (Lng)</label>
                     <input
                       value={editFormData.location_lng}
                       onChange={(e) =>
@@ -2186,7 +2145,7 @@ export default function RescueZoneManagementPage() {
               </div>
 
               <div>
-                <label className="text-[11px] font-black text-slate-500 uppercase">Mô tả tình hình</label>
+                <label className="text-xs font-bold text-slate-500">Mô tả tình hình</label>
                 <textarea
                   rows={2}
                   className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 text-xs font-bold"
@@ -2224,7 +2183,7 @@ export default function RescueZoneManagementPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <Merge className="w-5 h-5 text-blue-400" />
-                  <h2 className="text-xl font-black">Gộp Vùng Cứu hộ</h2>
+                  <h2 className="text-xl font-bold">Gộp Vùng Cứu hộ</h2>
                 </div>
                 <p className="opacity-70 text-xs mt-1">
                   Chuyển toàn bộ các tín hiệu SOS từ các vùng nguồn vào một vùng đích.
@@ -2241,10 +2200,10 @@ export default function RescueZoneManagementPage() {
             <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
               {/* Chọn Vùng đích */}
               <div>
-                <label className="text-[11px] font-black text-slate-600 uppercase flex items-center gap-1.5">
+                <label className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-blue-600" /> Chọn Vùng Đích (Target Zone)
                 </label>
-                <p className="text-[11px] text-slate-400 mb-1.5">
+                <p className="text-xs text-slate-400 mb-1.5">
                   Vùng sẽ tiếp nhận toàn bộ các tín hiệu SOS được gộp.
                 </p>
                 <select
@@ -2269,10 +2228,10 @@ export default function RescueZoneManagementPage() {
 
               {/* Chọn Các Vùng Nguồn */}
               <div>
-                <label className="text-[11px] font-black text-slate-600 uppercase flex items-center gap-1.5">
+                <label className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-amber-500" /> Chọn Các Vùng Nguồn Cần Gộp (Source Zones)
                 </label>
-                <p className="text-[11px] text-slate-400 mb-2">
+                <p className="text-xs text-slate-400 mb-2">
                   Các vùng này sẽ chuyển toàn bộ SOS sang vùng đích và tự động đóng/xóa nếu không còn nhiệm vụ.
                 </p>
 
@@ -2306,19 +2265,19 @@ export default function RescueZoneManagementPage() {
                               className="w-4 h-4 rounded text-blue-600 cursor-pointer"
                             />
                             <div>
-                              <p className="text-xs font-black text-slate-900">{z.name}</p>
-                              <p className="text-[10px] text-slate-500">
+                              <p className="text-xs font-bold text-slate-900">{z.name}</p>
+                              <p className="text-xs text-slate-500">
                                 {z.sector_code || "N/A"} · {z.sos_count || 0} SOS
                               </p>
                             </div>
                           </div>
                           <div className="text-right">
                             {hasActiveMissions ? (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                                ⚠️ {z.missionCount} đội đang hoạt động
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                                {z.missionCount} đội đang hoạt động
                               </span>
                             ) : (
-                              <span className="text-[10px] font-bold text-slate-400">Có thể gộp</span>
+                              <span className="text-xs font-bold text-slate-400">Có thể gộp</span>
                             )}
                           </div>
                         </div>
@@ -2338,7 +2297,7 @@ export default function RescueZoneManagementPage() {
                     Hệ thống sẽ gộp <strong>{mergeSourceZoneIds.length} vùng</strong> vào{" "}
                     <strong>{zones.find((z) => z.id === mergeTargetZoneId)?.name}</strong>.
                   </p>
-                  <p className="text-[11px] text-amber-800">
+                  <p className="text-xs text-amber-800">
                     Nếu vùng nguồn còn đội đang thực hiện nhiệm vụ, hệ thống backend sẽ từ chối thao tác để bảo vệ an toàn điều phối.
                   </p>
                 </div>
@@ -2354,7 +2313,7 @@ export default function RescueZoneManagementPage() {
                 <button
                   onClick={handleExecuteMerge}
                   disabled={merging || !mergeTargetZoneId || mergeSourceZoneIds.length === 0}
-                  className="flex-1 py-3 bg-[#005FAF] hover:bg-blue-700 disabled:opacity-40 text-white font-black rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2"
+                  className="flex-1 py-3 bg-[#005FAF] hover:bg-blue-700 disabled:opacity-40 text-white font-bold rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2"
                 >
                   {merging ? (
                     <>
@@ -2382,7 +2341,7 @@ export default function RescueZoneManagementPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <Scissors className="w-5 h-5 text-amber-400" />
-                  <h2 className="text-xl font-black">Tách SOS khỏi Vùng</h2>
+                  <h2 className="text-xl font-bold">Tách SOS khỏi Vùng</h2>
                 </div>
                 <p className="opacity-70 text-xs mt-1">
                   Khu vực: <strong>{detachZone.name}</strong> ({detachZone.sector_code || "N/A"}) · {currentZoneSosList.length} SOS
@@ -2399,7 +2358,7 @@ export default function RescueZoneManagementPage() {
             <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
               {/* Lựa chọn phương án tách */}
               <div>
-                <label className="text-[11px] font-black text-slate-600 uppercase">
+                <label className="text-xs font-bold text-slate-600">
                   Hình thức xử lý SOS sau khi tách:
                 </label>
                 <div className="grid grid-cols-2 gap-3 mt-2">
@@ -2411,8 +2370,8 @@ export default function RescueZoneManagementPage() {
                       : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
                       }`}
                   >
-                    <p className="text-xs font-black">Tách thành SOS đơn lẻ</p>
-                    <p className="text-[10px] opacity-75 mt-0.5">
+                    <p className="text-xs font-bold">Tách thành SOS đơn lẻ</p>
+                    <p className="text-xs opacity-75 mt-0.5">
                       SOS độc lập, không thuộc vùng nào
                     </p>
                   </button>
@@ -2425,8 +2384,8 @@ export default function RescueZoneManagementPage() {
                       : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
                       }`}
                   >
-                    <p className="text-xs font-black">Chuyển sang Vùng khác</p>
-                    <p className="text-[10px] opacity-75 mt-0.5">
+                    <p className="text-xs font-bold">Chuyển sang Vùng khác</p>
+                    <p className="text-xs opacity-75 mt-0.5">
                       Gán các SOS đã chọn sang vùng mới
                     </p>
                   </button>
@@ -2436,7 +2395,7 @@ export default function RescueZoneManagementPage() {
               {/* Nếu chọn chuyển sang vùng khác */}
               {detachActionType === "move" && (
                 <div>
-                  <label className="text-[11px] font-black text-slate-600 uppercase">
+                  <label className="text-xs font-bold text-slate-600">
                     Chọn Vùng Đích mới
                   </label>
                   <select
@@ -2459,7 +2418,7 @@ export default function RescueZoneManagementPage() {
               {/* Danh sách SOS trong vùng */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-[11px] font-black text-slate-600 uppercase">
+                  <label className="text-xs font-bold text-slate-600">
                     Chọn các tín hiệu SOS cần tách ({selectedDetachSosIds.length}/{currentZoneSosList.length}):
                   </label>
                   <button
@@ -2471,7 +2430,7 @@ export default function RescueZoneManagementPage() {
                         setSelectedDetachSosIds(currentZoneSosList.map((s) => s.id));
                       }
                     }}
-                    className="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                    className="text-xs font-bold text-blue-600 hover:underline cursor-pointer"
                   >
                     {selectedDetachSosIds.length === currentZoneSosList.length
                       ? "Bỏ chọn tất cả"
@@ -2510,16 +2469,16 @@ export default function RescueZoneManagementPage() {
                               className="w-4 h-4 rounded text-amber-600 cursor-pointer shrink-0"
                             />
                             <div className="min-w-0">
-                              <p className="text-xs font-black text-slate-900 truncate">
+                              <p className="text-xs font-bold text-slate-900 truncate">
                                 {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                               </p>
-                              <p className="text-[10px] text-slate-500 truncate">
+                              <p className="text-xs text-slate-500 truncate">
                                 {s.people_count || 1} người · {s.address || "Chưa có địa chỉ"}
                               </p>
                             </div>
                           </div>
                           <span
-                            className={`text-[9px] font-black px-2 py-0.5 rounded-full shrink-0 ml-2 ${s.status === "RESOLVED"
+                            className={`text-xs font-bold px-2 py-0.5 rounded-full shrink-0 ml-2 ${s.status === "RESOLVED"
                               ? "bg-emerald-100 text-emerald-700"
                               : "bg-amber-100 text-amber-800"
                               }`}
@@ -2547,7 +2506,7 @@ export default function RescueZoneManagementPage() {
                     selectedDetachSosIds.length === 0 ||
                     (detachActionType === "move" && !detachTargetZoneId)
                   }
-                  className="flex-1 py-3 bg-[#B7131A] hover:bg-red-700 disabled:opacity-40 text-white font-black rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2"
+                  className="flex-1 py-3 bg-[#B7131A] hover:bg-red-700 disabled:opacity-40 text-white font-bold rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2"
                 >
                   {detaching ? (
                     <>
@@ -2571,98 +2530,25 @@ export default function RescueZoneManagementPage() {
 
       {/* Modal 6: Điều phối SOS đơn lẻ (Phân công đội) */}
       {selectedSingleSos && (
-        <div className="fixed inset-0 z-[10010] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-modal w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="p-6 bg-slate-900 text-white flex justify-between items-center">
-              <div>
-                <h2 className="text-xl font-black">Phân công Đội cho SOS đơn lẻ</h2>
-                <p className="text-sm text-white/70 mt-1">
-                  {selectedSingleSos.contact_name || selectedSingleSos.citizen_name || "Người dân"} ·{" "}
-                  {selectedSingleSos.people_count || 1} người · {selectedSingleSos.emergency_type || "SOS"}
-                </p>
-              </div>
-              <button
-                onClick={() => setSelectedSingleSos(null)}
-                className="text-white/60 hover:text-white p-1 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 space-y-5">
-              {selectedSingleSos.verification_status !== "VERIFIED" && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-800">
-                  SOS chưa được xác minh. Đội vẫn có thể đi kiểm tra thực địa và báo kết quả.
-                </div>
-              )}
-
-              <div>
-                <label className="text-xs font-black text-slate-700 uppercase flex items-center gap-1.5">
-                  <span>🚑</span> Chọn một đội cứu hộ sẵn sàng
-                </label>
-                <select
-                  disabled={loadingDispatchData}
-                  value={selectedRescuer}
-                  onChange={(e) => setSelectedRescuer(e.target.value)}
-                  className="w-full mt-2 p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold disabled:opacity-50"
-                >
-                  <option value="">-- Chọn đội đang rảnh --</option>
-                  {rescuers.map((rescuer: any) => {
-                    const busy = missionsList.some(
-                      (mission: any) =>
-                        mission.rescuer === rescuer.id &&
-                        ["PENDING_ACCEPTANCE", "ACCEPTED", "ON_MY_WAY", "ACTIVE", "NEEDS_HELP"].includes(
-                          mission.status
-                        )
-                    );
-                    const resource = resources.find((item: any) => item.rescuer === rescuer.id);
-                    const unavailable = busy || !rescuer.is_active || !resource?.confirmed_at || !resource?.is_available;
-                    return (
-                      <option key={rescuer.id} value={rescuer.id} disabled={unavailable}>
-                        {rescuer.full_name || rescuer.username}{" "}
-                        {busy
-                          ? "· Đang có nhiệm vụ"
-                          : unavailable
-                            ? "· Chưa xác nhận nguồn lực"
-                            : "· Sẵn sàng"}
-                      </option>
-                    );
-                  })}
-                </select>
-                <button
-                  disabled={!selectedRescuer || dispatchingSingle}
-                  onClick={dispatchSingleSos}
-                  className="w-full mt-3 py-3 bg-[#B7131A] hover:bg-red-700 disabled:opacity-40 text-white rounded-xl text-xs font-black cursor-pointer shadow-md"
-                >
-                  {dispatchingSingle ? "Đang phân công..." : "Giao SOS đơn lẻ cho đội"}
-                </button>
-              </div>
-
-              <div className="border-t border-slate-100 pt-3">
-                <button
-                  onClick={() => {
-                    const targetSosId = selectedSingleSos.id;
-                    setSelectedSingleSos(null);
-                    openMoveSosModal([targetSosId]);
-                  }}
-                  className="w-full py-2.5 bg-blue-50 hover:bg-blue-100 text-[#005FAF] font-black rounded-xl text-xs cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <FolderInput className="w-4 h-4" />
-                  <span>Hoặc đưa SOS này vào một Vùng cứu hộ</span>
-                </button>
-              </div>
-
-              <button
-                onClick={() => {
-                  setSelectedSingleSos(null);
-                  setSelectedRescuer("");
-                }}
-                className="w-full py-2 text-slate-400 hover:text-slate-600 font-bold text-xs cursor-pointer"
-              >
-                Đóng
-              </button>
-            </div>
-          </div>
-        </div>
+        <AssignTeamDialog
+          sos={selectedSingleSos}
+          onClose={() => setSelectedSingleSos(null)}
+          onAssigned={() => {
+            setSelectedSingleSos(null);
+            void fetchZones(false);
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedSingleSos(null);
+              openMoveSosModal([selectedSingleSos.id]);
+            }}
+            className="btn-secondary w-full text-sm"
+          >
+            Hoặc đưa SOS này vào một vùng cứu hộ
+          </button>
+        </AssignTeamDialog>
       )}
 
       {/* Modal 7: Yêu cầu Chi viện */}
@@ -2670,13 +2556,13 @@ export default function RescueZoneManagementPage() {
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
           <div className="bg-white rounded-modal w-full max-w-md overflow-hidden shadow-2xl">
             <div className="p-6 bg-[#B7131A] text-white">
-              <h2 className="text-2xl font-black">🚨 Chi Viện Cấp Bách</h2>
+              <h2 className="text-2xl font-bold">Chi Viện Cấp Bách</h2>
               <p className="opacity-75 text-sm mt-1">
                 Các đội cứu hộ đang yêu cầu thêm lực lượng tại <strong>{selectedHelpZone.name}</strong>.
               </p>
             </div>
             <div className="p-6 space-y-4">
-              <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">
+              <p className="text-xs text-slate-400 font-bold">
                 Danh sách đội yêu cầu hỗ trợ:
               </p>
               <div className="space-y-3 max-h-48 overflow-y-auto">
@@ -2688,20 +2574,20 @@ export default function RescueZoneManagementPage() {
                       className="bg-red-50 p-4 rounded-2xl flex justify-between items-center border border-red-100"
                     >
                       <div className="min-w-0 flex-1 mr-2">
-                        <p className="text-sm font-black text-slate-800 truncate">
+                        <p className="text-sm font-bold text-slate-800 truncate">
                           {request.rescuer_name || "Đội cứu hộ"}
                         </p>
-                        <p className="text-[10px] text-[#B7131A] font-bold uppercase mt-0.5">
+                        <p className="text-xs text-[#B7131A] font-bold mt-0.5">
                           {request.resource_type} · số lượng {request.quantity}
                         </p>
-                        <p className="text-[10px] text-slate-500 mt-1">{request.note}</p>
+                        <p className="text-xs text-slate-500 mt-1">{request.note}</p>
                       </div>
                       <button
                         onClick={() => {
                           setSelectedHelpZone(null);
                           navigate(`/details-rescue-zone/${selectedHelpZone.id}`);
                         }}
-                        className="px-3 py-2 bg-[#B7131A] text-white text-[10px] font-black rounded-xl hover:bg-red-700 transition-all shadow-md shrink-0 cursor-pointer"
+                        className="px-3 py-2 bg-[#B7131A] text-white text-xs font-bold rounded-xl hover:bg-red-700 transition-all shadow-md shrink-0 cursor-pointer"
                       >
                         Mở điều phối
                       </button>
@@ -2726,7 +2612,7 @@ export default function RescueZoneManagementPage() {
 
 const MetricCard = ({ label, val, sub, color }: any) => (
   <div className="stat-card">
-    <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">{label}</span>
+    <span className="text-xs font-semibold text-slate-400">{label}</span>
     <h2 className="text-2xl font-bold mt-1" style={{ color }}>
       {val}
     </h2>

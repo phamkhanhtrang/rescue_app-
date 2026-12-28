@@ -1,32 +1,37 @@
 import { useState, useEffect, useRef } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
+import { SEVERITY, getSosVerification } from "../../constants/symbols";
 import { useNavigate } from "react-router-dom";
 import SOSDetailModal from "../../components/SOSDetailModal";
 import TeamDetailModal from "../../components/TeamDetailModal";
 import { ShieldAlert, Phone, AlertTriangle, ArrowRight, Radio } from "lucide-react";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { formatDelta, isCriticalWithoutTeam } from "../../utils/sosStats";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
+import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import { useZoneRealtime } from "../../hooks/useZoneRealtime";
 import { useRescueRealtime } from "../../hooks/useRescueRealtime";
 import { useRescuerRealtime } from "../../hooks/useRescuerRealtime";
 import { useAlertRealtime } from "../../hooks/useAlertRealtime";
 
 const DATA_SOURCES = {
-  zones: { label: "vùng", request: () => api.zones.getAll() },
-  teams: { label: "đội cứu hộ", request: () => api.rescuers.getAll() },
-  sos: { label: "SOS", request: () => api.sos.getAll() },
-  missions: { label: "nhiệm vụ", request: () => api.missions.getAll() },
-  alerts: { label: "cảnh báo", request: () => api.alerts.getAll() },
-  summary: { label: "thống kê", request: () => api.dashboard.getStats() },
+  zones: { label: "vùng", request: api.zones.getAll },
+  teams: { label: "đội cứu hộ", request: api.rescuers.getAll },
+  sos: { label: "SOS", request: api.sos.getAll },
+  missions: { label: "nhiệm vụ", request: api.missions.getAll },
+  alerts: { label: "cảnh báo", request: api.alerts.getAll },
+  summary: { label: "thống kê", request: api.dashboard.getStats },
 } as const;
 
 type DataSourceKey = keyof typeof DATA_SOURCES;
 const ALL_DATA_KEYS = Object.keys(DATA_SOURCES) as DataSourceKey[];
 
 const SEVERITY_CONFIG = {
-  CRITICAL: {
+  ...SEVERITY,
+  // Mức riêng của thông báo
+  CRITICAL_ALERT: {
     label: "Khẩn cấp",
     bg: "bg-red-50",
     text: "text-red-700",
@@ -62,14 +67,14 @@ const SEVERITY_CONFIG = {
 
 const TEAM_STATUS_CONFIG = {
   ON_SITE: {
-    label: "Đang cứu nạn",
-    dot: "bg-red-500",
-    badge: "bg-red-50 text-red-700 border-red-200",
+    label: "Đang cứu hộ",
+    dot: "bg-amber-500",
+    badge: "bg-amber-50 text-amber-700 border-amber-200",
   },
   MOVING: {
     label: "Đang di chuyển",
-    dot: "bg-amber-500",
-    badge: "bg-amber-50 text-amber-700 border-amber-200",
+    dot: "bg-blue-500",
+    badge: "bg-blue-50 text-blue-700 border-blue-200",
   },
   COMPLETED: {
     label: "Hoàn thành",
@@ -78,13 +83,23 @@ const TEAM_STATUS_CONFIG = {
   },
   AVAILABLE: {
     label: "Sẵn sàng",
-    dot: "bg-blue-500",
-    badge: "bg-blue-50 text-blue-700 border-blue-200",
+    dot: "bg-emerald-500",
+    badge: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  NEEDS_HELP: {
+    label: "Cần hỗ trợ",
+    dot: "bg-red-500",
+    badge: "bg-red-50 text-red-700 border-red-200",
+  },
+  OFF_DUTY: {
+    label: "Nghỉ ca",
+    dot: "bg-slate-400",
+    badge: "bg-slate-50 text-slate-600 border-slate-200",
   },
   ASSIGNED: {
     label: "Đã phân công",
-    dot: "bg-purple-500",
-    badge: "bg-purple-50 text-purple-700 border-purple-200",
+    dot: "bg-blue-500",
+    badge: "bg-blue-50 text-blue-700 border-blue-200",
   },
 };
 
@@ -137,7 +152,7 @@ export default function AdminDashboard() {
     const mapSeverity = (sev: string) => {
       if (!sev) return "NORMAL";
       const s = sev.toUpperCase();
-      if (s === "CRITICAL" || s === "HIGH") return "CRITICAL";
+      if (s === "CRITICAL" || s === "HIGH") return "CRITICAL_ALERT";
       if (s === "MEDIUM" || s === "WARNING") return "WARNING";
       if (s === "LOW" || s === "NORMAL") return "NORMAL";
       return "INFO";
@@ -146,7 +161,7 @@ export default function AdminDashboard() {
     const mappedZones = zonesData.map((z: any) => ({
       id: z.id,
       name: z.name,
-      severity: mapSeverity(z.severity),
+      severity: String(z.severity || "").toUpperCase(),
       teams_assigned: missionsByZone.get(z.id) || 0,
       teams_required: z.rescuers_needed || 0,
       type: "Khu vực sự cố",
@@ -164,8 +179,12 @@ export default function AdminDashboard() {
             ? "ASSIGNED"
             : activeM.status === "ON_MY_WAY"
               ? "MOVING"
-              : "ON_SITE"
-          : "AVAILABLE",
+              : activeM.status === "NEEDS_HELP"
+                ? "NEEDS_HELP"
+                : "ON_SITE"
+          : t.rescuer_profile?.is_on_duty
+            ? "AVAILABLE"
+            : "OFF_DUTY",
         type: t.rescuer_profile?.specialty || "Cứu hộ",
         rawTeam: t,
       };
@@ -194,14 +213,15 @@ export default function AdminDashboard() {
           s.status !== "CANCELLED" &&
           (s.verification_status === "UNVERIFIED" || !s.verification_status || s.verification_status === "CHECKING")
       ).length,
-      sos_critical: sosData.filter((s: any) => s.severity === "CRITICAL" || s.emergency_type === "CRITICAL").length,
+      sos_critical: sosData.filter((s: any) => isCriticalWithoutTeam(s, missionsByZone)).length,
       active_zones:
         lastSummary.current?.zones_by_status?.ACTIVE ??
         zonesData.filter((z: any) => z.status === "ACTIVE").length,
       critical_zones:
-        lastSummary.current?.zones_by_severity?.CRITICAL ??
-        zonesData.filter((z: any) => z.severity === "CRITICAL").length,
-      teams_on_mission: mappedTeams.filter((t: any) => t.status !== "AVAILABLE").length,
+        lastSummary.current?.open_zones_by_severity
+          ? lastSummary.current.open_zones_by_severity.CRITICAL || 0
+          : zonesData.filter((z: any) => z.severity === "CRITICAL" && z.status !== "RESOLVED").length,
+      teams_on_mission: mappedTeams.filter((t: any) => t.status !== "AVAILABLE" && t.status !== "OFF_DUTY").length,
       teams_available: mappedTeams.filter((t: any) => t.status === "AVAILABLE").length,
       completed_today: missionsData.filter(
         (m: any) =>
@@ -272,11 +292,21 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     mounted.current = true;
+    const cached = ALL_DATA_KEYS.map((key) => DATA_SOURCES[key].request.peek());
+    if (cached.every(Boolean)) {
+      ALL_DATA_KEYS.forEach((key, index) => {
+        if (key === "summary") lastSummary.current = cached[index];
+        else lastData.current[key] = cached[index].results || [];
+      });
+      applyData();
+    }
     void fetchData();
     return () => {
       mounted.current = false;
     };
   }, []);
+
+  useAutoRefresh(() => fetchData());
 
   useSosRealtime(() => {
     void fetchData(["sos", "summary"]);
@@ -298,6 +328,8 @@ export default function AdminDashboard() {
     void fetchData(["alerts"]);
   });
 
+  const completedDelta = stats.completed_today - stats.completed_yesterday;
+
   return (
     <AdminLayout>
       <div className="space-y-6">
@@ -309,11 +341,11 @@ export default function AdminDashboard() {
             onClick={() => navigate("/sos")}
             className="stat-card cursor-pointer hover:border-slate-300 transition-colors"
           >
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-slate-500">
               SOS chờ xử lý
             </p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{stats.sos_pending}</p>
-            <p className="text-xs mt-1 text-red-600 font-medium">
+            <p className={`text-xs mt-1 font-medium ${stats.sos_critical > 0 ? "text-red-600" : "text-slate-500"}`}>
               {stats.sos_critical} khẩn cấp chưa có đội
             </p>
           </div>
@@ -322,11 +354,11 @@ export default function AdminDashboard() {
             onClick={() => navigate("/rescue-zone-management")}
             className="stat-card cursor-pointer hover:border-slate-300 transition-colors"
           >
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-slate-500">
               Vùng đang hoạt động
             </p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{stats.active_zones}</p>
-            <p className="text-xs mt-1 text-red-600 font-medium">
+            <p className={`text-xs mt-1 font-medium ${stats.critical_zones > 0 ? "text-red-600" : "text-slate-500"}`}>
               {stats.critical_zones} vùng nguy cấp
             </p>
           </div>
@@ -335,7 +367,7 @@ export default function AdminDashboard() {
             onClick={() => navigate("/follow-the-rescue-team")}
             className="stat-card cursor-pointer hover:border-slate-300 transition-colors"
           >
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-slate-500">
               Đội đang làm nhiệm vụ
             </p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{stats.teams_on_mission}</p>
@@ -348,12 +380,12 @@ export default function AdminDashboard() {
             onClick={() => navigate("/report")}
             className="stat-card cursor-pointer hover:border-slate-300 transition-colors"
           >
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-slate-500">
               Ca hoàn thành hôm nay
             </p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{stats.completed_today}</p>
-            <p className="text-xs mt-1 text-emerald-600 font-medium">
-              +{stats.completed_today - stats.completed_yesterday} so với hôm qua
+            <p className={`text-xs mt-1 font-medium ${completedDelta > 0 ? "text-emerald-600" : "text-slate-500"}`}>
+              {completedDelta === 0 ? "Bằng hôm qua" : `${formatDelta(completedDelta)} so với hôm qua`}
             </p>
           </div>
         </div>
@@ -406,12 +438,9 @@ export default function AdminDashboard() {
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span
-                          className={`badge border text-[11px] ${s.verification_status === "CHECKING"
-                            ? "bg-blue-50 text-blue-700 border-blue-200"
-                            : "bg-amber-50 text-amber-700 border-amber-200"
-                            }`}
+                          className={`badge border text-xs ${getSosVerification(s.verification_status).badge}`}
                         >
-                          {s.verification_status === "CHECKING" ? "📞 Đang kiểm tra" : "⚠️ Chưa xác minh"}
+                          {getSosVerification(s.verification_status).label}
                         </span>
                         <span className="text-xs text-slate-400">
                           {new Date(s.sent_at).toLocaleTimeString("vi-VN", {
@@ -455,7 +484,7 @@ export default function AdminDashboard() {
                 <div className="w-2 h-2 rounded-full bg-red-500" />
                 <h2 className="text-base font-bold text-slate-900">Khu vực đang theo dõi</h2>
               </div>
-              <span className="badge border bg-red-50 text-red-700 border-red-200 text-xs">
+              <span className={`badge border text-xs ${stats.critical_zones > 0 ? "bg-red-50 text-red-700 border-red-200" : "bg-slate-50 text-slate-600 border-slate-200"}`}>
                 {stats.critical_zones} nguy cấp
               </span>
             </div>
@@ -467,6 +496,9 @@ export default function AdminDashboard() {
                   onSelect={() => navigate(`/details-rescue-zone/${z.id}`)}
                 />
               ))}
+              {zones.length === 0 && !loading && (
+                <p className="py-6 text-sm text-slate-500">Chưa có khu vực nào đang mở.</p>
+              )}
             </div>
             {zones.length > 6 && (
               <button
@@ -516,7 +548,7 @@ export default function AdminDashboard() {
               <p className="text-xs text-slate-500 mt-0.5">Thông điệp khẩn cấp gửi tới người dân và lực lượng cứu nạn</p>
             </div>
             <button
-              className="btn-primary text-xs flex items-center gap-1.5"
+              className="btn-primary shrink-0 whitespace-nowrap text-xs flex items-center gap-1.5"
               onClick={() => navigate("/notification-broadcast")}
             >
               + Tạo cảnh báo mới
@@ -526,6 +558,9 @@ export default function AdminDashboard() {
             {alerts.slice(0, 6).map((a: any) => (
               <AlertRow key={a.id} alert={a} />
             ))}
+            {alerts.length === 0 && !loading && (
+              <p className="py-6 text-sm text-slate-500">Chưa có bản tin nào.</p>
+            )}
           </div>
           {alerts.length > 6 && (
             <button
@@ -561,7 +596,7 @@ export default function AdminDashboard() {
 function SeverityBadge({ severity }: { severity?: string }) {
   const cfg = (SEVERITY_CONFIG as any)[severity || "INFO"] || SEVERITY_CONFIG.INFO;
   return (
-    <span className={`badge border text-[11px] ${cfg.bg} ${cfg.text} ${cfg.border}`}>
+    <span className={`badge border text-xs ${cfg.bg} ${cfg.text} ${cfg.border}`}>
       {cfg.label}
     </span>
   );
@@ -569,7 +604,7 @@ function SeverityBadge({ severity }: { severity?: string }) {
 
 function ZoneCard({ zone, onSelect }: { zone: any; onSelect?: () => void }) {
   const pct = zone.teams_required > 0 ? Math.round((zone.teams_assigned / zone.teams_required) * 100) : 100;
-  const cfg = (SEVERITY_CONFIG as any)[zone.severity] || SEVERITY_CONFIG.NORMAL;
+  const cfg = (SEVERITY_CONFIG as any)[zone.severity] || SEVERITY.MEDIUM;
   return (
     <div className="flex items-center gap-3 py-3 border-b border-slate-100 last:border-0">
       <SeverityBadge severity={zone.severity} />
@@ -609,7 +644,7 @@ function TeamRow({ team, onSelect }: { team: any; onSelect?: () => void }) {
         </p>
         <p className="text-xs text-slate-400 truncate">{team.zone}</p>
       </div>
-      <span className={`badge border text-[11px] ${cfg.badge} shrink-0`}>
+      <span className={`badge border text-xs ${cfg.badge} shrink-0`}>
         {cfg.label}
       </span>
       <span className="text-xs font-semibold text-accent opacity-0 group-hover:opacity-100 transition-opacity shrink-0">

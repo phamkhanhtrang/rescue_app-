@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
+import { toast } from "../../utils/feedback";
+import { SEVERITY } from "../../constants/symbols";
 import {
   Users,
   Zap,
@@ -12,13 +14,6 @@ import {
   AlertTriangle,
   Info,
 } from "lucide-react";
-
-const SEVERITY_CONFIG: Record<string, { label: string; badge: string }> = {
-  CRITICAL: { label: "Nguy cấp", badge: "bg-red-50 text-red-700 border-red-200" },
-  HIGH: { label: "Cao", badge: "bg-orange-50 text-orange-700 border-orange-200" },
-  MEDIUM: { label: "Trung bình", badge: "bg-amber-50 text-amber-700 border-amber-200" },
-  LOW: { label: "Thấp", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-};
 
 function ScoreMeter({ score }: { score: number }) {
   const color =
@@ -81,14 +76,14 @@ export default function AIAssignment({
       await api.missions.create({
         rescuer: rec.rescuer_id,
         zone: rec.zone_id,
-        notes: `[AI Gợi ý] Điểm phù hợp: ${rec.match_score}/100. ${rec.reasons?.join(". ")}`,
+        notes: `[Gợi ý tự động] Điểm phù hợp: ${rec.match_score}/100. ${rec.reasons?.join(". ")}`,
       });
       setAccepted((prev) => new Set(prev).add(rec.rescuer_id));
       if (onAssigned) {
         onAssigned();
       }
     } catch (err: any) {
-      alert(err?.response?.data?.detail || err?.response?.data?.error || "Không thể tạo nhiệm vụ. Kiểm tra lại API.");
+      toast.error(err?.response?.data?.detail || err?.response?.data?.error || "Không thể tạo nhiệm vụ. Kiểm tra lại API.");
     } finally {
       setAccepting(null);
     }
@@ -101,10 +96,10 @@ export default function AIAssignment({
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Zap className="text-amber-500 w-5 h-5" />
-            <span>AI Gợi ý phân công lực lượng cứu hộ</span>
+            <span>Gợi ý phân công</span>
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Hệ thống AI tự động tính toán khoảng cách và chuyên môn để đề xuất đội phù hợp nhất
+            Tính theo khoảng cách và chuyên môn của đội. Đây là gợi ý tự động, cần kiểm tra trước khi giao.
           </p>
         </div>
         <button
@@ -120,17 +115,17 @@ export default function AIAssignment({
       {/* Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="stat-card">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Cứu hộ viên đang rảnh</p>
+          <p className="text-xs font-semibold text-slate-500">Cứu hộ viên đang rảnh</p>
           <p className="text-2xl font-bold text-accent mt-1">{summary.rescuers_available}</p>
           <p className="text-xs text-slate-400 mt-1">Sẵn sàng nhận nhiệm vụ</p>
         </div>
         <div className="stat-card">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Khu vực cần thêm người</p>
+          <p className="text-xs font-semibold text-slate-500">Khu vực cần thêm người</p>
           <p className="text-2xl font-bold text-red-600 mt-1">{summary.zones_needing_help}</p>
           <p className="text-xs text-slate-400 mt-1">Đang thiếu nhân lực cứu hộ</p>
         </div>
         <div className="stat-card">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Đề xuất tối ưu hôm nay</p>
+          <p className="text-xs font-semibold text-slate-500">Đề xuất tối ưu hôm nay</p>
           <p className="text-2xl font-bold text-emerald-600 mt-1">{recommendations.length}</p>
           <p className="text-xs text-slate-400 mt-1">Phương án phân công</p>
         </div>
@@ -140,7 +135,7 @@ export default function AIAssignment({
       <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-3">
         <Info size={16} className="text-accent mt-0.5 shrink-0" />
         <p className="leading-relaxed">
-          <strong>Điểm phù hợp (0–100)</strong> được AI tính toán dựa trên: khoảng cách GPS <strong>(35%)</strong> +
+          <strong>Điểm phù hợp (0–100)</strong> tính dựa trên: khoảng cách GPS <strong>(35%)</strong> +
           chuyên môn phù hợp <strong>(30%)</strong> + mức ưu tiên khu vực <strong>(25%)</strong> + tình trạng thiếu quân{" "}
           <strong>(10%)</strong>.
         </p>
@@ -167,7 +162,7 @@ export default function AIAssignment({
               const isAccepted = accepted.has(rec.rescuer_id);
               const isBusy = accepting === rec.rescuer_id;
               const isOnDuty = Boolean(rec.is_on_duty);
-              const sev = SEVERITY_CONFIG[rec.zone_severity?.toUpperCase()] || {
+              const sev = SEVERITY[rec.zone_severity?.toUpperCase()] || {
                 label: rec.zone_severity || "Bình thường",
                 badge: "bg-slate-100 text-slate-700 border-slate-200",
               };
@@ -177,13 +172,13 @@ export default function AIAssignment({
                   <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
 
-                      <span className="badge border text-[11px] bg-blue-50 text-blue-700 border-blue-200">
+                      <span className="badge border text-xs bg-blue-50 text-blue-700 border-blue-200">
                         Đội: {rec.unit_name}
                       </span>
                       <h3 className="text-sm font-bold text-slate-900 truncate">{rec.rescuer_name}</h3>
 
                       <span
-                        className={`badge border text-[11px] flex items-center gap-1 ${isOnDuty
+                        className={`badge border text-xs flex items-center gap-1 ${isOnDuty
                           ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                           : "bg-slate-100 text-slate-500 border-slate-200"
                           }`}
@@ -194,12 +189,12 @@ export default function AIAssignment({
                         />
                         {isOnDuty ? "Đang trực (ON)" : "Tạm nghỉ (OFF)"}
                       </span>
-                      <span className="badge border text-[11px] bg-slate-50 text-slate-600 border-slate-200">
+                      <span className="badge border text-xs bg-slate-50 text-slate-600 border-slate-200">
                         {rec.rescuer_specialty || "Cứu hộ tổng hợp"}
                       </span>
                       <ChevronRight size={14} className="text-slate-300" />
                       <span className="text-xs font-semibold text-slate-800">{rec.zone_name}</span>
-                      <span className={`badge border text-[10px] ${sev.badge}`}>{sev.label}</span>
+                      <span className={`badge border text-xs ${sev.badge}`}>{sev.label}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
@@ -220,7 +215,7 @@ export default function AIAssignment({
                   {/* Score & Assign Button */}
                   <div className="flex items-center gap-4 shrink-0">
                     <div>
-                      <p className="text-[10px] text-slate-400 font-medium text-right mb-0.5">Điểm phù hợp</p>
+                      <p className="text-xs text-slate-400 font-medium text-right mb-0.5">Điểm phù hợp</p>
                       <ScoreMeter score={rec.match_score} />
                     </div>
 

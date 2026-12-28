@@ -50,7 +50,7 @@
 
   /* Unified table styles */
   .table-head {
-    @apply bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider;
+    @apply bg-slate-50 text-xs font-semibold text-slate-500;
   }
 
   .table-row {
@@ -64,6 +64,11 @@
 }
 
 /* Ensure Leaflet Popups are ALWAYS on top of map controls, legends, tooltips and markers */
+/* Các lớp của bản đồ không được đè lên thanh đầu trang khi cuộn */
+.leaflet-container {
+  isolation: isolate;
+}
+
 .leaflet-popup-pane {
   z-index: 1000 !important;
 }
@@ -78,4 +83,50 @@
 
 .leaflet-tooltip {
   pointer-events: none !important;
+}
+
+/* Khoảng cách space-y-* của trang không được đẩy lệch lớp nền của hộp thoại. */
+.fixed.inset-0 {
+  margin: 0 !important;
+}
+
+/* Bản in (Báo cáo): khổ A4, giữ màu mức độ, không cắt ngang thẻ và dòng bảng */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .stat-card,
+  tr {
+    break-inside: avoid;
+  }
+
+  .table-head th,
+  .table-row td {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+
+  h2 {
+    break-after: avoid;
+  }
+
+  .stat-card,
+  .card {
+    box-shadow: none !important;
+  }
 }

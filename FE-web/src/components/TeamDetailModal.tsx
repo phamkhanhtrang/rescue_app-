@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback, Component } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../services/api";
+import { apiErrorMessage } from "../utils/apiError";
+import { confirmDialog, toast } from "../utils/feedback";
 import {
   X,
   Phone,
@@ -18,7 +20,7 @@ import {
   Check,
   Copy,
   Activity,
-  RefreshCw,
+  RefreshCw, LifeBuoy,
 } from "lucide-react";
 
 export interface TeamDetailModalProps {
@@ -35,7 +37,7 @@ const MISSION_STATUS_LABELS: Record<string, string> = {
   ACCEPTED: "Đã nhận nhiệm vụ",
   ON_MY_WAY: "Đang di chuyển",
   ACTIVE: "Đang tác chiến",
-  NEEDS_HELP: "🚨 CẦN CHI VIỆN",
+  NEEDS_HELP: "Cần chi viện",
 };
 
 const SPECIALTY_LABELS: Record<string, string> = {
@@ -337,10 +339,10 @@ class TeamDetailErrorBoundary extends Component<
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in">
           <div className="bg-white rounded-3xl p-6 max-w-md w-full text-center shadow-2xl border border-red-200 space-y-4">
             <div className="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto text-2xl">
-              ⚠️
+              <AlertTriangle size={24} aria-hidden="true" />
             </div>
             <div>
-              <h3 className="text-base font-black text-slate-900">
+              <h3 className="text-base font-bold text-slate-900">
                 Không thể hiển thị chi tiết đội này
               </h3>
               <p className="text-xs text-slate-500 mt-1">
@@ -565,11 +567,11 @@ function TeamDetailModalContent({
   let computedStatus = toSafeString(computed?.status, "");
   if (!computedStatus) {
     if (activeMission) {
-      if (activeMission.status === "NEEDS_HELP") computedStatus = "CẦN HỖ TRỢ";
-      else if (activeMission.status === "ACTIVE") computedStatus = "ĐANG CỨU HỘ";
-      else computedStatus = "ĐANG DI CHUYỂN";
+      if (activeMission.status === "NEEDS_HELP") computedStatus = "Cần hỗ trợ";
+      else if (activeMission.status === "ACTIVE") computedStatus = "Đang cứu hộ";
+      else computedStatus = "Đang di chuyển";
     } else {
-      computedStatus = isOnDuty ? "SẴN SÀNG" : "NGHỈ CA";
+      computedStatus = isOnDuty ? "Sẵn sàng" : "Nghỉ ca";
     }
   }
 
@@ -618,14 +620,25 @@ function TeamDetailModalContent({
   // Cảnh báo an toàn
   const anomalies: any[] = Array.isArray(computed?.anomalies) ? computed.anomalies : [];
 
-  const handleResolveAnomaly = async (anomalyId: string) => {
+  const handleResolveAnomaly = async (anomaly: any) => {
+    const anomalyId = anomaly.id;
+    const accepted = await confirmDialog({
+      title: "Đánh dấu cảnh báo đã xử lý?",
+      message: "Đội cứu hộ sẽ nhận một thông báo nhắc nhở từ chỉ huy về việc này.",
+      details: [
+        { label: "Cảnh báo", value: toSafeString(anomaly.anomaly_type_display || anomaly.anomaly_type) },
+        { label: "Nội dung", value: toSafeString(anomaly.description) },
+      ],
+      confirmLabel: "Đã xử lý",
+    });
+    if (!accepted) return;
     try {
       await api.anomalies.resolve(anomalyId, "Admin đã xác minh trên chi tiết đội");
       setAnomalyLogs((prev) =>
         prev.map((a) => (a.id === anomalyId ? { ...a, is_resolved: true } : a))
       );
     } catch (err) {
-      console.error("Lỗi xác minh bất thường:", err);
+      toast.error(`Chưa lưu được. ${apiErrorMessage(err)}`);
     }
   };
 
@@ -667,25 +680,23 @@ function TeamDetailModalContent({
     let dot = "bg-slate-400";
     let pulse = false;
 
-    if (status === "CẦN HỖ TRỢ") {
+    if (status === "Cần hỗ trợ") {
       bg = "bg-red-50 text-red-700 border-red-200";
       dot = "bg-red-600";
       pulse = true;
-    } else if (status === "ĐANG CỨU HỘ") {
+    } else if (status === "Đang cứu hộ") {
       bg = "bg-amber-50 text-amber-700 border-amber-200";
       dot = "bg-amber-500";
-      pulse = true;
-    } else if (status === "ĐANG DI CHUYỂN" || status === "MOVING") {
+    } else if (status === "Đang di chuyển" || status === "MOVING") {
       bg = "bg-blue-50 text-blue-700 border-blue-200";
       dot = "bg-blue-600";
-    } else if (status === "SẴN SÀNG" || status === "AVAILABLE") {
+    } else if (status === "Sẵn sàng" || status === "AVAILABLE") {
       bg = "bg-emerald-50 text-emerald-700 border-emerald-200";
       dot = "bg-emerald-500";
-      pulse = true;
     }
 
     return (
-      <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${bg}`}>
+      <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${bg}`}>
         <span className={`w-2 h-2 rounded-full ${dot} ${pulse ? "animate-pulse" : ""}`}></span>
         <span>{status}</span>
       </span>
@@ -696,18 +707,18 @@ function TeamDetailModalContent({
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto animate-in fade-in">
       <div className="w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-hidden my-6 flex flex-col max-h-[90vh]">
         {/* Header Modal */}
-        <div className="p-6 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white relative shrink-0">
+        <div className="p-6 bg-slate-900 text-white relative shrink-0">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur border border-white/20 flex items-center justify-center text-2xl shadow-inner shrink-0">
-                {specialty === "MEDICAL" ? "🚑" : specialty === "LOGISTICS" ? "📦" : specialty === "COMMAND" ? "🛡️" : "🛟"}
+                <LifeBuoy size={24} aria-hidden="true" />
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-xl font-black tracking-tight text-white">
+                  <h3 className="text-xl font-bold tracking-tight text-white">
                     {unitName}
                   </h3>
-                  <span className="bg-blue-500/20 text-blue-300 border border-blue-400/30 text-[11px] font-bold px-2 py-0.5 rounded-full">
+                  <span className="bg-blue-500/20 text-blue-300 border border-blue-400/30 text-xs font-bold px-2 py-0.5 rounded-full">
                     {specialtyLabel}
                   </span>
                 </div>
@@ -774,9 +785,9 @@ function TeamDetailModalContent({
               {/* Cảnh báo tác chiến nếu có */}
               {anomalies.length > 0 && (
                 <div className="bg-red-50 border border-red-200 p-4 rounded-2xl animate-in fade-in">
-                  <div className="flex items-center gap-2 text-red-800 font-black text-sm">
+                  <div className="flex items-center gap-2 text-red-800 font-bold text-sm">
                     <AlertTriangle size={18} className="text-red-600 shrink-0" />
-                    <span>PHÁT HIỆN BẤT THƯỜNG TÁC CHIẾN</span>
+                    <span>Phát hiện bất thường tác chiến</span>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {anomalies.map((anom: any, i: number) => {
                         const text =
@@ -788,7 +799,7 @@ function TeamDetailModalContent({
                             key={i}
                             className="px-2.5 py-1 rounded-lg bg-red-100 text-red-800 font-bold text-xs border border-red-200"
                           >
-                            ⚠️ {text}
+                            {text}
                           </span>
                         );
                       })}
@@ -802,7 +813,7 @@ function TeamDetailModalContent({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* Khối 1: Thông tin Chỉ huy & Tài khoản */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-black text-xs uppercase tracking-wider">
+                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-bold text-xs">
                     <Users size={16} className="text-blue-600" />
                     <span>Chỉ huy & Tài khoản</span>
                   </div>
@@ -870,9 +881,9 @@ function TeamDetailModalContent({
 
                     <div className="flex justify-between items-center">
                       <span className="text-slate-400 font-semibold">Trực ban tác chiến:</span>
-                      <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${isOnDuty ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"
+                      <span className={`font-bold px-2 py-0.5 rounded text-xs ${isOnDuty ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"
                         }`}>
-                        {isOnDuty ? "🟢 Đang trong ca trực" : "⚪ Nghỉ ca"}
+                        {isOnDuty ? "Đang trong ca trực" : "Nghỉ ca"}
                       </span>
                     </div>
 
@@ -895,7 +906,7 @@ function TeamDetailModalContent({
 
                 {/* Khối 2: Năng lực Nguồn lực & Phương tiện */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-black text-xs uppercase tracking-wider">
+                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-bold text-xs">
                     <Truck size={16} className="text-emerald-600" />
                     <span>Năng lực & Nguồn lực Đội</span>
                   </div>
@@ -957,16 +968,16 @@ function TeamDetailModalContent({
 
                     <div className="flex justify-between items-center pt-1">
                       <span className="text-slate-400 font-semibold">Thẩm định nguồn lực:</span>
-                      <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${resource?.verification_status === "VERIFIED"
+                      <span className={`font-bold px-2 py-0.5 rounded text-xs ${resource?.verification_status === "VERIFIED"
                         ? "bg-emerald-100 text-emerald-700"
                         : resource?.verification_status === "REJECTED"
                           ? "bg-red-100 text-red-700"
                           : "bg-amber-100 text-amber-700"
                         }`}>
                         {resource?.verification_status === "VERIFIED"
-                          ? "✓ Đã thẩm định đạt chuẩn"
+                          ? "Đã thẩm định đạt chuẩn"
                           : resource?.verification_status === "REJECTED"
-                            ? "✕ Chưa đạt thẩm định"
+                            ? "Chưa đạt thẩm định"
                             : "Chờ thẩm định"}
                       </span>
                     </div>
@@ -983,7 +994,7 @@ function TeamDetailModalContent({
 
                 {/* Khối 3: Trạng thái Thực địa & GPS */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-black text-xs uppercase tracking-wider">
+                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-bold text-xs">
                     <MapPin size={16} className="text-red-500" />
                     <span>Giám sát Thực địa & GPS</span>
                   </div>
@@ -993,7 +1004,7 @@ function TeamDetailModalContent({
                       <span className="text-slate-400 font-semibold">Tọa độ GPS trực tiếp:</span>
                       {hasGps ? (
                         <span className="font-bold text-slate-800 font-mono flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
+                          <span className="w-2 h-2 rounded-full bg-green-500"></span>
                           <span>{rawLat.toFixed(5)}, {rawLng.toFixed(5)}</span>
                         </span>
                       ) : (
@@ -1008,7 +1019,7 @@ function TeamDetailModalContent({
                           <>
                             <span className="font-bold text-slate-800 block">{currentZoneName}</span>
                             {!isNaN(minDistance) && isFinite(minDistance) && (
-                              <span className="text-[11px] text-slate-500">
+                              <span className="text-xs text-slate-500">
                                 (Cách tâm vùng ~{minDistance.toFixed(1)} km)
                               </span>
                             )}
@@ -1047,9 +1058,9 @@ function TeamDetailModalContent({
 
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
                       <span className="text-slate-400 font-semibold">Tình trạng thực địa:</span>
-                      <span className={`font-bold ${computedStatus === "CẦN HỖ TRỢ" ? "text-red-600" : "text-emerald-600"
+                      <span className={`font-bold ${computedStatus === "Cần hỗ trợ" ? "text-red-600" : "text-emerald-600"
                         }`}>
-                        {computedStatus === "CẦN HỖ TRỢ" ? "CẦN HỖ TRỢ KHẨN CẤP" : "Đang hoạt động ổn định"}
+                        {computedStatus === "Cần hỗ trợ" ? "Cần hỗ trợ khẩn cấp" : "Đang hoạt động ổn định"}
                       </span>
                     </div>
                   </div>
@@ -1057,7 +1068,7 @@ function TeamDetailModalContent({
 
                 {/* Khối 4: Nhiệm vụ Hiện tại */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-black text-xs uppercase tracking-wider">
+                  <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-bold text-xs">
                     <Activity size={16} className="text-amber-500" />
                     <span>Nhiệm vụ Tác chiến Hiện tại</span>
                   </div>
@@ -1073,8 +1084,8 @@ function TeamDetailModalContent({
 
                       <div className="flex justify-between items-center">
                         <span className="text-slate-400 font-semibold">Trạng thái:</span>
-                        <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${activeMission.status === "NEEDS_HELP"
-                          ? "bg-red-100 text-red-700 animate-pulse font-black"
+                        <span className={`font-bold px-2 py-0.5 rounded text-xs ${activeMission.status === "NEEDS_HELP"
+                          ? "bg-red-100 text-red-700 font-bold"
                           : "bg-blue-100 text-blue-800"
                           }`}>
                           {MISSION_STATUS_LABELS[activeMission.status] || "Đang tiến hành"}
@@ -1083,8 +1094,8 @@ function TeamDetailModalContent({
 
                       {activeMission.status === "NEEDS_HELP" && (
                         <div className="bg-red-50 border border-red-300 p-3 rounded-xl text-red-900 shadow-sm">
-                          <p className="font-black text-xs flex items-center gap-1.5 text-red-700 uppercase tracking-wide">
-                            🚨 TÍN HIỆU CẦN CHI VIỆN KHẨN CẤP
+                          <p className="font-bold text-xs flex items-center gap-1.5 text-red-700">
+                            Tín hiệu cần chi viện khẩn cấp
                           </p>
                           <p className="mt-1 whitespace-pre-wrap break-words text-xs font-semibold leading-relaxed text-red-800">
                             {emergencySupportNote || "Đội đang gặp khó khăn và cần chi viện tại thực địa."}
@@ -1144,7 +1155,7 @@ function TeamDetailModalContent({
               {/* Lịch sử dấu hiệu bất thường & Bằng chứng (Hỗ trợ Admin xác minh) */}
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-2 text-slate-800 font-black text-xs uppercase tracking-wider">
+                  <div className="flex items-center gap-2 text-slate-800 font-bold text-xs">
                     <AlertTriangle size={16} className="text-red-500" />
                     <span>Lịch sử Dấu hiệu Bất thường &amp; Bằng chứng ({anomalyLogs.length})</span>
                   </div>
@@ -1200,11 +1211,11 @@ function TeamDetailModalContent({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="font-black text-slate-800">
+                            <span className="font-bold text-slate-800">
                               {toSafeString(a.anomaly_type_display || a.anomaly_type)}
                             </span>
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${a.severity === "HIGH"
+                              className={`px-2 py-0.5 rounded-full text-xs font-bold ${a.severity === "HIGH"
                                 ? "bg-red-600 text-white"
                                 : a.severity === "MEDIUM"
                                   ? "bg-amber-500 text-white"
@@ -1214,12 +1225,12 @@ function TeamDetailModalContent({
                               {a.severity}
                             </span>
                             {a.is_resolved && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">
                                 Đã xác minh
                               </span>
                             )}
                           </div>
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-xs text-slate-500">
                             {toSafeDateString(a.created_at, true)}
                           </span>
                         </div>
@@ -1236,10 +1247,10 @@ function TeamDetailModalContent({
                           <div className="mt-2 flex justify-end">
                             <button
                               type="button"
-                              onClick={() => handleResolveAnomaly(a.id)}
-                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+                              onClick={() => handleResolveAnomaly(a)}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold transition cursor-pointer"
                             >
-                              Đánh dấu đã xác minh
+                              Đã xử lý
                             </button>
                           </div>
                         )}
@@ -1266,7 +1277,7 @@ function TeamDetailModalContent({
               ) : (
                 <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
                   <table className="w-full text-left">
-                    <thead className="bg-slate-50 text-[11px] font-black text-slate-500 uppercase tracking-wider border-b border-slate-100">
+                    <thead className="bg-slate-50 text-xs font-bold text-slate-500 border-b border-slate-100">
                       <tr>
                         <th className="p-3.5">Khu vực</th>
                         <th className="p-3.5">Vai trò</th>
@@ -1307,14 +1318,14 @@ function TeamDetailModalContent({
                             <td className="p-3.5 text-slate-600">{toSafeString(item.role, "Cứu hộ")}</td>
                             <td className="p-3.5">
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${isComplete
+                                className={`px-2 py-0.5 rounded text-xs font-bold ${isComplete
                                   ? "bg-green-100 text-green-700"
                                   : isCancelled
                                     ? "bg-slate-100 text-slate-600"
                                     : "bg-blue-100 text-blue-700"
                                   }`}
                               >
-                                {toSafeString(item.status, "ĐANG XỬ LÝ")}
+                                {toSafeString(item.status, "Đang xử lý")}
                               </span>
                             </td>
                             <td className="p-3.5 text-slate-500">
@@ -1360,7 +1371,7 @@ function TeamDetailModalContent({
               </button>
             )}
 
-            {(computedStatus === "SẴN SÀNG" || computedStatus === "AVAILABLE") && onAssign && (
+            {(computedStatus === "Sẵn sàng" || computedStatus === "AVAILABLE") && onAssign && (
               <button
                 onClick={() => onAssign(teamData)}
                 className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer"

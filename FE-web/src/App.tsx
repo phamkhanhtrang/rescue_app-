@@ -3,17 +3,17 @@ import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom
 import Login from "./pages/Login";
 import Password from "./pages/Password";
 import PageErrorBoundary from "./components/PageErrorBoundary";
+import FeedbackHost from "./components/FeedbackHost";
+import { AdminShell } from "./components/AdminLayout";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const SOSAll = lazy(() => import("./pages/SOSAll"));
 const RescueZoneManagement = lazy(() => import("./pages/RescueZoneManagement"));
 const FollowTheRescueTeam = lazy(() => import("./pages/FollowTheRescueTeam"));
-const RegionStatus = lazy(() => import("./pages/RegionStatus"));
 const Account = lazy(() => import("./pages/Account"));
 const Notification = lazy(() => import("./pages/Notification"));
 const NotificationBroadcast = lazy(() => import("./pages/NotificationBroadcast"));
 const Report = lazy(() => import("./pages/Report"));
-const DetailReport = lazy(() => import("./pages/DetailReport"));
 const Map = lazy(() => import("./pages/Map"));
 const DetailsRescueZone = lazy(() => import("./pages/DetailsRescueZone"));
 const AICrawler = lazy(() => import("./pages/AICrawler"));
@@ -75,6 +75,7 @@ const LoadingFallback = () => (
 function App() {
   return (
     <BrowserRouter>
+      <FeedbackHost />
       <PageErrorBoundary>
         <Suspense fallback={<div className="min-h-screen bg-page flex items-center justify-center"><LoadingFallback /></div>}>
           <Routes>
@@ -82,20 +83,19 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/password" element={<Password />} />
             <Route element={<AdminRoutes />}>
-              <Route path="/dashboard" element={<Dashboard />} />
-              <Route path="/sos" element={<SOSAll />} />
-              <Route path="/map" element={<Map />} />
-              <Route path="/rescue-zone-management" element={<RescueZoneManagement />} />
-              <Route path="/follow-the-rescue-team" element={<FollowTheRescueTeam />} />
-              <Route path="/region-status" element={<RegionStatus />} />
-              <Route path="/region-status/:id" element={<RegionStatus />} />
-              <Route path="/account" element={<Account />} />
-              <Route path="/notification" element={<Notification />} />
-              <Route path="/notification-broadcast" element={<NotificationBroadcast />} />
-              <Route path="/report" element={<Report />} />
-              <Route path="/detail-report" element={<DetailReport />} />
-              <Route path="/details-rescue-zone/:id" element={<DetailsRescueZone />} />
-              <Route path="/ai-crawler" element={<AICrawler />} />
+              <Route element={<AdminShell fallback={<LoadingFallback />} />}>
+                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/sos" element={<SOSAll />} />
+                <Route path="/map" element={<Map />} />
+                <Route path="/rescue-zone-management" element={<RescueZoneManagement />} />
+                <Route path="/follow-the-rescue-team" element={<FollowTheRescueTeam />} />
+                <Route path="/account" element={<Account />} />
+                <Route path="/notification" element={<Notification />} />
+                <Route path="/notification-broadcast" element={<NotificationBroadcast />} />
+                <Route path="/report" element={<Report />} />
+                <Route path="/details-rescue-zone/:id" element={<DetailsRescueZone />} />
+                <Route path="/ai-crawler" element={<AICrawler />} />
+              </Route>
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Route>
           </Routes>

@@ -4,6 +4,8 @@ import AdminLayout from "../../components/AdminLayout";
 import SOSDetailModal from "../../components/SOSDetailModal";
 import TeamDetailModal from "../../components/TeamDetailModal";
 import { api } from "../../services/api";
+import { SEVERITY, SOS_STATUS, SOS_VERIFICATION, getZoneSymbol } from "../../constants/symbols";
+import { createSosDivIcon, createZonePinIcon } from "../../utils/mapIcons";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
 import { getZoneSosTypes, isOpenZoneSos, summarizeZoneSos } from "./zoneSosSummary";
@@ -28,13 +30,6 @@ L.Icon.Default.mergeOptions({
 
 // ── Status & Severity helpers ────────────────────────────────────────────────
 
-const SEVERITY_MAP: Record<string, { label: string; bgCard: string; textColor: string; barColor: string }> = {
-  CRITICAL: { label: "🔴 Nguy Hiểm", bgCard: "bg-red-50", textColor: "text-red-700", barColor: "bg-red-600" },
-  HIGH: { label: "🟠 Khẩn Cấp", bgCard: "bg-orange-50", textColor: "text-orange-700", barColor: "bg-orange-500" },
-  MEDIUM: { label: "🔵 Trung Bình", bgCard: "bg-blue-50", textColor: "text-blue-700", barColor: "bg-blue-500" },
-  LOW: { label: "🟢 Thấp", bgCard: "bg-green-50", textColor: "text-green-700", barColor: "bg-green-500" },
-};
-
 const MISSION_STATUS_MAP: Record<string, { label: string; bg: string; text: string }> = {
   ACTIVE: { label: "Đang hoạt động", bg: "bg-green-100", text: "text-green-700" },
   ON_MY_WAY: { label: "Đang đến", bg: "bg-blue-100", text: "text-blue-700" },
@@ -54,21 +49,6 @@ function countMatchingTeams(missionsList: any[], team: string): number {
   }).length;
 }
 
-const SOS_STATUS_MAP: Record<string, { label: string; dot: string }> = {
-  PENDING: { label: "Chờ xử lý", dot: "bg-yellow-400" },
-  ACKNOWLEDGED: { label: "Đang xử lý", dot: "bg-orange-400" },
-  IN_PROGRESS: { label: "Đang xử lý", dot: "bg-orange-400" },
-  RESOLVED: { label: "Đã giải quyết", dot: "bg-green-400" },
-  CANCELLED: { label: "Đã hủy", dot: "bg-slate-300" },
-};
-
-const LEVEL_MAP: Record<string, string> = {
-  LOW: "Thấp",
-  MEDIUM: "Trung Bình",
-  HIGH: "Cao",
-  CRITICAL: "Nguy Hiểm"
-};
-
 const ASSIGNED_MISSION_STATUSES = ["PENDING_ACCEPTANCE", "ACCEPTED", "ON_MY_WAY", "ACTIVE", "NEEDS_HELP"];
 
 const STATUS: Record<string, string> = {
@@ -78,17 +58,6 @@ const STATUS: Record<string, string> = {
   STANDBY: "Chờ xử lý"
 };
 
-const createSosDotIcon = (status: string) => {
-  let color = '#f59e0b';
-  if (status === 'RESOLVED') color = '#10b981';
-  else if (status === 'IN_PROGRESS' || status === 'ACKNOWLEDGED') color = '#3b82f6';
-  return L.divIcon({
-    html: `<div style="background-color: ${color}; width: 12px; height: 12px; border-radius: 9999px; border: 2px solid white; box-shadow: 0 1px 3px rgba(0,0,0,0.35);"></div>`,
-    className: '',
-    iconSize: [12, 12],
-    iconAnchor: [6, 6],
-  });
-};
 
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -170,7 +139,8 @@ export default function Page() {
   }, [id]);
 
   // Derived stats
-  const sev = zone ? (SEVERITY_MAP[zone.severity] ?? SEVERITY_MAP.MEDIUM) : SEVERITY_MAP.MEDIUM;
+  const sev = SEVERITY[zone?.severity] ?? SEVERITY.MEDIUM;
+  const zoneSymbol = getZoneSymbol(zone ?? {}, missions.some(m => ASSIGNED_MISSION_STATUSES.includes(m.status)));
   const activeMissions = missions.filter(m => ['ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status));
   const neededTeams = zone?.rescuers_needed ?? 0;
   const assignedTeams = new Set(missions
@@ -241,11 +211,11 @@ export default function Page() {
                 <span className="badge bg-slate-100 text-slate-600 font-mono">
                   ID: {zone.id?.slice(0, 8)}…
                 </span>
-                <span className="badge bg-blue-50 text-blue-700">
-                  🗺 {zone.sector_code || 'N/A'}
-                </span>
-                <span className={`badge ${sev.bgCard} ${sev.textColor}`}>
-                  {sev.label}
+                {zone.sector_code && (
+                  <span className="badge bg-slate-100 text-slate-600">{zone.sector_code}</span>
+                )}
+                <span className={`badge ${sev.bg} ${sev.text}`}>
+                  Mức độ: {sev.label}
                 </span>
                 {needsHelpCount > 0 && (
                   <span className="badge bg-red-50 text-brand border border-red-200 flex items-center gap-1">
@@ -283,13 +253,14 @@ export default function Page() {
                         center={zoneCenter}
                         radius={Number(zone.radius_meters || zone.radius) || 300}
                         pathOptions={{
-                          color: zone.severity === 'CRITICAL' ? '#dc2626' : '#2563eb',
-                          fillColor: zone.severity === 'CRITICAL' ? '#fee2e2' : '#dbeafe',
-                          fillOpacity: 0.25,
+                          color: zoneSymbol.hex,
+                          fillColor: zoneSymbol.hex,
+                          dashArray: zoneSymbol.dash,
+                          fillOpacity: 0.12,
                           weight: 2,
                         }}
                       />
-                      <Marker position={zoneCenter}>
+                      <Marker position={zoneCenter} icon={createZonePinIcon(zoneSymbol.hex, zoneSymbol.icon)}>
                         <Popup>
                           <div className="p-1 text-xs">
                             <p className="font-bold text-slate-900">{zone.name}</p>
@@ -303,7 +274,7 @@ export default function Page() {
                           <Marker
                             key={s.id}
                             position={[parseFloat(s.location_lat), parseFloat(s.location_lng)]}
-                            icon={createSosDotIcon(s.status)}
+                            icon={createSosDivIcon(s.verification_status)}
                             eventHandlers={{
                               click: () => {
                                 setSelectedSosId(s.id);
@@ -312,6 +283,13 @@ export default function Page() {
                             }}
                           />
                         ))}
+                      <div className="absolute bottom-2 left-2 z-[450] bg-white/90 rounded-lg border border-slate-200 px-2 py-1 flex flex-wrap gap-x-2 text-xs font-semibold text-slate-700">
+                        {[SOS_VERIFICATION.UNVERIFIED, SOS_VERIFICATION.CHECKING, SOS_VERIFICATION.VERIFIED].map(v => (
+                          <span key={v.label} className="flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-sm rotate-45" style={{ backgroundColor: v.hex }} /> {v.label}
+                          </span>
+                        ))}
+                      </div>
                     </MapContainer>
                   ) : (
                     <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center bg-slate-50">
@@ -325,16 +303,16 @@ export default function Page() {
               {/* Phần bên phải: Thẻ mức độ khẩn cấp + 4 Thẻ thống kê KPI */}
               <div className="lg:col-span-8 flex flex-col justify-between gap-4">
                 {/* Risk severity card */}
-                <div className={`${sev.bgCard} border border-current/10 rounded-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
+                <div className={`${sev.bg} border border-current/10 rounded-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
                   <div>
-                    <p className={`${sev.textColor} text-xs font-semibold uppercase tracking-wider mb-1`}>Mức độ khẩn cấp</p>
-                    <p className={`${sev.textColor} text-2xl font-bold`}>{LEVEL_MAP[zone.severity || "N/A"]}</p>
+                    <p className={`${sev.text} text-xs font-semibold mb-1`}>Mức độ khẩn cấp</p>
+                    <p className={`${sev.text} text-2xl font-bold`}>{sev.label}</p>
                     <p className="text-slate-600 text-xs mt-1.5 max-w-xl leading-relaxed">
                       {zone.description || "Chưa có mô tả chi tiết cho vùng cứu hộ này."}
                     </p>
                     {teamCounts.length > 0 && (
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-bold text-slate-600 mr-1">Chuyên môn cần:</span>
+                        <span className="text-xs font-bold text-slate-600 mr-1">Chuyên môn cần:</span>
                         {teamCounts.map(([team]) => (
                           <span
                             key={team}
@@ -359,14 +337,14 @@ export default function Page() {
                 {/* 4 Stat Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                   <StatCard label="Tổng SOS" total={sosList.length} unit="tín hiệu" color="text-brand" />
-                  <StatCard label="Đội Cứu Hộ Có Mặt" total={`${activeMissions.length} / ${zone.rescuers_needed || 0}`} unit="đội" color="text-blue-700" />
-                  <StatCard label="Người Bị Ảnh Hưởng" value={zone.people_affected || 0} total={null} unit="người" color="text-orange-600" />
+                  <StatCard label="Đội có mặt" total={`${activeMissions.length} / ${zone.rescuers_needed || 0}`} unit="đội" color="text-slate-900" />
+                  <StatCard label="Người bị ảnh hưởng" value={zone.people_affected || 0} total={null} unit="người" color="text-slate-900" />
                   <StatCard
-                    label="Ưu Tiên AI"
+                    label="Điểm ưu tiên"
                     value={zone.ai_priority_score != null && !isNaN(Number(zone.ai_priority_score)) ? Number(zone.ai_priority_score).toFixed(1) : 'N/A'}
                     total={null}
                     unit="điểm"
-                    color="text-purple-600"
+                    color="text-slate-900"
                   />
                 </div>
               </div>
@@ -423,7 +401,7 @@ export default function Page() {
                               <div className="flex items-center gap-2">
                                 <span className="font-semibold text-slate-800">Đội {teamLower}</span>
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                  className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                                     matchingTeams > 0
                                       ? "bg-emerald-50 text-emerald-700"
                                       : "bg-red-50 text-red-700"
@@ -507,19 +485,19 @@ export default function Page() {
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div className={`w-9 h-9 rounded-xl ${m.status === 'NEEDS_HELP' ? 'bg-red-100' : 'bg-blue-50'} flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform`}>
-                              {m.status === 'NEEDS_HELP' ? '🆘' : '🧑‍🚒'}
+                              {m.status === 'NEEDS_HELP' ? <MdOutlineCrisisAlert className="text-red-700" /> : <MdOutlineHealthAndSafety className="text-blue-700" />}
                             </div>
                             <div className="min-w-0">
-                              <p className="text-sm font-black text-slate-900 group-hover:text-blue-600 transition-colors truncate">
+                              <p className="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
                                 {m.rescuer_name || 'Cứu hộ viên'}
                               </p>
-                              <p className="text-[10px] text-slate-400 font-bold">
+                              <p className="text-xs text-slate-400 font-bold">
                                 {m.role || 'Đội cứu hộ'} · Tham gia {new Date(m.joined_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
                               </p>
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className={`${ms.bg} ${ms.text} text-[10px] font-black px-2 py-1 rounded-lg`}>
+                            <span className={`${ms.bg} ${ms.text} text-xs font-bold px-2 py-1 rounded-lg`}>
                               {ms.label}
                             </span>
                             <ChevronRight size={14} className="text-slate-300 group-hover:text-blue-600 transition-colors" />
@@ -535,7 +513,7 @@ export default function Page() {
                   <div className="border-t border-slate-100">
                     <div className="px-6 py-3 bg-slate-50 flex items-center gap-2">
                       <RiCheckboxCircleLine className="text-green-600 text-base" />
-                      <p className="text-[10px] text-slate-500 font-black uppercase tracking-widest">
+                      <p className="text-xs text-slate-500 font-bold">
                         {missions.filter(m => m.status === 'COMPLETED').length} đội đã hoàn thành nhiệm vụ
                       </p>
                     </div>
@@ -557,10 +535,10 @@ export default function Page() {
                                   <RiCheckboxCircleLine className="text-green-600 text-base" />
                                 </div>
                                 <div className="min-w-0">
-                                  <p className="text-sm font-black text-slate-700 group-hover:text-blue-600 transition-colors truncate">
+                                  <p className="text-sm font-bold text-slate-700 group-hover:text-blue-600 transition-colors truncate">
                                     Tên đội trưởng: {m.rescuer_name || 'Cứu hộ viên'}
                                   </p>
-                                  <p className="text-[10px] text-slate-400 font-bold">
+                                  <p className="text-xs text-slate-400 font-bold">
                                     {m.role || 'Đội cứu hộ'}
                                     {m.completed_at
                                       ? ` · Hoàn thành lúc ${new Date(m.completed_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} ngày ${new Date(m.completed_at).toLocaleDateString('vi-VN')}`
@@ -569,7 +547,7 @@ export default function Page() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <span className="bg-green-100 text-green-700 text-[10px] font-black px-2 py-1 rounded-lg">
+                                <span className="bg-green-100 text-green-700 text-xs font-bold px-2 py-1 rounded-lg">
                                   Hoàn thành
                                 </span>
                                 <ChevronRight size={14} className="text-slate-300 group-hover:text-blue-600 transition-colors" />
@@ -625,7 +603,7 @@ export default function Page() {
                     filteredSosList.map((s: any) => {
                       const isResolved = s.status === 'RESOLVED';
                       const isPending = s.status === 'PENDING';
-                      const ss = SOS_STATUS_MAP[s.status] ?? { label: s.status, dot: "bg-slate-300" };
+                      const ss = SOS_STATUS[s.status] ?? { label: s.status, dot: "bg-slate-300" };
                       return (
                         <div
                           key={s.id}
@@ -650,15 +628,15 @@ export default function Page() {
                                 </p>
                                 {isResolved ? (
                                   <span className="badge bg-emerald-100 text-emerald-800">
-                                    ✓ ĐÃ XỬ LÝ XONG
+                                    Đã giải quyết
                                   </span>
                                 ) : isPending ? (
                                   <span className="badge bg-amber-100 text-amber-800">
-                                    ⚠️ CHƯA XỬ LÝ
+                                    Chờ xử lý
                                   </span>
                                 ) : (
-                                  <span className="badge bg-blue-100 text-blue-800">
-                                    🚨 ĐANG ỨNG CỨU
+                                  <span className="badge bg-slate-100 text-slate-800">
+                                    Đang xử lý
                                   </span>
                                 )}
                               </div>
@@ -671,10 +649,10 @@ export default function Page() {
                             </div>
                             <p className="text-xs text-slate-500 mt-0.5">
                               {ss.label}
-                              {s.contact_phone ? ` · 📞 ${s.contact_phone}` : ''}
+                              {s.contact_phone ? ` · ${s.contact_phone}` : ''}
                               {` · ${getZoneSosTypes(s.emergency_type).map(type => type.label).join(", ")}`}
                               {s.people_count ? ` · ${s.people_count} người` : ''}
-                              {isResolved && s.assigned_rescuer_name ? ` · 🧑‍🚒 Đã cứu: ${s.assigned_rescuer_name}` : ''}
+                              {isResolved && s.assigned_rescuer_name ? ` · Đã cứu: ${s.assigned_rescuer_name}` : ''}
                             </p>
                             {s.note && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{s.note}</p>}
                           </div>
@@ -699,7 +677,7 @@ export default function Page() {
                 <MetaItem label="Người ảnh hưởng" value={`${zone.people_affected || 0} người`} />
                 <MetaItem label="Cứu hộ cần thiết" value={`${zone.rescuers_needed || 0} đội`} />
                 <MetaItem
-                  label="Điểm ưu tiên AI"
+                  label="Điểm ưu tiên"
                   value={zone.ai_priority_score != null && !isNaN(Number(zone.ai_priority_score)) ? Number(zone.ai_priority_score).toFixed(2) : 'N/A'}
                 />
                 <MetaItem label="Tạo lúc" value={zone.created_at ? new Date(zone.created_at).toLocaleString('vi-VN') : 'N/A'} />
@@ -709,7 +687,7 @@ export default function Page() {
 
             {/* ── SOS BY TYPE SUMMARY ── */}
             {sosList.length > 0 && (() => {
-              const byStatus = Object.entries(SOS_STATUS_MAP).map(([key, val]) => ({
+              const byStatus = Object.entries(SOS_STATUS).map(([key, val]) => ({
                 key, ...val,
                 count: sosList.filter(s => s.status === key).length
               })).filter(x => x.count > 0);
@@ -763,7 +741,7 @@ export default function Page() {
 
 const StatCard = ({ label, value, total, unit, color }: any) => (
   <div className="stat-card">
-    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">{label}</p>
+    <p className="text-xs font-semibold text-slate-500 mb-1">{label}</p>
     <div className="flex items-baseline gap-1">
       {total !== null && total !== undefined && <span className={`text-2xl font-bold ${color}`}>{total}</span>}
       {value !== null && value !== undefined && <span className={`text-2xl font-bold ${color}`}>{value}</span>}
@@ -774,8 +752,8 @@ const StatCard = ({ label, value, total, unit, color }: any) => (
 
 const MetaItem = ({ label, value, sub }: any) => (
   <div className="bg-slate-50 rounded-btn p-3.5 border border-slate-100">
-    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">{label}</p>
+    <p className="text-xs font-semibold text-slate-500 mb-1">{label}</p>
     <p className="text-sm font-semibold text-slate-800 truncate">{value}</p>
-    {sub && <p className="text-[11px] text-slate-500 mt-1 leading-snug">{sub}</p>}
+    {sub && <p className="text-xs text-slate-500 mt-1 leading-snug">{sub}</p>}
   </div>
 );

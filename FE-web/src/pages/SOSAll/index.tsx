@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
-import { useAutoMarkSeenOnScroll } from "../../hooks/useAutoMarkSeenOnScroll";
+import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
+import { EMERGENCY_TYPE, SEVERITY, SOS_STATUS, SOS_VERIFICATION, getSosVerification } from "../../constants/symbols";
 import SOSDetailModal from "../../components/SOSDetailModal";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
 import { getSosOriginMeta } from "../../utils/sosSource";
+import { isCriticalSos } from "../../utils/sosStats";
 import {
   Search,
   Filter,
@@ -25,42 +27,13 @@ import {
   ChevronRight,
 } from "lucide-react";
 
-const VERIFICATION_CONFIG: Record<string, { label: string; bg: string }> = {
-  UNVERIFIED: { label: "Chưa xác minh", bg: "bg-amber-50 text-amber-700 border-amber-200" },
-  CHECKING: { label: "Đang kiểm tra", bg: "bg-blue-50 text-blue-700 border-blue-200" },
-  VERIFIED: { label: "Đã xác thực", bg: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  INCORRECT: { label: "Tin giả / Hủy", bg: "bg-rose-50 text-rose-700 border-rose-200" },
+// Loại cũ còn trong dữ liệu, không nằm trong bộ chuẩn
+const LEGACY_EMERGENCY_TYPE: Record<string, { label: string }> = {
+  FLOOD: { label: "Lũ lụt" },
+  ACCIDENT: { label: "Tai nạn" },
 };
 
-const STATUS_CONFIG: Record<string, { label: string; dot: string; text: string }> = {
-  PENDING: { label: "Chờ xử lý", dot: "bg-amber-500", text: "text-amber-700" },
-  ACKNOWLEDGED: { label: "Đang xử lý", dot: "bg-purple-500", text: "text-purple-700" },
-  IN_PROGRESS: { label: "Đang xử lý", dot: "bg-purple-500", text: "text-purple-700" },
-  RESOLVED: { label: "Đã giải quyết", dot: "bg-emerald-500", text: "text-emerald-700" },
-  CANCELLED: { label: "Đã hủy", dot: "bg-slate-400", text: "text-slate-500" },
-};
-
-const EMERGENCY_MAP: Record<string, { label: string; icon: string }> = {
-  RESCUE: { label: "Cứu hộ / Sơ tán", icon: "🚨" },
-  EVACUATION: { label: "Cứu hộ / Sơ tán", icon: "🚨" },
-  MEDICAL: { label: "Y tế / Cấp cứu", icon: "🏥" },
-  FOOD: { label: "Lương thực / Tiếp tế", icon: "🍽️" },
-  SUPPLY: { label: "Lương thực / Tiếp tế", icon: "🍽️" },
-  FIRE: { label: "Hỏa hoạn (cũ)", icon: "🔥" },
-  FLOOD: { label: "Lũ lụt", icon: "🌊" },
-  ACCIDENT: { label: "Tai nạn", icon: "⚠️" },
-  OTHER: { label: "Khác", icon: "ℹ️" },
-  BLE: { label: 'Cứu nạn Ngoại tuyến BLE', icon: '⚠️' },
-};
-
-const SEVERITY_CONFIG: Record<string, { label: string; bg: string }> = {
-  CRITICAL: { label: "Khẩn cấp", bg: "bg-red-50 text-red-700 border-red-200" },
-  HIGH: { label: "Cao", bg: "bg-orange-50 text-orange-700 border-orange-200" },
-  WARNING: { label: "Cảnh báo", bg: "bg-amber-50 text-amber-700 border-amber-200" },
-  MEDIUM: { label: "Trung bình", bg: "bg-amber-50 text-amber-700 border-amber-200" },
-  NORMAL: { label: "Bình thường", bg: "bg-green-50 text-green-700 border-green-200" },
-  LOW: { label: "Thấp", bg: "bg-green-50 text-green-700 border-green-200" },
-};
+const SEVERITY_ALIAS: Record<string, string> = { WARNING: "MEDIUM", NORMAL: "LOW" };
 
 const ITEMS_PER_PAGE = 12;
 
@@ -69,8 +42,6 @@ export default function SOSAll() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [lastUpdated, setLastUpdated] = useState("");
-  const [seenError, setSeenError] = useState("");
-  const [sosUnreadRevision, setSosUnreadRevision] = useState(0);
 
   const [searchParams] = useSearchParams();
   const initialVerify = searchParams.get("verify") || "ALL";
@@ -93,15 +64,18 @@ export default function SOSAll() {
   const mounted = useRef(false);
   const listRequest = useRef(0);
 
-  const fetchData = async () => {
+  const loadData = async (silent: boolean) => {
     const requestId = ++listRequest.current;
-    setLoading(true);
-    setErrorMsg("");
+    if (!silent) {
+      setLoading(true);
+      setErrorMsg("");
+    }
     try {
       const res = await api.sos.getAll({ limit: 1000 });
       const data = res?.data?.results || res?.data || [];
       if (mounted.current && requestId === listRequest.current) {
         setSosList(Array.isArray(data) ? data : []);
+        setErrorMsg("");
         setLastUpdated(new Date().toLocaleTimeString("vi-VN"));
       }
     } catch (err) {
@@ -115,34 +89,29 @@ export default function SOSAll() {
     }
   };
 
+  const fetchData = () => loadData(false);
+
   useEffect(() => {
     mounted.current = true;
+    const cached = api.sos.getAll.peek({ limit: 1000 });
+    if (cached) setSosList(cached.results || []);
     fetchData();
     return () => {
       mounted.current = false;
     };
   }, []);
 
+  useAutoRefresh(() => loadData(true));
+
   useSosRealtime(() => {
-    void fetchData();
+    void loadData(true);
   });
 
-  const markSeen = async (id: string) => {
-    if (sosList.find((item) => item.id === id)?.is_seen_by_admin !== false) return;
-    setSeenError("");
-    try {
-      await api.sos.markSeen(id);
-      if (!mounted.current) return;
-      setSosList((items) => items.map((item) =>
-        item.id === id ? { ...item, is_seen_by_admin: true } : item
-      ));
-      setSosUnreadRevision((revision) => revision + 1);
-    } catch (err) {
-      if (mounted.current) setSeenError(apiErrorMessage(err));
-    }
+  const showAsSeen = (id: string) => {
+    setSosList((items) => items.map((item) =>
+      item.id === id ? { ...item, is_seen_by_admin: true } : item
+    ));
   };
-
-  const registerSosSeenRef = useAutoMarkSeenOnScroll(markSeen);
 
   // Filtered results
   const filteredSos = useMemo(() => {
@@ -224,12 +193,7 @@ export default function SOSAll() {
 
       // Severity
       if (severityFilter === "CRITICAL") {
-        const sev = (item.severity || "").toUpperCase();
-        const isCritical =
-          item.status !== "RESOLVED" &&
-          item.status !== "CANCELLED" &&
-          ((item.people_count || 1) >= 3 || sev === "CRITICAL");
-        if (!isCritical) return false;
+        if (!isCriticalSos(item)) return false;
       } else if (severityFilter !== "ALL") {
         const sev = (item.severity || "").toUpperCase();
         if (sev !== severityFilter) return false;
@@ -272,12 +236,7 @@ export default function SOSAll() {
         !["RESOLVED", "CANCELLED"].includes(s.status)
       );
     }).length;
-    const critical = sosList.filter(
-      (s) =>
-        s.status !== "RESOLVED" &&
-        s.status !== "CANCELLED" &&
-        ((s.people_count || 1) >= 3 || (s.severity || "").toUpperCase() === "CRITICAL")
-    ).length;
+    const critical = sosList.filter(isCriticalSos).length;
     const inProgress = sosList.filter(
       (s) => s.status === "IN_PROGRESS" || s.status === "ACKNOWLEDGED"
     ).length;
@@ -287,16 +246,10 @@ export default function SOSAll() {
   }, [sosList]);
 
   return (
-    <AdminLayout sosUnreadRevision={sosUnreadRevision}>
+    <AdminLayout>
       <div className="space-y-6">
-        {/* Page Top Heading & Action */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">Danh sách toàn bộ yêu cầu SOS</h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Quản lý, xác thực cuộc gọi và điều phối các tín hiệu cứu nạn gửi từ người dân
-            </p>
-          </div>
+        {/* Cập nhật danh sách */}
+        <div className="flex justify-end">
           <div className="flex items-center gap-2">
             <button
               onClick={fetchData}
@@ -316,7 +269,6 @@ export default function SOSAll() {
 
         {/* Notice */}
         <DataNotice loading={loading} error={errorMsg} onRetry={fetchData} hasData={sosList.length > 0} />
-        {seenError && <p role="alert" className="text-sm text-red-700">Không thể đánh dấu SOS đã đọc. {seenError}</p>}
 
         {/* KPI Metrics */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -335,7 +287,7 @@ export default function SOSAll() {
                 : ""
             }`}
           >
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Tổng số SOS</p>
+            <p className="text-xs font-semibold text-slate-500">Tổng số SOS</p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{kpis.total}</p>
             <p className="text-xs text-slate-400 mt-1">Gồm cả đã hủy / tin giả</p>
           </div>
@@ -346,13 +298,13 @@ export default function SOSAll() {
               setSeverityFilter("ALL");
               setVerifyFilter(verifyFilter === "NEED_REVIEW" ? "ALL" : "NEED_REVIEW");
             }}
-            className={`stat-card cursor-pointer border-amber-200 bg-amber-50/30 hover:border-amber-300 transition-colors ${
-              verifyFilter === "NEED_REVIEW" ? "ring-2 ring-amber-400" : ""
+            className={`stat-card cursor-pointer hover:border-slate-300 transition-colors ${
+              verifyFilter === "NEED_REVIEW" ? "ring-2 ring-slate-400" : ""
             }`}
           >
-            <p className="text-xs font-semibold text-amber-700 uppercase tracking-wider">Cần xác minh</p>
-            <p className="text-2xl font-bold text-amber-800 mt-1">{kpis.unverified}</p>
-            <p className="text-xs text-amber-600 mt-1">Cần gọi điện kiểm chứng</p>
+            <p className="text-xs font-semibold text-slate-500">Cần xác minh</p>
+            <p className={`text-2xl font-bold mt-1 ${kpis.unverified > 0 ? "text-amber-800" : "text-slate-900"}`}>{kpis.unverified}</p>
+            <p className="text-xs text-slate-400 mt-1">Cần gọi điện kiểm chứng</p>
           </div>
 
           <div
@@ -361,13 +313,13 @@ export default function SOSAll() {
               setVerifyFilter("ALL");
               setSeverityFilter(severityFilter === "CRITICAL" ? "ALL" : "CRITICAL");
             }}
-            className={`stat-card cursor-pointer border-red-200 bg-red-50/30 hover:border-red-300 transition-colors ${
-              severityFilter === "CRITICAL" ? "ring-2 ring-red-400" : ""
+            className={`stat-card cursor-pointer hover:border-slate-300 transition-colors ${
+              severityFilter === "CRITICAL" ? "ring-2 ring-slate-400" : ""
             }`}
           >
-            <p className="text-xs font-semibold text-red-700 uppercase tracking-wider">Khẩn cấp</p>
-            <p className="text-2xl font-bold text-red-800 mt-1">{kpis.critical}</p>
-            <p className="text-xs text-red-600 mt-1">Ưu tiên cứu nạn (≥ 3 người)</p>
+            <p className="text-xs font-semibold text-slate-500">Khẩn cấp</p>
+            <p className={`text-2xl font-bold mt-1 ${kpis.critical > 0 ? "text-red-800" : "text-slate-900"}`}>{kpis.critical}</p>
+            <p className="text-xs text-slate-400 mt-1">Ưu tiên cứu nạn (≥ 3 người)</p>
           </div>
 
           <div
@@ -377,11 +329,11 @@ export default function SOSAll() {
               setStatusFilter(statusFilter === "ACTIVE_RESCUE" ? "ALL" : "ACTIVE_RESCUE");
             }}
             className={`stat-card cursor-pointer hover:border-slate-300 transition-colors ${
-              statusFilter === "ACTIVE_RESCUE" ? "ring-2 ring-purple-400" : ""
+              statusFilter === "ACTIVE_RESCUE" ? "ring-2 ring-slate-400" : ""
             }`}
           >
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Đang cứu nạn</p>
-            <p className="text-2xl font-bold text-purple-700 mt-1">{kpis.inProgress}</p>
+            <p className="text-xs font-semibold text-slate-500">Đang cứu nạn</p>
+            <p className="text-2xl font-bold text-slate-900 mt-1">{kpis.inProgress}</p>
             <p className="text-xs text-slate-400 mt-1">Đội đang xử lý</p>
           </div>
 
@@ -392,11 +344,11 @@ export default function SOSAll() {
               setStatusFilter(statusFilter === "RESOLVED" ? "ALL" : "RESOLVED");
             }}
             className={`stat-card cursor-pointer hover:border-slate-300 transition-colors ${
-              statusFilter === "RESOLVED" ? "ring-2 ring-emerald-400" : ""
+              statusFilter === "RESOLVED" ? "ring-2 ring-slate-400" : ""
             }`}
           >
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Đã an toàn</p>
-            <p className="text-2xl font-bold text-emerald-700 mt-1">{kpis.resolved}</p>
+            <p className="text-xs font-semibold text-slate-500">Đã an toàn</p>
+            <p className="text-2xl font-bold text-slate-900 mt-1">{kpis.resolved}</p>
             <p className="text-xs text-slate-400 mt-1">Đã hoàn thành</p>
           </div>
         </div>
@@ -444,11 +396,11 @@ export default function SOSAll() {
               className="input-field text-sm md:w-44"
             >
               <option value="ALL">Mọi trạng thái xác minh</option>
-              <option value="NEED_REVIEW">🧐 Cần Admin xem</option>
-              <option value="UNVERIFIED">⚠️ Chưa xác minh</option>
-              <option value="CHECKING">📞 Đang kiểm tra</option>
-              <option value="VERIFIED">✓ Đã xác minh đúng</option>
-              <option value="INCORRECT">✕ Tin giả / Hủy</option>
+              <option value="NEED_REVIEW">Cần admin xem</option>
+              <option value="UNVERIFIED">{SOS_VERIFICATION.UNVERIFIED.label}</option>
+              <option value="CHECKING">{SOS_VERIFICATION.CHECKING.label}</option>
+              <option value="VERIFIED">{SOS_VERIFICATION.VERIFIED.label}</option>
+              <option value="INCORRECT">{SOS_VERIFICATION.INCORRECT.label}</option>
             </select>
 
             {/* Severity Filter */}
@@ -471,10 +423,10 @@ export default function SOSAll() {
               className="input-field text-sm md:w-44"
             >
               <option value="ALL">Mọi nguồn SOS</option>
-              <option value="ACCOUNT">👤 Tài khoản (Đã ĐN)</option>
-              <option value="GUEST">🕵️ Khách (Chưa ĐN)</option>
-              <option value="CROWD">🌐 Crowd / Cộng đồng</option>
-              <option value="BLE_OFFLINE">📡 BLE Ngoại tuyến</option>
+              <option value="ACCOUNT">Có tài khoản</option>
+              <option value="GUEST">Khách, chưa đăng nhập</option>
+              <option value="CROWD">Cộng đồng</option>
+              <option value="BLE_OFFLINE">Ngoại tuyến (BLE)</option>
             </select>
           </div>
 
@@ -513,63 +465,32 @@ export default function SOSAll() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {paginatedSos.map((item) => {
-              const vConfig =
-                VERIFICATION_CONFIG[item.verification_status || "UNVERIFIED"] ||
-                VERIFICATION_CONFIG.UNVERIFIED;
-              const sStatus = STATUS_CONFIG[item.status] || STATUS_CONFIG.PENDING;
-              const eType = EMERGENCY_MAP[item.emergency_type?.toUpperCase()] || {
+              const vConfig = getSosVerification(item.verification_status);
+              const sStatus = SOS_STATUS[item.status] || SOS_STATUS.PENDING;
+              const typeKey = item.emergency_type?.toUpperCase();
+              const eType = EMERGENCY_TYPE[typeKey] || LEGACY_EMERGENCY_TYPE[typeKey] || {
                 label: item.emergency_type || "Cứu hộ",
-                icon: "🚨",
               };
-              const sev = SEVERITY_CONFIG[item.severity?.toUpperCase()] || null;
-
               return (
                 <div
                   key={item.id}
-                  ref={registerSosSeenRef(item.id, item.is_seen_by_admin === false)}
                   onClick={() => setSelectedSosId(item.id)}
                   className={`card p-5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group ${
-                    item.is_seen_by_admin === false ? "border-red-500 hover:border-red-600" : "hover:border-slate-300"
+                    item.is_seen_by_admin === false ? "!border-slate-500" : "hover:border-slate-300"
                   }`}
                 >
                   <div className="space-y-3">
-                    {/* Header Badges */}
+                    {/* Tối đa 3 nhãn màu trên thẻ: khẩn cấp, xác minh và trạng thái (cuối thẻ) */}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="badge border text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border-slate-300">
-                          #{String(item.id || "").slice(0, 8).toUpperCase()}
+                        {isCriticalSos(item) && (
+                          <span className={`badge border ${SEVERITY.CRITICAL.badge}`}>Khẩn cấp</span>
+                        )}
+                        <span className={`badge border ${vConfig.badge}`}>
+                          {vConfig.label}{item.verification_method === "AUTO" ? " (tự động)" : ""}
                         </span>
-                        <span className={`badge border text-[11px] ${vConfig.bg}`}>
-                          {vConfig.label}
-                          {item.verification_method === "AUTO" && item.verification_status === "VERIFIED" ? " (Tự động)" : ""}
-                        </span>
-                        {item.trust_tier && (() => {
-                          const tierMeta = item.trust_tier === "AUTO_VERIFIED"
-                            ? { label: "Tự động duyệt", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
-                            : item.trust_tier === "AUTO_REJECTED"
-                            ? { label: "Tự động loại", cls: "bg-rose-50 text-rose-700 border-rose-200" }
-                            : { label: "Cần Admin xem", cls: "bg-amber-50 text-amber-700 border-amber-200" };
-                          return (
-                            <span className={`badge border text-[10px] font-bold ${tierMeta.cls}`}>
-                              {tierMeta.label}
-                            </span>
-                          );
-                        })()}
-                        <span className="badge border text-[11px] bg-slate-50 text-slate-700 border-slate-200">
-                          {eType.icon} {eType.label}
-                        </span>
-                        {(() => {
-                          const origin = getSosOriginMeta(item);
-                          return (
-                            <span className={`badge text-[10px] font-bold ${origin.badgeClass}`}>
-                              {origin.shortLabel}
-                            </span>
-                          );
-                        })()}
-                        {item.location_source === "BLE_OFFLINE" && (
-                          <span className="badge text-[10px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
-                            📡 BLE
-                          </span>
+                        {item.is_seen_by_admin === false && (
+                          <span className="text-xs font-semibold text-slate-700">Chưa xem</span>
                         )}
                       </div>
                       <span className="text-xs text-slate-400 flex items-center gap-1">
@@ -591,11 +512,6 @@ export default function SOSAll() {
                         <h3 className="text-base font-bold text-slate-900 group-hover:text-accent transition-colors truncate">
                           {item.contact_name || item.user_full_name || item.citizen_name || "Người dân ẩn danh"}
                         </h3>
-                        {sev && (
-                          <span className={`badge border text-[10px] ml-2 ${sev.bg}`}>
-                            {sev.label}
-                          </span>
-                        )}
                       </div>
 
                       {/* Phone */}
@@ -606,11 +522,15 @@ export default function SOSAll() {
                         </span>
                         {item.people_count && (
                           <span className="text-xs text-slate-500">
-                            · 👥 <strong>{item.people_count}</strong> người
+                            · <strong>{item.people_count}</strong> người
                           </span>
                         )}
                       </div>
                     </div>
+
+                    <p className="text-xs text-slate-500">
+                      {[eType.label, getSosOriginMeta(item).label, item.location_source === "BLE_OFFLINE" && "Ngoại tuyến (BLE)", `#${String(item.id || "").slice(0, 8).toUpperCase()}`].filter(Boolean).join(" · ")}
+                    </p>
 
                     {/* Address */}
                     <div className="text-xs text-slate-600 flex items-start gap-1.5">
@@ -627,8 +547,8 @@ export default function SOSAll() {
 
                     {/* Fake SOS Warning (chỉ hiển thị cho Admin & Cứu hộ khi Citizen >= 3 lần tin giả) */}
                     {item.fake_sos_warning && (
-                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-800 font-semibold flex items-start gap-2">
-                        <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-xs text-red-800 font-semibold flex items-start gap-2">
+                        <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                         <span>{item.fake_sos_warning}</span>
                       </div>
                     )}
@@ -641,7 +561,7 @@ export default function SOSAll() {
                       <span className={`font-semibold ${sStatus.text}`}>{sStatus.label}</span>
                     </div>
                     <span className="text-accent font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                      Chi tiết & Xác minh →
+                      Xem chi tiết
                     </span>
                   </div>
                 </div>
@@ -682,7 +602,7 @@ export default function SOSAll() {
           isOpen={Boolean(selectedSosId)}
           onClose={() => setSelectedSosId(null)}
           onUpdated={fetchData}
-          onViewed={markSeen}
+          onViewed={showAsSeen}
         />
       </div>
     </AdminLayout>

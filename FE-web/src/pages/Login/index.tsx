@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_BASE_URL, clearSession } from "../../services/api";
-import { ShieldCheck, Eye, EyeOff, Lock, User, AlertCircle } from "lucide-react";
+import { ShieldCheck, Eye, EyeOff, Lock, User, AlertCircle, LifeBuoy } from "lucide-react";
 
 export default function HomeLogin() {
   const [showPassword, setShowPassword] = useState(false);
@@ -78,10 +78,10 @@ export default function HomeLogin() {
           {/* Logo & Header */}
           <div className="text-center space-y-2">
             <div className="w-12 h-12 bg-brand rounded-btn flex items-center justify-center mx-auto shadow-xs">
-              <span className="text-white text-2xl font-bold">🆘</span>
+              <LifeBuoy size={26} className="text-white" aria-hidden="true" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-slate-900 tracking-tight">CỨU NẠN KHẨN CẤP</h1>
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight">Cứu nạn khẩn cấp</h1>
               <p className="text-xs text-slate-500 font-medium">Hệ Thống Chỉ Huy & Điều Phối Cứu Hộ 24/7</p>
             </div>
           </div>

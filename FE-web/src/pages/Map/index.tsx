@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
+import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import { useZoneRealtime } from "../../hooks/useZoneRealtime";
 import { useRescueRealtime } from "../../hooks/useRescueRealtime";
 import { useRescuerRealtime } from "../../hooks/useRescuerRealtime";
@@ -25,21 +26,28 @@ import L from "leaflet";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
 import { api } from "../../services/api";
+import { toast } from "../../utils/feedback";
+import {
+  EMERGENCY_TYPE,
+  HAZARD_ICON,
+  HAZARD_STATUS,
+  SEVERITY,
+  SOS_VERIFICATION,
+  TEAM,
+  ZONE,
+  getSosVerification,
+  getZoneSymbol,
+} from "../../constants/symbols";
+import { createSosDivIcon, createZonePinIcon } from "../../utils/mapIcons";
+import { ClusterMarker } from "../../components/MapCluster";
+import { layoutPoints, type MapPoint } from "../../utils/mapLayout";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
 import { getSosOriginMeta } from "../../utils/sosSource";
 
-const EMERGENCY_TYPE_LABELS: Record<string, string> = {
-  RESCUE: "Cứu người",
-  MEDICAL: "Y tế",
-  FOOD: "Thực phẩm",
-  FIRE: "Hỏa hoạn",
-  OTHER: "Khác",
-};
-
 const getEmergencyTypeLabel = (type?: string | null) => {
   if (!type) return "Yêu cầu Cứu nạn SOS";
-  return EMERGENCY_TYPE_LABELS[type.toUpperCase()] || type;
+  return EMERGENCY_TYPE[type.toUpperCase()]?.label || type;
 };
 import {
   Phone,
@@ -79,19 +87,19 @@ const MAP_TILES: Record<
   { label: string; url: string; subdomains?: string[]; attribution: string }
 > = {
   streets: {
-    label: "🗺️ Đường phố",
+    label: "Đường phố",
     url: "https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
     subdomains: ["mt0", "mt1", "mt2", "mt3"],
     attribution: '&copy; <a href="https://maps.google.com">Google Maps</a>',
   },
   satellite: {
-    label: "🛰️ Vệ tinh",
+    label: "Vệ tinh",
     url: "https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
     subdomains: ["mt0", "mt1", "mt2", "mt3"],
     attribution: '&copy; <a href="https://maps.google.com">Google Satellite</a>',
   },
   clean: {
-    label: "🏢 Nền sáng rõ",
+    label: "Nền sáng rõ",
     url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
     subdomains: ["a", "b", "c", "d"],
     attribution: '&copy; <a href="https://carto.com/">CARTO</a>',
@@ -135,152 +143,18 @@ function MapController({
 }
 
 // ============================================================================
-// THUẬT TOÁN TÁCH ĐIỂM TRÙNG / GẦN NHAU (SPIDERFY / RADIAL DE-COLLISION)
-// Giúp các icon SOS, Điểm ngập, Đội cứu hộ không bao giờ đè chồng lên nhau
-// ============================================================================
-interface PositionedPoint<T> {
-  item: T;
-  origCoords: [number, number];
-  displayCoords: [number, number];
-  isOffset: boolean;
-}
-
-function decollidePoints<T>(
-  items: { id: string; kind: string; coords: [number, number]; raw: T }[],
-  zoom: number
-): Map<string, PositionedPoint<T>> {
-  const result = new Map<string, PositionedPoint<T>>();
-  // Khoảng cách tối thiểu (độ vĩ/kinh) tùy theo mức zoom để 2 pin 28px không chạm nhau
-  const thresholdDeg =
-    zoom >= 17
-      ? 0.00014
-      : zoom === 16
-        ? 0.00026
-        : zoom === 15
-          ? 0.00048
-          : zoom === 14
-            ? 0.00085
-            : 0.0016;
-
-  const groups: { centerLat: number; centerLng: number; members: typeof items }[] = [];
-
-  items.forEach((pt) => {
-    let foundGroup = null;
-    for (const g of groups) {
-      const dLat = Math.abs(pt.coords[0] - g.centerLat);
-      const dLng = Math.abs(pt.coords[1] - g.centerLng);
-      if (Math.hypot(dLat, dLng) < thresholdDeg) {
-        foundGroup = g;
-        break;
-      }
-    }
-    if (foundGroup) {
-      foundGroup.members.push(pt);
-    } else {
-      groups.push({
-        centerLat: pt.coords[0],
-        centerLng: pt.coords[1],
-        members: [pt],
-      });
-    }
-  });
-
-  groups.forEach((g) => {
-    const count = g.members.length;
-    if (count === 1) {
-      const m = g.members[0];
-      result.set(`${m.kind}:${m.id}`, {
-        item: m.raw,
-        origCoords: m.coords,
-        displayCoords: m.coords,
-        isOffset: false,
-      });
-      return;
-    }
-
-    // Xếp thành vòng tròn đều xung quanh tâm để tách biệt hoàn toàn
-    const radius = thresholdDeg * (count <= 4 ? 0.72 : count <= 8 ? 0.95 : 1.25);
-    g.members.forEach((m, idx) => {
-      const angle = (2 * Math.PI * idx) / count - Math.PI / 2;
-      const latOffset = radius * Math.sin(angle);
-      const lngOffset = radius * Math.cos(angle);
-      result.set(`${m.kind}:${m.id}`, {
-        item: m.raw,
-        origCoords: m.coords,
-        displayCoords: [g.centerLat + latOffset, g.centerLng + lngOffset],
-        isOffset: true,
-      });
-    });
-  });
-
-  return result;
-}
-
-// ============================================================================
 // COMPACT ICONS (28px - Không dùng nhãn chữ dài cố định trên mặt bản đồ)
 // ============================================================================
 
-// 1. SOS Icon (Gọn 28px, không có nhãn phụ thò ra ngoài)
-const createSosDivIcon = (verificationStatus?: string) => {
-  let bg = "#DC2626"; // Đỏ: Chưa xác minh
-  let label = "SOS";
-  let isPulse = true;
-
-  if (verificationStatus === "CHECKING") {
-    bg = "#2563EB"; // Xanh dương: Đang gọi
-    label = "📞";
-  } else if (verificationStatus === "VERIFIED") {
-    bg = "#059669"; // Xanh lá: Đã xác minh
-    label = "✓";
-    isPulse = false;
-  }
-
-  return L.divIcon({
-    className: "custom-leaflet-div-icon",
-    html: `
-      <div style="position: relative; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;">
-        ${isPulse
-        ? `<span style="position: absolute; width: 100%; height: 100%; border-radius: 50%; background-color: ${bg}; opacity: 0.4;" class="animate-ping"></span>`
-        : ""
-      }
-        <div style="width: 24px; height: 24px; border-radius: 7px; transform: rotate(45deg); background-color: ${bg}; border: 2px solid #FFFFFF; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.35); cursor: pointer;">
-          <span style="transform: rotate(-45deg); color: #FFFFFF; font-size: 9px; font-weight: 900; line-height: 1;">${label}</span>
-        </div>
-      </div>
-    `,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    popupAnchor: [0, -14],
-  });
-};
-
-// 2. SOS Cluster Icon (Khi thu nhỏ bản đồ zoom <= 13, gom nhóm SOS gần nhau)
-const createSosClusterIcon = (count: number, hasUnverified: boolean) => {
-  const bg = hasUnverified ? "#DC2626" : "#059669";
-  return L.divIcon({
-    className: "custom-leaflet-div-icon",
-    html: `
-      <div style="position: relative; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
-        <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${bg}; border: 2.5px solid #FFFFFF; display: flex; align-items: center; justify-content: center; color: #FFFFFF; font-size: 11px; font-weight: 900; box-shadow: 0 3px 10px rgba(0,0,0,0.4); cursor: pointer;">
-          🆘${count}
-        </div>
-      </div>
-    `,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
-    popupAnchor: [0, -16],
-  });
-};
-
-// 3. Rescuer Icon (Gọn 28px)
+// 1. Rescuer Icon (Gọn 28px)
 const createRescuerDivIcon = (isOnDuty: boolean) => {
-  const bg = isOnDuty ? "#1D4ED8" : "#64748B";
+  const bg = isOnDuty ? TEAM.hex : TEAM.offDutyHex;
   return L.divIcon({
     className: "custom-leaflet-div-icon",
     html: `
       <div style="position: relative; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;">
         <div style="width: 26px; height: 26px; border-radius: 50%; background-color: ${bg}; border: 2px solid #FFFFFF; display: flex; align-items: center; justify-content: center; color: #FFFFFF; font-size: 13px; box-shadow: 0 2px 6px rgba(0,0,0,0.3); cursor: pointer;">
-          🚑
+          ${TEAM.icon}
         </div>
         ${isOnDuty
         ? '<span style="position: absolute; top: 0px; right: 0px; width: 8px; height: 8px; border-radius: 50%; background-color: #22C55E; border: 1.5px solid #FFFFFF;"></span>'
@@ -294,17 +168,9 @@ const createRescuerDivIcon = (isOnDuty: boolean) => {
   });
 };
 
-// 4. Citizen Field Report Icon (Tròn 28px chỉ chứa Icon sự cố — không dùng thanh chữ dài gây đè)
-const HAZARD_ICON_MAP: Record<string, string> = {
-  FLOOD: "🌊",
-  FALLEN_TREE: "🌲",
-  LANDSLIDE: "⛰️",
-  POWER_LINE: "⚡",
-  ROAD_BLOCKED: "🚧",
-};
-
+// 2. Citizen Field Report Icon (Tròn 28px chỉ chứa Icon sự cố — không dùng thanh chữ dài gây đè)
 const createFieldReportDivIcon = (rep: any) => {
-  const emoji = HAZARD_ICON_MAP[rep.hazard_type] || "⚠️";
+  const emoji = HAZARD_ICON[rep.hazard_type] || "⚠️";
   let bg = "#EA580C"; // PENDING cam
   let border = "#FFFFFF";
   if (rep.status === "VERIFIED") {
@@ -324,7 +190,7 @@ const createFieldReportDivIcon = (rep: any) => {
           ${emoji}
         </div>
         ${rep.is_verified && rep.status !== "CLEARED"
-        ? '<span style="position: absolute; bottom: -1px; right: -1px; width: 11px; height: 11px; border-radius: 50%; background-color: #DC2626; color: #FFF; font-size: 8px; font-weight: 900; display: flex; align-items: center; justify-content: center; border: 1.5px solid #FFF;">✓</span>'
+        ? '<span style="position: absolute; bottom: -1px; right: -1px; width: 11px; height: 11px; border-radius: 50%; background-color: #DC2626; color: #FFF; font-size: 8px; font-weight: 900; display: flex; align-items: center; justify-content: center; border: 1.5px solid #FFF;"></span>'
         : ""
       }
       </div>
@@ -335,12 +201,26 @@ const createFieldReportDivIcon = (rep: any) => {
   });
 };
 
-const SEVERITY_CONFIG: Record<string, { color: string; label: string; bg: string }> = {
-  CRITICAL: { color: "#DC2626", label: "Nguy cấp", bg: "bg-red-100 text-red-700" },
-  HIGH: { color: "#EA580C", label: "Mức cao", bg: "bg-orange-100 text-orange-700" },
-  MEDIUM: { color: "#D97706", label: "Trung bình", bg: "bg-amber-100 text-amber-700" },
-  LOW: { color: "#16A34A", label: "Mức thấp", bg: "bg-green-100 text-green-700" },
+const CLUSTER_LABELS: Record<string, string> = {
+  sos: "tín hiệu SOS",
+  zone: "vùng sự cố",
+  report: "báo cáo hiện trường",
+  rescuer: "đội cứu hộ",
 };
+const VERIFICATION_RANK = ["INCORRECT", "VERIFIED", "CHECKING", "UNVERIFIED"];
+const SEVERITY_RANK = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+const REPORT_RANK = ["CLEARED", "RECEDING", "PENDING", "VERIFIED"];
+
+const LegendDots = ({ items }: { items: { label: string; hex: string }[] }) => (
+  <div className="flex flex-wrap gap-x-3 gap-y-1">
+    {items.map((item) => (
+      <span key={item.label} className="flex items-center gap-1">
+        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.hex }} />
+        {item.label}
+      </span>
+    ))}
+  </div>
+);
 
 const ACTIVE_MISSION_STATUSES = new Set([
   "PENDING_ACCEPTANCE",
@@ -353,8 +233,9 @@ const ACTIVE_MISSION_STATUSES = new Set([
 export default function AdminMapPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tacticalOpen, setTacticalOpen] = useState(true);
-  const [showLegend, setShowLegend] = useState(true);
+  // Trên điện thoại bảng che hết bản đồ nên mặc định thu gọn
+  const [tacticalOpen, setTacticalOpen] = useState(() => window.innerWidth >= 768);
+  const [showLegend, setShowLegend] = useState(() => window.innerWidth >= 768);
   const [mapStyle, setMapStyle] = useState<"streets" | "satellite" | "clean">("streets");
   const [currentZoom, setCurrentZoom] = useState<number>(12);
 
@@ -409,6 +290,36 @@ export default function AdminMapPage() {
     }
   };
 
+  // State setters are stable, so the sources never change.
+  const sources = useMemo(() => ({
+    zones: {
+      label: "vùng",
+      request: api.zones.getAll,
+      apply: (rows: any[]) => setZones(rows.filter((z: any) => z.status !== "RESOLVED")),
+    },
+    rescuers: {
+      label: "đội cứu hộ",
+      request: api.rescuers.getAll,
+      apply: (rows: any[]) => setRescuers(rows.filter((team: any) => team.is_active)),
+    },
+    sos: {
+      label: "SOS",
+      request: api.sos.getAll,
+      apply: (rows: any[]) =>
+        setSosSignals(rows.filter((s: any) => s.status !== "RESOLVED" && s.status !== "CANCELLED")),
+    },
+    missions: {
+      label: "nhiệm vụ",
+      request: api.missions.getAll,
+      apply: (rows: any[]) => setMissions(rows),
+    },
+    fieldReports: {
+      label: "báo cáo hiện trường",
+      request: api.fieldReports.getAll,
+      apply: (rows: any[]) => setFieldReports(rows),
+    },
+  }), []);
+
   // Fetch map data (all sources on initial load/refresh, or only changed sources on realtime events)
   const fetchData = useCallback(
     async (keys: Array<"zones" | "rescuers" | "sos" | "missions" | "fieldReports"> = ["zones", "rescuers", "sos", "missions", "fieldReports"]) => {
@@ -419,34 +330,6 @@ export default function AdminMapPage() {
       requestInFlight.current = true;
       if (!hasLoadedOnce.current) setLoading(true);
       try {
-        const sources = {
-          zones: {
-            label: "vùng",
-            request: () => api.zones.getAll(),
-            apply: (rows: any[]) => setZones(rows.filter((z: any) => z.status !== "RESOLVED")),
-          },
-          rescuers: {
-            label: "đội cứu hộ",
-            request: () => api.rescuers.getAll(),
-            apply: (rows: any[]) => setRescuers(rows.filter((team: any) => team.is_active)),
-          },
-          sos: {
-            label: "SOS",
-            request: () => api.sos.getAll(),
-            apply: (rows: any[]) =>
-              setSosSignals(rows.filter((s: any) => s.status !== "RESOLVED" && s.status !== "CANCELLED")),
-          },
-          missions: {
-            label: "nhiệm vụ",
-            request: () => api.missions.getAll(),
-            apply: (rows: any[]) => setMissions(rows),
-          },
-          fieldReports: {
-            label: "báo cáo hiện trường",
-            request: () => api.fieldReports.getAll(),
-            apply: (rows: any[]) => setFieldReports(rows),
-          },
-        };
         const failures = new Map<string, string>();
         let anyUpdated = false;
 
@@ -488,16 +371,23 @@ export default function AdminMapPage() {
         }
       }
     },
-    []
+    [sources]
   );
 
   useEffect(() => {
     mounted.current = true;
+    const cached = Object.values(sources).map((source) => ({ source, data: source.request.peek() }));
+    if (cached.every(({ data }) => data)) {
+      cached.forEach(({ source, data }) => source.apply(data.results || []));
+      hasLoadedOnce.current = true;
+    }
     void fetchData();
     return () => {
       mounted.current = false;
     };
-  }, [fetchData]);
+  }, [fetchData, sources]);
+
+  useAutoRefresh(() => fetchData());
 
   useSosRealtime(() => {
     void fetchData(["sos"]);
@@ -657,101 +547,70 @@ export default function AdminMapPage() {
   // ==========================================================================
   // GOM CỤM SOS KHI THU NHỎ (ZOOM <= 13) & TÁCH ĐIỂM TRÙNG KHI PHÓNG TO
   // ==========================================================================
-  const { sosClusters, decollidedMap } = useMemo(() => {
-    // 1. Nếu đang thu nhỏ (zoom <= 13): gom các SOS nằm gần nhau (< 600m ~ 0.0055 độ) thành 1 Cluster
-    const clusters: {
-      id: string;
-      coords: [number, number];
-      members: any[];
-      hasUnverified: boolean;
-    }[] = [];
-
-    if (currentZoom <= 13 && showSos) {
-      filteredSos.forEach((s) => {
-        const c = getSosCoords(s);
-        if (!c) return;
-        let targetCluster = null;
-        for (const cl of clusters) {
-          if (Math.hypot(c[0] - cl.coords[0], c[1] - cl.coords[1]) < 0.006) {
-            targetCluster = cl;
-            break;
-          }
-        }
-        const isUnv = s.verification_status !== "VERIFIED";
-        if (targetCluster) {
-          targetCluster.members.push(s);
-          if (isUnv) targetCluster.hasUnverified = true;
-        } else {
-          clusters.push({
-            id: `cluster-${s.id}`,
-            coords: c,
-            members: [s],
-            hasUnverified: isUnv,
-          });
-        }
-      });
-    }
-
-    // 2. Gom tất cả các điểm đơn lẻ đang hiển thị để chạy thuật toán tách điểm trùng (Spiderfy)
-    const allVisiblePoints: {
-      id: string;
-      kind: string;
-      coords: [number, number];
-      raw: any;
-    }[] = [];
+  const { clusters, decollidedMap } = useMemo(() => {
+    const points: MapPoint[] = [];
+    const add = (coords: [number, number] | null, point: Omit<MapPoint, "lat" | "lng">) => {
+      if (coords) points.push({ ...point, lat: coords[0], lng: coords[1] });
+    };
 
     if (showSos) {
-      if (currentZoom <= 13) {
-        clusters.forEach((cl) => {
-          if (cl.members.length === 1) {
-            allVisiblePoints.push({
-              id: String(cl.members[0].id),
-              kind: "sos",
-              coords: cl.coords,
-              raw: cl.members[0],
-            });
-          } else {
-            allVisiblePoints.push({
-              id: cl.id,
-              kind: "cluster",
-              coords: cl.coords,
-              raw: cl,
-            });
-          }
+      filteredSos.forEach((s) => {
+        const status = s.verification_status || "UNVERIFIED";
+        add(getSosCoords(s), {
+          id: String(s.id), kind: "sos", icon: "🆘",
+          color: getSosVerification(status).hex, rank: VERIFICATION_RANK.indexOf(status),
         });
-      } else {
-        filteredSos.forEach((s) => {
-          const c = getSosCoords(s);
-          if (c) allVisiblePoints.push({ id: String(s.id), kind: "sos", coords: c, raw: s });
-        });
-      }
+      });
     }
-
+    if (showZones) {
+      filteredZones.forEach((z) =>
+        add(getZoneCoords(z), {
+          id: String(z.id), kind: "zone", icon: ZONE.icon,
+          color: getZoneSymbol(z, false).hex, rank: SEVERITY_RANK.indexOf(z.severity), anchored: true,
+        })
+      );
+    }
     if (showFieldReports) {
       filteredFieldReports.forEach((rep) => {
-        const c = getReportCoords(rep);
-        if (c)
-          allVisiblePoints.push({ id: String(rep.id), kind: "report", coords: c, raw: rep });
+        const color = rep.status === "CLEARED" ? "#16A34A"
+          : rep.status === "RECEDING" ? "#D97706"
+          : rep.status === "VERIFIED" ? "#DC2626" : "#EA580C";
+        add(getReportCoords(rep), {
+          id: String(rep.id), kind: "report", icon: HAZARD_ICON[rep.hazard_type] || "⚠️",
+          color, rank: REPORT_RANK.indexOf(rep.status),
+        });
       });
     }
-
     if (showRescuers) {
       rescuers.forEach((r) => {
-        const c = getRescuerCoords(r);
-        if (c)
-          allVisiblePoints.push({ id: String(r.id), kind: "rescuer", coords: c, raw: r });
+        const onDuty = Boolean(r.rescuer_profile?.is_on_duty);
+        add(getRescuerCoords(r), {
+          id: String(r.id), kind: "rescuer", icon: TEAM.icon,
+          color: onDuty ? TEAM.hex : TEAM.offDutyHex, rank: onDuty ? 1 : 0,
+        });
       });
     }
 
-    const posMap = decollidePoints(allVisiblePoints, currentZoom);
-    return { sosClusters: clusters, decollidedMap: posMap };
+    const placed = layoutPoints(points, currentZoom);
+    return {
+      clusters: placed.filter((p) => p.members.length > 1),
+      decollidedMap: new Map(
+        placed.filter((p) => p.members.length === 1).map((p) => [p.key, {
+          origCoords: [p.origLat, p.origLng] as [number, number],
+          displayCoords: [p.lat, p.lng] as [number, number],
+          isOffset: p.isOffset,
+        }])
+      ),
+    };
   }, [
     currentZoom,
     showSos,
     showFieldReports,
     showRescuers,
+    showZones,
     filteredSos,
     filteredFieldReports,
+    filteredZones,
     rescuers,
   ]);
 
@@ -773,11 +632,11 @@ export default function AdminMapPage() {
         setTargetCenter([lat, lon]);
         setTargetZoom(14);
       } else {
-        alert("Không tìm thấy địa điểm này. Vui lòng thử từ khóa khác!");
+        toast.info("Không tìm thấy địa điểm này. Vui lòng thử từ khóa khác!");
       }
     } catch (err) {
       console.error("Lỗi tìm kiếm:", err);
-      alert("Lỗi kết nối dịch vụ tìm kiếm.");
+      toast.error("Lỗi kết nối dịch vụ tìm kiếm.");
     } finally {
       setSearchLoading(false);
     }
@@ -818,7 +677,7 @@ export default function AdminMapPage() {
       setTargetCenter(coords);
       setTargetZoom(17);
     } else {
-      alert("Tín hiệu này chưa có tọa độ hợp lệ.");
+      toast.info("Tín hiệu này chưa có tọa độ hợp lệ.");
     }
   };
 
@@ -828,7 +687,7 @@ export default function AdminMapPage() {
       setTargetCenter(coords);
       setTargetZoom(16);
     } else {
-      alert("Đội cứu hộ này chưa cập nhật định vị GPS.");
+      toast.info("Đội cứu hộ này chưa cập nhật định vị GPS.");
     }
   };
 
@@ -838,7 +697,7 @@ export default function AdminMapPage() {
       setTargetCenter(coords);
       setTargetZoom(15);
     } else {
-      alert("Vùng này chưa có tọa độ hợp lệ.");
+      toast.info("Vùng này chưa có tọa độ hợp lệ.");
     }
   };
 
@@ -894,12 +753,12 @@ export default function AdminMapPage() {
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg border border-red-200 font-semibold shrink-0 transition cursor-pointer"
           >
-            <Radio className="w-3.5 h-3.5 animate-pulse text-red-600" />
+            <Radio className="w-3.5 h-3.5 text-red-600" />
             <span>
               SOS cần xử lý: <b>{sosSignals.length}</b>
             </span>
             {unverifiedSosCount > 0 && (
-              <span className="bg-red-600 text-white px-1.5 py-0.2 rounded-full text-[10px] font-bold">
+              <span className="bg-red-600 text-white px-1.5 py-0.2 rounded-full text-xs font-bold">
                 {unverifiedSosCount} chưa xác minh
               </span>
             )}
@@ -917,7 +776,7 @@ export default function AdminMapPage() {
               Điểm ngập / Sự cố đường: <b>{activeFieldReportsCount}</b>
             </span>
             {verifiedFieldReportsCount > 0 && (
-              <span className="bg-orange-600 text-white px-1.5 py-0.2 rounded-full text-[10px] font-bold">
+              <span className="bg-orange-600 text-white px-1.5 py-0.2 rounded-full text-xs font-bold">
                 {verifiedFieldReportsCount} đã xác thực
               </span>
             )}
@@ -957,7 +816,7 @@ export default function AdminMapPage() {
               <button
                 key={st}
                 onClick={() => setMapStyle(st)}
-                className={`px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${mapStyle === st
+                className={`px-2 py-1 rounded-md text-xs font-bold transition cursor-pointer ${mapStyle === st
                   ? "bg-white text-slate-900 shadow-2xs"
                   : "text-slate-600 hover:text-slate-900"
                   }`}
@@ -1057,13 +916,13 @@ export default function AdminMapPage() {
               </form>
 
               <div className="bg-white/95 backdrop-blur-md rounded-xl shadow-md border border-slate-200 p-2 flex flex-wrap items-center gap-1.5 text-xs pointer-events-auto">
-                <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1 pl-1 mr-1">
+                <span className="text-xs font-bold text-slate-500 flex items-center gap-1 pl-1 mr-1">
                   <Layers className="w-3 h-3 text-slate-600" /> Lớp:
                 </span>
 
                 <button
                   onClick={() => setShowZones(!showZones)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer ${showZones
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${showZones
                     ? "bg-amber-100 border-amber-300 text-amber-900"
                     : "bg-slate-100 border-slate-200 text-slate-400"
                     }`}
@@ -1074,7 +933,7 @@ export default function AdminMapPage() {
 
                 <button
                   onClick={() => setShowSos(!showSos)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer ${showSos
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${showSos
                     ? "bg-red-100 border-red-300 text-red-800"
                     : "bg-slate-100 border-slate-200 text-slate-400"
                     }`}
@@ -1085,7 +944,7 @@ export default function AdminMapPage() {
 
                 <button
                   onClick={() => setShowFieldReports(!showFieldReports)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer ${showFieldReports
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${showFieldReports
                     ? "bg-orange-100 border-orange-300 text-orange-900"
                     : "bg-slate-100 border-slate-200 text-slate-400"
                     }`}
@@ -1096,12 +955,12 @@ export default function AdminMapPage() {
 
                 <button
                   onClick={() => setShowRescuers(!showRescuers)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer ${showRescuers
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${showRescuers
                     ? "bg-blue-100 border-blue-300 text-blue-800"
                     : "bg-slate-100 border-slate-200 text-slate-400"
                     }`}
                 >
-                  <span>🚑</span>
+                  <span>{TEAM.icon}</span>
                   <span>Đội cứu hộ ({rescuers.length})</span>
                 </button>
               </div>
@@ -1111,12 +970,12 @@ export default function AdminMapPage() {
             {showLegend && (
               <div
                 onMouseDown={(e) => e.stopPropagation()}
-                className="absolute bottom-11 left-3 z-[450] bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-lg border border-slate-200 text-[11px] text-slate-700 w-64 space-y-2 pointer-events-auto"
+                className="absolute bottom-11 left-3 z-[450] bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-lg border border-slate-200 text-xs text-slate-700 w-64 space-y-2 pointer-events-auto"
               >
                 <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                  <span className="font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1">
+                  <span className="font-bold text-slate-900 flex items-center gap-1">
                     <MapIcon className="w-3.5 h-3.5 text-blue-600" />
-                    Chú thích ký hiệu (Tự tách điểm)
+                    Chú thích ký hiệu
                   </span>
                   <button
                     onClick={() => setShowLegend(false)}
@@ -1127,27 +986,48 @@ export default function AdminMapPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-md bg-red-600 text-white flex items-center justify-center text-[9px] font-black shrink-0">
-                      SOS
+                  <div className="font-bold text-slate-900">Điểm SOS của người dân</div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                    {[SOS_VERIFICATION.UNVERIFIED, SOS_VERIFICATION.CHECKING, SOS_VERIFICATION.VERIFIED].map((v) => (
+                      <span key={v.label} className="flex items-center gap-1.5">
+                        <span
+                          className="w-3.5 h-3.5 rounded rotate-45 flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: v.hex }}
+                        >
+                          <span className="-rotate-45 text-white text-[5px] font-bold leading-none">{v.glyph}</span>
+                        </span>
+                        {v.label}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="font-bold text-slate-900 pt-1">{ZONE.icon} Vùng sự cố (màu theo mức độ)</div>
+                  <LegendDots items={Object.values(SEVERITY)} />
+                  <div className="flex items-center gap-3">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full border-2 border-slate-600 shrink-0" /> Chưa có đội
                     </span>
-                    <span>Điểm SOS (Đỏ: Chờ • Xanh lá: Đã xác minh)</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full border-2 border-dashed border-slate-600 shrink-0" /> Đã có đội
+                    </span>
+                  </div>
+
+                  <div className="font-bold text-slate-900 pt-1">Báo cáo hiện trường</div>
+                  <div>🌊 Ngập • 🌲 Cây đổ • ⛰️ Sạt lở • ⚡ Điện • 🚧 Chặn đường</div>
+                  <LegendDots items={HAZARD_STATUS} />
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <span
+                      className="w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0"
+                      style={{ backgroundColor: TEAM.hex }}
+                    >
+                      {TEAM.icon}
+                    </span>
+                    <span>Đội cứu hộ (chấm xanh: trực chiến, nền xám: nghỉ)</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center text-[11px] shrink-0">
-                      🌊
-                    </span>
-                    <span>Điểm ngập / Cây đổ / Sạt lở (Có ✓ là đã xác thực)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-blue-700 text-white flex items-center justify-center text-[11px] shrink-0">
-                      🚑
-                    </span>
-                    <span>Đội cứu hộ (Chấm xanh: Đang trực chiến)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full border-2 border-red-600 bg-red-500/15 shrink-0" />
-                    <span>Vùng sự cố (Viền liền: Chưa có đội • Viền Đứt: Đã cử đội)</span>
+                    <span className="px-1.5 rounded-full border-2 border-red-600 bg-white font-bold shrink-0">{ZONE.icon} 3</span>
+                    <span>Cụm 3 điểm cùng loại, bấm để phóng to</span>
                   </div>
                 </div>
               </div>
@@ -1156,7 +1036,7 @@ export default function AdminMapPage() {
             {/* Map Status Timestamp */}
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              className="absolute bottom-3 left-3 z-[450] bg-white/90 backdrop-blur-xs px-2.5 py-1 rounded-lg shadow-sm border border-slate-200 text-[11px] text-slate-500 flex items-center gap-1.5 pointer-events-none"
+              className="absolute bottom-3 left-3 z-[450] bg-white/90 backdrop-blur-xs px-2.5 py-1 rounded-lg shadow-sm border border-slate-200 text-xs text-slate-500 flex items-center gap-1.5 pointer-events-none"
             >
               <Clock className="w-3 h-3 text-slate-400" />
               <span>
@@ -1173,67 +1053,53 @@ export default function AdminMapPage() {
               maxZoom={20}
             />
 
-            {/* 1. Lớp Vùng sự cố (CHỈ VẼ VÒNG TRÒN MỜ — không đặt nhãn cứng ở tâm để không đè lên các điểm SOS bên trong) */}
+            {/* 1. Lớp Vùng sự cố (vòng tròn mờ + ghim tâm, ghim được tách khỏi các điểm trùng) */}
             {showZones &&
               filteredZones.map((zone) => {
                 const coords = getZoneCoords(zone);
                 if (!coords) return null;
-                const cfg = SEVERITY_CONFIG[zone.severity] || SEVERITY_CONFIG.MEDIUM;
+                const cfg = SEVERITY[zone.severity] || SEVERITY.MEDIUM;
                 const hasTeam = activeMissionZoneIds.has(String(zone.id));
-                const strokeColor =
-                  zone.status === "RESOLVED"
-                    ? "#16A34A"
-                    : hasTeam
-                      ? "#D97706"
-                      : cfg.color;
+                const symbol = getZoneSymbol(zone, hasTeam);
+                const strokeColor = symbol.hex;
                 const radius = Number(zone.radius_meters || zone.radius) || 300;
 
-                return (
-                  <Circle
-                    key={`zone-${zone.id}`}
-                    center={coords}
-                    radius={radius}
-                    pathOptions={{
-                      color: strokeColor,
-                      fillColor: strokeColor,
-                      fillOpacity: currentZoom >= 15 ? 0.07 : 0.12,
-                      weight: hasTeam ? 2 : 2.5,
-                      dashArray: hasTeam ? "8, 6" : undefined,
-                    }}
-                  >
+                const pin = decollidedMap.get(`zone:${zone.id}`);
+                const zoneInfo = (
+                  <>
                     <Tooltip sticky direction="top">
                       <div className="text-xs font-bold">
-                        🎯 {zone.name} ({zone.sos_count || 0} SOS) —{" "}
-                        {hasTeam ? "Đã cử đội" : "Chưa có đội"}
+                        {symbol.icon} {zone.name} ({zone.sos_count || 0} SOS) —{" "}
+                        {hasTeam ? "Đã có đội" : "Chưa có đội"}
                       </div>
                     </Tooltip>
 
                     <Popup>
                       <div className="p-1 min-w-[230px]">
                         <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${cfg.bg}`}>
+                          <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${cfg.badge}`}>
                             {cfg.label}
                           </span>
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${hasTeam
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-red-100 text-red-700"
+                            className={`text-xs font-bold px-2 py-0.5 rounded-full ${hasTeam
+                              ? "bg-blue-100 text-blue-800"
+                              : "bg-slate-100 text-slate-700"
                               }`}
                           >
-                            {hasTeam ? "🚑 Đã cử đội cứu hộ" : "🔴 Chưa có đội"}
+                            {hasTeam ? `${TEAM.icon} Đã có đội` : "Chưa có đội"}
                           </span>
                         </div>
 
                         <h3 className="font-bold text-sm text-slate-900 mb-1">{zone.name}</h3>
                         <div className="space-y-1 text-xs text-slate-600 border-t border-slate-100 pt-1.5 mb-3">
                           <p>
-                            👥 Nạn nhân ước tính: <b>{zone.people_affected || 0} người</b>
+                            Nạn nhân ước tính: <b>{zone.people_affected || 0} người</b>
                           </p>
                           <p>
-                            🆘 Số tin SOS trong vùng: <b>{zone.sos_count || 0}</b>
+                            Số tin SOS trong vùng: <b>{zone.sos_count || 0}</b>
                           </p>
                           <p>
-                            🚑 Đội cứu hộ: <b>{missionCountByZone[String(zone.id)] || 0}/{zone.rescuers_needed || 0}</b>
+                            {TEAM.icon} Đội cứu hộ: <b>{missionCountByZone[String(zone.id)] || 0}/{zone.rescuers_needed || 0}</b>
                           </p>
                         </div>
 
@@ -1246,7 +1112,33 @@ export default function AdminMapPage() {
                         </button>
                       </div>
                     </Popup>
-                  </Circle>
+                  </>
+                );
+
+                return (
+                  <React.Fragment key={`zone-${zone.id}`}>
+                    <Circle
+                      center={coords}
+                      radius={radius}
+                      pathOptions={{
+                        color: strokeColor,
+                        fillColor: strokeColor,
+                        fillOpacity: currentZoom >= 15 ? 0.07 : 0.12,
+                        weight: hasTeam ? 2 : 2.5,
+                        dashArray: symbol.dash,
+                      }}
+                    >
+                      {zoneInfo}
+                    </Circle>
+                    {pin && (
+                      <Marker
+                        position={pin.displayCoords}
+                        icon={createZonePinIcon(symbol.hex, symbol.icon)}
+                      >
+                        {zoneInfo}
+                      </Marker>
+                    )}
+                  </React.Fragment>
                 );
               })}
 
@@ -1308,7 +1200,7 @@ export default function AdminMapPage() {
                     >
                       <Tooltip sticky direction="top">
                         <span className="font-bold text-xs">
-                          🛣️ Đoạn đường sự cố (~{rep.segment_length_m || 150}m):{" "}
+                          Đoạn đường sự cố (~{rep.segment_length_m || 150}m):{" "}
                           {rep.hazard_display || rep.hazard_type}
                           {rep.water_level_cm > 0 ? ` (${rep.water_level_cm}cm)` : ""}
                         </span>
@@ -1331,7 +1223,7 @@ export default function AdminMapPage() {
                     <Marker position={displayCoords} icon={icon}>
                       <Tooltip direction="top" offset={[0, -14]}>
                         <span className="font-bold text-xs">
-                          {HAZARD_ICON_MAP[rep.hazard_type] || "⚠️"}{" "}
+                          {HAZARD_ICON[rep.hazard_type] || "⚠️"}{" "}
                           {rep.hazard_display || rep.hazard_type}
                           {rep.water_level_cm > 0 ? ` (${rep.water_level_cm}cm)` : ""} —{" "}
                           {isCleared
@@ -1348,7 +1240,7 @@ export default function AdminMapPage() {
                         <div className="p-1 min-w-[250px] max-w-[290px]">
                           <div className="flex items-center justify-between gap-1 mb-1.5">
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isCleared
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${isCleared
                                 ? "bg-emerald-100 text-emerald-700"
                                 : isReceding
                                   ? "bg-amber-100 text-amber-800"
@@ -1358,49 +1250,49 @@ export default function AdminMapPage() {
                                 }`}
                             >
                               {isCleared
-                                ? "✅ Đường đã thông"
+                                ? "Đường đã thông"
                                 : isReceding
-                                  ? "🌊 Nước đang rút (Còn ngập)"
+                                  ? "Nước đang rút (Còn ngập)"
                                   : isVer
-                                    ? `✓ Đã xác thực (+${rep.report_count})`
-                                    : "⏳ Chờ xác thực"}
+                                    ? `Đã xác thực (+${rep.report_count})`
+                                    : "Chờ xác thực"}
                             </span>
 
                             {rep.incident_wave > 1 && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">
+                              <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                                 Đợt #{rep.incident_wave}
                               </span>
                             )}
                           </div>
 
                           <h4 className="font-bold text-slate-900 text-sm">
-                            {HAZARD_ICON_MAP[rep.hazard_type] || "⚠️"}{" "}
+                            {HAZARD_ICON[rep.hazard_type] || "⚠️"}{" "}
                             {rep.hazard_display || rep.hazard_type}
                             {rep.water_level_cm > 0 ? ` — Ngập ${rep.water_level_cm}cm` : ""}
                           </h4>
 
                           <div className="mt-1 space-y-1 text-xs text-slate-600">
                             <p>
-                              📍 <b>{rep.address || "Tọa độ GPS thực địa"}</b>
+                              <b>{rep.address || "Tọa độ GPS thực địa"}</b>
                             </p>
                             <p>
-                              👤 Người báo: <b>{rep.reporter_name || "Người dân"}</b>
+                              Người báo: <b>{rep.reporter_name || "Người dân"}</b>
                             </p>
                             {rep.description && (
                               <p className="text-slate-500 line-clamp-2 bg-slate-50 p-1.5 rounded border border-slate-100">
-                                📝 {rep.description}
+                                {rep.description}
                               </p>
                             )}
                             {rep.vote_summary && (
-                              <div className="flex items-center gap-2 pt-1 text-[11px] font-semibold">
+                              <div className="flex items-center gap-2 pt-1 text-xs font-semibold">
                                 <span className="text-red-600">
-                                  🔴 Nguy hiểm: {rep.vote_summary.confirm_count}
+                                  Nguy hiểm: {rep.vote_summary.confirm_count}
                                 </span>
                                 <span className="text-amber-600">
-                                  🟡 Đang rút: {rep.vote_summary.receding_count || 0}
+                                  Đang rút: {rep.vote_summary.receding_count || 0}
                                 </span>
                                 <span className="text-emerald-600">
-                                  🟢 Đã thông: {rep.vote_summary.cleared_count}
+                                  Đã thông: {rep.vote_summary.cleared_count}
                                 </span>
                               </div>
                             )}
@@ -1422,35 +1314,10 @@ export default function AdminMapPage() {
                 );
               })}
 
-            {/* 3A. Lớp Cụm SOS khi thu nhỏ bản đồ (Zoom <= 13) */}
-            {showSos &&
-              currentZoom <= 13 &&
-              sosClusters.map((cl) => {
-                if (cl.members.length <= 1) return null;
-                const pos = decollidedMap.get(`cluster:${cl.id}`);
-                const coords = pos ? pos.displayCoords : cl.coords;
-                const icon = createSosClusterIcon(cl.members.length, cl.hasUnverified);
-
-                return (
-                  <Marker
-                    key={cl.id}
-                    position={coords}
-                    icon={icon}
-                    eventHandlers={{
-                      click: () => {
-                        setTargetCenter(cl.coords);
-                        setTargetZoom(15);
-                      },
-                    }}
-                  >
-                    <Tooltip direction="top" offset={[0, -16]}>
-                      <span className="font-bold text-xs">
-                        🆘 Cụm {cl.members.length} tín hiệu SOS — Bấm để phóng to tách điểm
-                      </span>
-                    </Tooltip>
-                  </Marker>
-                );
-              })}
+            {/* 3A. Các cụm ký hiệu cùng loại khi thu nhỏ bản đồ */}
+            {clusters.map((point) => (
+              <ClusterMarker key={point.key} point={point} label={CLUSTER_LABELS[point.kind]} />
+            ))}
 
             {/* 3B. Lớp Tín hiệu SOS đơn lẻ (Tự động tách vòng tròn khi trùng tọa độ) */}
             {showSos &&
@@ -1477,7 +1344,7 @@ export default function AdminMapPage() {
                     <Marker position={displayCoords} icon={icon}>
                       <Tooltip direction="top" offset={[0, -14]}>
                         <span className="font-bold text-xs">
-                          🆘 {sos.contact_name || sos.citizen_name || "Người dân"} (
+                          {sos.contact_name || sos.citizen_name || "Người dân"} (
                           {sos.people_count || 1} người)
                         </span>
                       </Tooltip>
@@ -1486,21 +1353,12 @@ export default function AdminMapPage() {
                         <div className="p-1 min-w-[250px] max-w-[280px]">
                           <div className="flex items-center justify-between gap-1 mb-1.5">
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${sos.verification_status === "VERIFIED"
-                                ? "bg-green-100 text-green-700"
-                                : sos.verification_status === "CHECKING"
-                                  ? "bg-blue-100 text-blue-700"
-                                  : "bg-amber-100 text-amber-700"
-                                }`}
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full border ${getSosVerification(sos.verification_status).badge}`}
                             >
-                              {sos.verification_status === "VERIFIED"
-                                ? "✅ Đã xác minh"
-                                : sos.verification_status === "CHECKING"
-                                  ? "📞 Đang kiểm tra"
-                                  : "⚠️ Chưa xác minh"}
+                              {getSosVerification(sos.verification_status).label}
                             </span>
 
-                            <span className="text-[10px] text-slate-400">
+                            <span className="text-xs text-slate-400">
                               {new Date(sos.sent_at || sos.created_at).toLocaleTimeString(
                                 "vi-VN",
                                 {
@@ -1517,14 +1375,14 @@ export default function AdminMapPage() {
                               {(() => {
                                 const origin = getSosOriginMeta(sos);
                                 return (
-                                  <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${origin.badgeClass}`}>
+                                  <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-bold ${origin.badgeClass}`}>
                                     {origin.shortLabel}
                                   </span>
                                 );
                               })()}
                               {sos.location_source === 'BLE_OFFLINE' && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black bg-cyan-100 text-cyan-800 border border-cyan-300">
-                                  📡 BLE OFFLINE
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
+                                  BLE OFFLINE
                                 </span>
                               )}
                             </div>
@@ -1532,13 +1390,13 @@ export default function AdminMapPage() {
 
                           <div className="mt-1 space-y-1 text-xs text-slate-600">
                             <p>
-                              👤 Người gửi:{" "}
+                              Người gửi:{" "}
                               <b>{sos.contact_name || sos.citizen_name || "Ẩn danh"}</b> (
                               {sos.people_count || 1} người)
                             </p>
                             {sos.address && (
-                              <p className="text-[11px] text-slate-500 line-clamp-2">
-                                📍 {sos.address}
+                              <p className="text-xs text-slate-500 line-clamp-2">
+                                {sos.address}
                               </p>
                             )}
                             <p className="flex items-center gap-1 text-blue-600 font-semibold">
@@ -1551,11 +1409,11 @@ export default function AdminMapPage() {
                               </a>
                             </p>
                             <p className="text-slate-500 line-clamp-2">
-                              📝 {sos.description || sos.note || "Không có mô tả chi tiết"}
+                              {sos.description || sos.note || "Không có mô tả chi tiết"}
                             </p>
                             {sos.fake_sos_warning && (
-                              <p className="p-1.5 rounded bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-800">
-                                ⚠️ {sos.fake_sos_warning}
+                              <p className="p-1.5 rounded bg-red-50 border border-red-300 text-xs font-bold text-red-800">
+                                {sos.fake_sos_warning}
                               </p>
                             )}
                           </div>
@@ -1615,21 +1473,21 @@ export default function AdminMapPage() {
                     <Marker position={displayCoords} icon={icon}>
                       <Tooltip direction="top" offset={[0, -14]}>
                         <span className="font-bold text-xs">
-                          🚑 {team.rescuer_profile?.unit_name || team.full_name}
+                          {TEAM.icon} {team.rescuer_profile?.unit_name || team.full_name}
                         </span>
                       </Tooltip>
                       <Popup>
                         <div className="p-1 min-w-[210px]">
                           <div className="flex items-center justify-between mb-1">
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isOnDuty
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${isOnDuty
                                 ? "bg-green-100 text-green-700"
                                 : "bg-slate-100 text-slate-500"
                                 }`}
                             >
-                              {isOnDuty ? "🟢 Đang trực chiến" : "⚪ Nghỉ ca"}
+                              {isOnDuty ? "Đang trực chiến" : "Nghỉ ca"}
                             </span>
-                            <span className="text-[10px] text-blue-700 font-bold">
+                            <span className="text-xs text-blue-700 font-bold">
                               {team.rescuer_profile?.specialty || "Cứu hộ"}
                             </span>
                           </div>
@@ -1651,8 +1509,8 @@ export default function AdminMapPage() {
                                 {team.phone || "Chưa có SĐT"}
                               </a>
                             </p>
-                            <p className="text-slate-400 text-[11px]">
-                              📍 GPS: {origCoords[0].toFixed(4)}, {origCoords[1].toFixed(4)}
+                            <p className="text-slate-400 text-xs">
+                              GPS: {origCoords[0].toFixed(4)}, {origCoords[1].toFixed(4)}
                             </p>
                           </div>
 
@@ -1685,7 +1543,7 @@ export default function AdminMapPage() {
             <div className="flex items-center gap-1 overflow-x-auto">
               <button
                 onClick={() => setActiveTab("sos")}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "sos"
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "sos"
                   ? "bg-red-600 text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-200"
                   }`}
@@ -1696,7 +1554,7 @@ export default function AdminMapPage() {
 
               <button
                 onClick={() => setActiveTab("reports")}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "reports"
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "reports"
                   ? "bg-orange-600 text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-200"
                   }`}
@@ -1707,7 +1565,7 @@ export default function AdminMapPage() {
 
               <button
                 onClick={() => setActiveTab("teams")}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "teams"
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "teams"
                   ? "bg-blue-600 text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-200"
                   }`}
@@ -1718,7 +1576,7 @@ export default function AdminMapPage() {
 
               <button
                 onClick={() => setActiveTab("zones")}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "zones"
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${activeTab === "zones"
                   ? "bg-amber-600 text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-200"
                   }`}
@@ -1740,13 +1598,13 @@ export default function AdminMapPage() {
           {/* Tab 1: Live SOS Feed */}
           {activeTab === "sos" && (
             <div className="flex-1 flex flex-col overflow-hidden">
-              <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1 text-[11px] bg-white shrink-0">
+              <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1 text-xs bg-white shrink-0">
                 <span className="text-slate-400 font-medium">Lọc:</span>
                 <div className="flex gap-1">
                   {[
                     { id: "ALL", label: "Tất cả" },
                     { id: "UNVERIFIED", label: "Chưa xác minh" },
-                    { id: "CHECKING", label: "Đang gọi" },
+                    { id: "CHECKING", label: "Đang xác minh" },
                     { id: "VERIFIED", label: "Đã xác minh" },
                   ].map((f) => (
                     <button
@@ -1779,21 +1637,12 @@ export default function AdminMapPage() {
                       >
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${s.verification_status === "VERIFIED"
-                              ? "bg-green-100 text-green-700"
-                              : isChecking
-                                ? "bg-blue-100 text-blue-700"
-                                : "bg-amber-100 text-amber-700 animate-pulse"
-                              }`}
+                            className={`text-xs font-bold px-2 py-0.5 rounded-full border ${getSosVerification(s.verification_status).badge}`}
                           >
-                            {s.verification_status === "VERIFIED"
-                              ? "Đã xác minh"
-                              : isChecking
-                                ? "Đang kiểm tra"
-                                : "Chưa xác minh"}
+                            {getSosVerification(s.verification_status).label}
                           </span>
 
-                          <span className="text-[11px] text-slate-400">
+                          <span className="text-xs text-slate-400">
                             {new Date(s.sent_at || s.created_at).toLocaleTimeString("vi-VN", {
                               hour: "2-digit",
                               minute: "2-digit",
@@ -1807,14 +1656,14 @@ export default function AdminMapPage() {
                             {(() => {
                               const origin = getSosOriginMeta(s);
                               return (
-                                <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold ${origin.badgeClass}`}>
+                                <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-xs font-bold ${origin.badgeClass}`}>
                                   {origin.shortLabel}
                                 </span>
                               );
                             })()}
                             {s.location_source === 'BLE_OFFLINE' && (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-black bg-cyan-50 text-cyan-700 border border-cyan-200">
-                                📡 BLE 0xGP
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-xs font-bold bg-slate-50 text-slate-700 border border-slate-200">
+                                Ngoại tuyến (BLE)
                               </span>
                             )}
                           </div>
@@ -1834,8 +1683,8 @@ export default function AdminMapPage() {
                           {s.description || s.note || "Không có mô tả"}
                         </p>
                         {s.fake_sos_warning && (
-                          <div className="mt-1.5 p-1.5 rounded bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-800">
-                            ⚠️ {s.fake_sos_warning}
+                          <div className="mt-1.5 p-1.5 rounded bg-red-50 border border-red-300 text-xs font-bold text-red-800">
+                            {s.fake_sos_warning}
                           </div>
                         )}
 
@@ -1881,7 +1730,7 @@ export default function AdminMapPage() {
           {/* Tab 2: Citizen Field Reports Feed */}
           {activeTab === "reports" && (
             <div className="flex-1 flex flex-col overflow-hidden">
-              <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1 text-[11px] bg-white shrink-0">
+              <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1 text-xs bg-white shrink-0">
                 <span className="text-slate-400 font-medium">Lọc:</span>
                 <div className="flex gap-1 flex-wrap">
                   {[
@@ -1925,7 +1774,7 @@ export default function AdminMapPage() {
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${rep.is_hidden
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${rep.is_hidden
                                 ? "bg-slate-200 text-slate-600 border border-slate-300"
                                 : isCleared
                                   ? "bg-emerald-100 text-emerald-700"
@@ -1937,28 +1786,28 @@ export default function AdminMapPage() {
                                 }`}
                             >
                               {rep.is_hidden
-                                ? "👁️ Đã ẩn"
+                                ? "Đã ẩn"
                                 : isCleared
-                                  ? "✅ Đường đã thông"
+                                  ? "Đường đã thông"
                                   : isReceding
-                                    ? "🌊 Nước đang rút"
+                                    ? "Nước đang rút"
                                     : isVer
-                                      ? `✓ Đã xác thực (+${rep.report_count})`
-                                      : "⏳ Chờ xác thực"}
+                                      ? `Đã xác thực (+${rep.report_count})`
+                                      : "Chờ xác thực"}
                             </span>
                             {rep.incident_wave > 1 && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">
+                              <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                                 Đợt #{rep.incident_wave}
                               </span>
                             )}
                             {rep.remaining_minutes !== undefined && rep.remaining_minutes !== null && (
-                              <span className="text-[10px] text-sky-700 font-semibold bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200">
-                                ⏳ {rep.remaining_minutes <= 0 ? "Hết hạn" : `${rep.remaining_minutes}p`}
+                              <span className="text-xs text-slate-700 font-semibold bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200">
+                                {rep.remaining_minutes <= 0 ? "Hết hạn" : `${rep.remaining_minutes}p`}
                               </span>
                             )}
                           </div>
 
-                          <span className="text-[11px] text-slate-400">
+                          <span className="text-xs text-slate-400">
                             {new Date(rep.updated_at || rep.created_at).toLocaleTimeString(
                               "vi-VN",
                               { hour: "2-digit", minute: "2-digit" }
@@ -1976,7 +1825,7 @@ export default function AdminMapPage() {
                           ) : null}
                           <div className="flex-1 min-w-0">
                             <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1">
-                              <span>{HAZARD_ICON_MAP[rep.hazard_type] || "⚠️"}</span>
+                              <span>{HAZARD_ICON[rep.hazard_type] || "⚠️"}</span>
                               <span className="truncate">
                                 {rep.hazard_display || rep.hazard_type}
                                 {rep.water_level_cm > 0 ? ` — Ngập ${rep.water_level_cm}cm` : ""}
@@ -1984,7 +1833,7 @@ export default function AdminMapPage() {
                             </h4>
 
                             <p className="text-xs text-slate-600 mt-0.5 line-clamp-1">
-                              📍{" "}
+                              {" "}
                               {rep.address ||
                                 `${Number(rep.location_lat).toFixed(4)}, ${Number(
                                   rep.location_lng
@@ -1994,9 +1843,9 @@ export default function AdminMapPage() {
                         </div>
 
                         {latestVote?.note ? (
-                          <div className="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-100 text-[11px] text-slate-600">
+                          <div className="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-100 text-xs text-slate-600">
                             <span className="font-bold text-slate-700">
-                              💬 {latestVote.voter_name}:
+                              {latestVote.voter_name}:
                             </span>{" "}
                             “{latestVote.note}”
                           </div>
@@ -2050,15 +1899,15 @@ export default function AdminMapPage() {
                     >
                       <div className="flex items-center justify-between mb-1.5">
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isOnDuty
+                          className={`text-xs font-bold px-2 py-0.5 rounded-full ${isOnDuty
                             ? "bg-green-100 text-green-700"
                             : "bg-slate-100 text-slate-500"
                             }`}
                         >
-                          {isOnDuty ? "🟢 Đang trực chiến" : "⚪ Nghỉ ca"}
+                          {isOnDuty ? "Đang trực chiến" : "Nghỉ ca"}
                         </span>
 
-                        <span className="text-[11px] font-bold text-blue-700">
+                        <span className="text-xs font-bold text-blue-700">
                           {team.rescuer_profile?.specialty || "Cứu hộ tổng hợp"}
                         </span>
                       </div>
@@ -2109,7 +1958,7 @@ export default function AdminMapPage() {
                 </div>
               ) : (
                 zones.map((zone) => {
-                  const cfg = SEVERITY_CONFIG[zone.severity] || SEVERITY_CONFIG.MEDIUM;
+                  const cfg = SEVERITY[zone.severity] || SEVERITY.MEDIUM;
                   const coords = getZoneCoords(zone);
                   const hasTeam = activeMissionZoneIds.has(String(zone.id));
 
@@ -2119,22 +1968,22 @@ export default function AdminMapPage() {
                       className="p-3 bg-white hover:bg-slate-50 rounded-xl border border-slate-200 transition-all shadow-xs"
                     >
                       <div className="flex items-center justify-between mb-1.5">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${cfg.bg}`}>
+                        <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${cfg.badge}`}>
                           {cfg.label}
                         </span>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${hasTeam
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-red-100 text-red-700"
+                          className={`text-xs font-bold px-2 py-0.5 rounded-full ${hasTeam
+                            ? "bg-blue-100 text-blue-800"
+                            : "bg-slate-100 text-slate-700"
                             }`}
                         >
-                          {hasTeam ? "🚑 Đã cử đội" : "🔴 Chưa có đội"}
+                          {hasTeam ? `${TEAM.icon} Đã có đội` : "Chưa có đội"}
                         </span>
                       </div>
 
                       <h4 className="font-bold text-slate-900 text-xs">{zone.name}</h4>
 
-                      <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-600 mt-2 bg-slate-50 p-2 rounded">
+                      <div className="grid grid-cols-2 gap-1 text-xs text-slate-600 mt-2 bg-slate-50 p-2 rounded">
                         <p>
                           Nạn nhân: <b>{zone.people_affected || 0}</b>
                         </p>

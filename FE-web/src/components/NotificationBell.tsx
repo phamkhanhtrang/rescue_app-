@@ -88,7 +88,7 @@ export default function NotificationBell() {
       <button
         ref={trigger}
         type="button"
-        className={`btn-ghost relative flex items-center justify-center ${open ? "bg-teal-50 text-teal-950" : ""}`}
+        className={`btn-ghost relative flex items-center justify-center ${open ? "bg-slate-50 text-slate-950" : ""}`}
         title="Thông báo"
         aria-label="Thông báo"
         aria-description={unreadCount > 0 ? `${unreadCount} thông báo chưa đọc` : undefined}
@@ -99,7 +99,7 @@ export default function NotificationBell() {
       >
         <Bell size={18} aria-hidden="true" />
         {unreadCount > 0 && (
-          <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">
+          <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-4 rounded-full bg-red-600 px-1 text-center text-xs font-bold leading-4 text-white">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
@@ -119,7 +119,7 @@ export default function NotificationBell() {
               <button
                 ref={closeButton}
                 type="button"
-                className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700"
+                className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-700"
                 aria-label="Đóng thông báo"
                 onClick={() => { setOpen(false); trigger.current?.focus(); }}
               >

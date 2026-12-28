@@ -1,11 +1,14 @@
 import axios from 'axios';
 import type { AdminNotification } from './adminNotifications';
+import { reportReachable, reportRequestError } from '../utils/connection';
+import { applyWrite, cacheGeneration, clearResponses, peekResponse, saveResponse } from './responseCache';
 
 // Set VITE_API_BASE_URL when the API is hosted separately from the web app.
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL?.trim() ||
   (import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : window.location.origin)).replace(/\/$/, '');
 
 export function clearSession() {
+  clearResponses();
   ['access_token', 'refresh_token', 'user_role', 'user_name', 'user_username', 'user_email'].forEach(key => localStorage.removeItem(key));
 }
 
@@ -40,6 +43,21 @@ apiClient.interceptors.request.use(
   (error) => {
     return Promise.reject(error);
   }
+);
+
+// Any write may change cached lists, even one whose response was lost.
+const isWrite = (config: any) => Boolean(config) && !['get', 'head', 'options'].includes(String(config.method).toLowerCase());
+apiClient.interceptors.response.use(
+  response => {
+    reportReachable();
+    if (isWrite(response.config)) applyWrite(response.config.url);
+    return response;
+  },
+  error => {
+    reportRequestError(error);
+    if (isWrite(error.config)) clearResponses();
+    return Promise.reject(error);
+  },
 );
 
 // Share one refresh across simultaneous dashboard requests; retry each only once.
@@ -85,6 +103,19 @@ apiClient.interceptors.response.use(response => response, async error => {
   }
 });
 
+/** A GET that remembers its last response; `.peek()` with the same arguments returns it synchronously. */
+function cacheable<A extends any[]>(build: (...args: A) => { url: string; params?: any; signal?: AbortSignal }) {
+  const keyOf = ({ url, params }: { url: string; params?: any }) => axios.getUri({ url, params });
+  const request = async (...args: A) => {
+    const { url, params, signal } = build(...args);
+    const startedIn = cacheGeneration();
+    const response = await apiClient.get(url, { params, signal });
+    saveResponse(keyOf({ url, params }), response.data, startedIn);
+    return response;
+  };
+  return Object.assign(request, { peek: (...args: A) => peekResponse(keyOf(build(...args))) });
+}
+
 export const api = {
   notifications: {
     getAll: (signal: AbortSignal) =>
@@ -94,13 +125,13 @@ export const api = {
     markRead: (id: string) => apiClient.post(`/communications/notifications/${id}/read/`),
   },
   dashboard: {
-    getStats: () => apiClient.get('/rescue_operations/dashboard/'),
+    getStats: cacheable(() => ({ url: '/rescue_operations/dashboard/' })),
   },
   zones: {
     getUnreadCount: (signal: AbortSignal) =>
       apiClient.get<{ count: number }>('/rescue_operations/zones/unread-count/', { signal }),
     markSeen: (id: string) => apiClient.post(`/rescue_operations/zones/${id}/seen/`),
-    getAll: (params?: any) => apiClient.get('/rescue_operations/zones/', { params: { limit: 500, ...(params || {}) } }),
+    getAll: cacheable((params?: any) => ({ url: '/rescue_operations/zones/', params: { limit: 500, ...(params || {}) } })),
     getDetail: (id: string) => apiClient.get(`/rescue_operations/zones/${id}/`),
     create: (data: any) => apiClient.post('/rescue_operations/zones/create/', data),
     update: (id: string, data: any) => apiClient.put(`/rescue_operations/zones/${id}/`, data),
@@ -108,44 +139,46 @@ export const api = {
     manage: (data: any) => apiClient.post('/rescue_operations/zones/manage/', data),
   },
   sos: {
-    getAll: (params?: any) => apiClient.get('/rescue_operations/sos/', { params: { include_images: 0, limit: 500, ...(params || {}) } }),
+    getAll: cacheable((params?: any) => ({ url: '/rescue_operations/sos/', params: { include_images: 0, limit: 500, ...(params || {}) } })),
     getDetail: (id: string) => apiClient.get(`/rescue_operations/sos/${id}/`),
-    getUnreadCount: () => apiClient.get<{ count: number }>('/rescue_operations/sos/unread-count/'),
+    getUnreadCount: (signal: AbortSignal) =>
+      apiClient.get<{ count: number }>('/rescue_operations/sos/unread-count/', { signal }),
     markSeen: (id: string) => apiClient.post(`/rescue_operations/sos/${id}/seen/`),
     updateStatus: (id: string, status: string) => apiClient.patch(`/rescue_operations/sos/${id}/`, { status }),
     action: (id: string, data: { action: string; message?: string; verification_status?: string;[key: string]: any }) =>
       apiClient.post(`/rescue_operations/sos/${id}/`, data),
   },
   rescuers: {
-    getAll: () => apiClient.get('/accounts/profiles/', { params: { role: 'RESCUER' } }),
+    getAll: cacheable(() => ({ url: '/accounts/profiles/', params: { role: 'RESCUER' } })),
   },
   missions: {
-    getAll: (params?: any) => apiClient.get('/reporting/missions/', { params }),
+    getAll: cacheable((params?: any) => ({ url: '/reporting/missions/', params })),
     getDetail: (id: string, signal: AbortSignal) => apiClient.get(`/reporting/missions/${id}/`, { signal }),
-    getSupportRequests: (params?: any) => apiClient.get('/reporting/support/', { params }),
+    getSupportRequests: cacheable((params?: any) => ({ url: '/reporting/support/', params })),
     acceptSupport: (id: string, rescuer: string) => apiClient.post('/reporting/support/', { id, rescuer }),
     updateStatus: (id: string, data: any) => apiClient.patch(`/reporting/missions/${id}/`, data),
     getHistory: (id: string) => apiClient.get(`/reporting/missions/${id}/history/`),
     create: (data: any) => apiClient.post('/reporting/missions/create/', data),
   },
   anomalies: {
-    getAll: (params?: any) => apiClient.get('/reporting/anomalies/', { params }),
+    getAll: cacheable((params?: any) => ({ url: '/reporting/anomalies/', params })),
     resolve: (id: string, resolved_note?: string) =>
       apiClient.patch(`/reporting/anomalies/${id}/resolve/`, { resolved_note: resolved_note || '' }),
   },
   resources: {
-    getAll: () => apiClient.get('/reporting/resources/'),
+    getAll: cacheable(() => ({ url: '/reporting/resources/' })),
   },
   alerts: {
-    getAll: (params?: any) => apiClient.get('/communications/alerts/', { params }),
+    getAll: cacheable((params?: any) => ({ url: '/communications/alerts/', params })),
   },
   communications: {
-    getAll: (params?: any) => apiClient.get('/communications/alerts/', { params }),
+    getAll: cacheable((params?: any) => ({ url: '/communications/alerts/', params })),
     createAlert: (data: any) => apiClient.post('/communications/alerts/create/', data),
     updateAlert: (id: string, data: any) => apiClient.put(`/communications/alerts/${id}/`, data),
     deleteAlert: (id: string) => apiClient.delete(`/communications/alerts/${id}/`),
   },
   accounts: {
+    getAll: cacheable((params?: any, signal?: AbortSignal) => ({ url: '/accounts/profiles/', params, signal })),
     getUnreadCount: (signal: AbortSignal) =>
       apiClient.get<{ count: number }>('/accounts/profiles/unread-count/', { signal }),
     markSeen: (userId: string) => apiClient.post(`/accounts/profiles/${userId}/seen/`),
@@ -161,10 +194,25 @@ export const api = {
     getPriorityZones: (params?: any) => apiClient.get('/ai/priority-zones/', { params }),
 
     // AI Crawler Endpoints
-    runCrawl: (data?: any) => apiClient.post('/ai/crawl/', data),
+    runCrawl: (data?: any) => apiClient.post('/ai/crawl/', data, { timeout: 180000 }),
+    bulkRejectArticles: (ids: string[], reason: string) => apiClient.post('/ai/crawled/bulk-reject/', { ids, reason }),
+    getSources: () => apiClient.get('/ai/sources/'),
+    previewSource: (url: string) => apiClient.post('/ai/sources/preview/', { url }, { timeout: 60000 }),
+    addSource: (data: { kind: string; url: string; name: string }) => apiClient.post('/ai/sources/', data, { timeout: 60000 }),
+    setSourceEnabled: (id: number, enabled: boolean) => apiClient.patch(`/ai/sources/${id}/`, { enabled }),
+    deleteSource: (id: number) => apiClient.delete(`/ai/sources/${id}/`),
+    addManualPost: (data: { url: string; content: string; author: string; phone: string }) =>
+      apiClient.post('/ai/crawled/manual/', data, { timeout: 180000 }),
+    getCrawlSchedule: () => apiClient.get('/ai/crawl/schedule/'),
+    setCrawlInterval: (interval_minutes: number) => apiClient.patch('/ai/crawl/schedule/', { interval_minutes }),
     runFacebookCrawl: (data?: { group_ids?: string[], lookback_hours?: number }) =>
       apiClient.post('/ai/crawl/facebook/', data, { timeout: 600000 }),
-    getCrawledArticles: (params?: any) => apiClient.get('/ai/crawled/', { params }),
+    getCrawledArticles: cacheable((params?: any) => ({ url: '/ai/crawled/', params })),
+    /** Số bài chờ duyệt của cả hai nguồn Báo chí và Facebook. */
+    getPendingArticleCount: async (signal: AbortSignal) => {
+      const { data } = await apiClient.get('/ai/crawled/', { params: { limit: 1 }, signal });
+      return { data: { count: Number(data?.summary?.pending) || 0 } };
+    },
     getCrawledArticle: (id: string) => apiClient.get(`/ai/crawled/${id}/`),
     deleteCrawledArticle: (id: string) => apiClient.delete(`/ai/crawled/${id}/`),
     getPublishedNews: (params?: any) => apiClient.get('/ai/news/', { params }),
@@ -185,7 +233,7 @@ export const api = {
     analyzeCrawledArticle: (id: string) => apiClient.post(`/ai/crawled/${id}/analyze/`, {}, { timeout: 180000 }),
   },
   fieldReports: {
-    getAll: (params?: any) => apiClient.get('/rescue_operations/field-reports/', { params: { limit: 300, ...(params || {}) } }),
+    getAll: cacheable((params?: any) => ({ url: '/rescue_operations/field-reports/', params: { limit: 300, ...(params || {}) } })),
     getDetail: (id: string, signal?: AbortSignal) => apiClient.get(`/rescue_operations/field-reports/${id}/`, { signal }),
     previewRoad: (params?: { road_query?: string; lat?: number; lng?: number }) =>
       apiClient.get('/rescue_operations/field-reports/preview-road/', { params }),

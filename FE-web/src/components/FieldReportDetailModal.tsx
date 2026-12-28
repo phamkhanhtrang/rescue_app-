@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
+import { HAZARD_ICON } from "../constants/symbols";
 import { apiErrorMessage } from "../utils/apiError";
 import {
   X,
@@ -29,20 +30,20 @@ interface FieldReportDetailModalProps {
 }
 
 const HAZARD_META: Record<string, { icon: string; label: string; color: string }> = {
-  FLOOD: { icon: "🌊", label: "Ngập lụt", color: "text-blue-700 bg-blue-50 border-blue-200" },
-  FALLEN_TREE: { icon: "🌲", label: "Cây đổ chắn đường", color: "text-emerald-700 bg-emerald-50 border-emerald-200" },
-  LANDSLIDE: { icon: "⛰️", label: "Sạt lở đất đá", color: "text-amber-800 bg-amber-50 border-amber-200" },
-  POWER_LINE: { icon: "⚡", label: "Dây điện đứt / Cột đổ", color: "text-purple-700 bg-purple-50 border-purple-200" },
-  ROAD_BLOCKED: { icon: "🚧", label: "Đường chia cắt / Cầu hỏng", color: "text-red-700 bg-red-50 border-red-200" },
+  FLOOD: { icon: HAZARD_ICON.FLOOD, label: "Ngập lụt", color: "text-blue-700 bg-blue-50 border-blue-200" },
+  FALLEN_TREE: { icon: HAZARD_ICON.FALLEN_TREE, label: "Cây đổ chắn đường", color: "text-emerald-700 bg-emerald-50 border-emerald-200" },
+  LANDSLIDE: { icon: HAZARD_ICON.LANDSLIDE, label: "Sạt lở đất đá", color: "text-amber-800 bg-amber-50 border-amber-200" },
+  POWER_LINE: { icon: HAZARD_ICON.POWER_LINE, label: "Dây điện đứt / Cột đổ", color: "text-slate-700 bg-slate-50 border-slate-200" },
+  ROAD_BLOCKED: { icon: HAZARD_ICON.ROAD_BLOCKED, label: "Đường chia cắt / Cầu hỏng", color: "text-red-700 bg-red-50 border-red-200" },
 };
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  PENDING: { label: "⏳ Chờ xác thực", cls: "bg-amber-100 text-amber-800 border-amber-300" },
-  VERIFIED: { label: "✓ Đã xác thực nguy hiểm", cls: "bg-red-100 text-red-700 border-red-300" },
-  RECEDING: { label: "🌊 Nước đang rút (Còn ngập nhẹ)", cls: "bg-yellow-100 text-yellow-800 border-yellow-300" },
-  CLEARED: { label: "✅ Đường đã thông", cls: "bg-emerald-100 text-emerald-700 border-emerald-300" },
-  EXPIRED: { label: "⌛ Đã hết hạn (Tự ẩn)", cls: "bg-slate-200 text-slate-600 border-slate-300" },
-  REJECTED: { label: "✕ Đã bác bỏ (Báo sai)", cls: "bg-slate-200 text-slate-600 border-slate-300" },
+  PENDING: { label: "Chờ xác thực", cls: "bg-orange-100 text-orange-800 border-orange-300" },
+  VERIFIED: { label: "Đã xác thực nguy hiểm", cls: "bg-red-100 text-red-700 border-red-300" },
+  RECEDING: { label: "Nước đang rút (Còn ngập nhẹ)", cls: "bg-yellow-100 text-yellow-800 border-yellow-300" },
+  CLEARED: { label: "Đường đã thông", cls: "bg-emerald-100 text-emerald-700 border-emerald-300" },
+  EXPIRED: { label: "Đã hết hạn (Tự ẩn)", cls: "bg-slate-200 text-slate-600 border-slate-300" },
+  REJECTED: { label: "Đã bác bỏ (Báo sai)", cls: "bg-slate-200 text-slate-600 border-slate-300" },
 };
 
 const VERDICT_BADGE: Record<string, { label: string; cls: string }> = {
@@ -208,12 +209,12 @@ export default function FieldReportDetailModal({
                   {report?.water_level_cm > 0 ? ` — Ngập ${report.water_level_cm}cm` : ""}
                 </h3>
                 {report?.incident_wave > 1 && (
-                  <span className="px-2 py-0.5 text-[11px] font-bold bg-sky-500/20 text-sky-300 border border-sky-400/40 rounded-full">
-                    🔄 Đợt sự cố #{report.incident_wave}
+                  <span className="px-2 py-0.5 text-xs font-bold bg-slate-500/20 text-slate-300 border border-slate-400/40 rounded-full">
+                    Đợt sự cố #{report.incident_wave}
                   </span>
                 )}
                 {report?.is_hidden && (
-                  <span className="px-2 py-0.5 text-[11px] font-bold bg-slate-700 text-slate-300 rounded-full flex items-center gap-1">
+                  <span className="px-2 py-0.5 text-xs font-bold bg-slate-700 text-slate-300 rounded-full flex items-center gap-1">
                     <EyeOff className="w-3 h-3" /> Đã ẩn khỏi bản đồ
                   </span>
                 )}
@@ -260,7 +261,7 @@ export default function FieldReportDetailModal({
                       {statusInfo.label}
                     </span>
                     {report?.remaining_minutes !== undefined && report?.remaining_minutes !== null && (
-                      <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200 flex items-center gap-1">
+                      <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-50 text-slate-700 border border-slate-200 flex items-center gap-1">
                         <Clock className="w-3 h-3" />
                         {formatRemainingMinutes(report.remaining_minutes)}
                       </span>
@@ -320,9 +321,9 @@ export default function FieldReportDetailModal({
                   {/* Ảnh hiện trường đính kèm của báo cáo gốc */}
                   {report?.image_url && (
                     <div className="mt-2.5 rounded-xl overflow-hidden border border-slate-200 bg-white">
-                      <div className="px-3 py-1.5 bg-slate-100 text-slate-700 text-[11px] font-bold flex items-center gap-1.5 border-b border-slate-200">
+                      <div className="px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 border-b border-slate-200">
                         <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
-                        <span>ẢNH HIỆN TRƯỜNG TỪ NGƯỜI DÂN:</span>
+                        <span>Ảnh hiện trường từ người dân:</span>
                       </div>
                       <img
                         src={report.image_url}
@@ -335,8 +336,8 @@ export default function FieldReportDetailModal({
 
                   {report?.description && (
                     <div className="mt-2 p-2.5 bg-white rounded-lg border border-slate-200 text-slate-700 whitespace-pre-line">
-                      <span className="text-[11px] font-bold text-slate-400 block mb-0.5">
-                        MÔ TẢ HIỆN TRƯỜNG:
+                      <span className="text-xs font-bold text-slate-400 block mb-0.5">
+                        Mô tả hiện trường:
                       </span>
                       {report.description}
                     </div>
@@ -346,24 +347,24 @@ export default function FieldReportDetailModal({
                 {/* Vote Summary Counters (Quy tắc 1, 2, 4) */}
                 <div className="grid grid-cols-4 gap-2 pt-2 border-t border-slate-200 text-center">
                   <div className="p-2 rounded-lg bg-red-50 border border-red-100">
-                    <div className="text-base font-extrabold text-red-600">{summary.confirm_count}</div>
-                    <div className="text-[11px] font-semibold text-red-700">Đang nguy hiểm</div>
+                    <div className="text-base font-bold text-red-600">{summary.confirm_count}</div>
+                    <div className="text-xs font-semibold text-red-700">Đang nguy hiểm</div>
                   </div>
                   <div className="p-2 rounded-lg bg-amber-50 border border-amber-100">
-                    <div className="text-base font-extrabold text-amber-600">
+                    <div className="text-base font-bold text-amber-600">
                       {summary.receding_count || 0}
                     </div>
-                    <div className="text-[11px] font-semibold text-amber-800">Nước đang rút</div>
+                    <div className="text-xs font-semibold text-amber-800">Nước đang rút</div>
                   </div>
                   <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-100">
-                    <div className="text-base font-extrabold text-emerald-600">
+                    <div className="text-base font-bold text-emerald-600">
                       {summary.cleared_count}
                     </div>
-                    <div className="text-[11px] font-semibold text-emerald-700">Đường đã thông</div>
+                    <div className="text-xs font-semibold text-emerald-700">Đường đã thông</div>
                   </div>
                   <div className="p-2 rounded-lg bg-slate-100 border border-slate-200">
-                    <div className="text-base font-extrabold text-slate-600">{summary.false_count}</div>
-                    <div className="text-[11px] font-semibold text-slate-600">Báo cáo sai</div>
+                    <div className="text-base font-bold text-slate-600">{summary.false_count}</div>
+                    <div className="text-xs font-semibold text-slate-600">Báo cáo sai</div>
                   </div>
                 </div>
               </div>
@@ -371,18 +372,18 @@ export default function FieldReportDetailModal({
               {/* 2. Admin Command Override Section */}
               <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
+                  <h4 className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-blue-600" />
                     <span>Lệnh Xác Thực & Điều Phối Của Ban Chỉ Huy (Admin)</span>
                   </h4>
-                  <span className="text-[11px] text-blue-700 font-semibold">
+                  <span className="text-xs text-blue-700 font-semibold">
                     Hiệu lực tức thì trên Bản đồ & OSRM
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
                       Ghi chú chỉ huy (lưu vào lịch sử điểm báo):
                     </label>
                     <input
@@ -394,7 +395,7 @@ export default function FieldReportDetailModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
                       Mức nước (cm):
                     </label>
                     <input
@@ -463,7 +464,7 @@ export default function FieldReportDetailModal({
               {/* 3. Voter & Field Note Timeline */}
               <div>
                 <div className="flex items-center justify-between mb-2.5">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <h4 className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <MessageSquare className="w-4 h-4 text-slate-500" />
                     <span>
                       Nhật ký Người dân & Cứu hộ xác nhận ({votes.length} lượt —{" "}
@@ -503,36 +504,36 @@ export default function FieldReportDetailModal({
                               </span>
 
                               {isOfficial && (
-                                <span className="px-2 py-0.5 text-[10px] font-extrabold rounded bg-blue-600 text-white">
-                                  {v.voter_role === "ADMIN" ? "BAN CHỈ HUY" : "ĐỘI CỨU HỘ"}
+                                <span className="px-2 py-0.5 text-xs font-bold rounded bg-blue-600 text-white">
+                                  {v.voter_role === "ADMIN" ? "Ban chỉ huy" : "Đội cứu hộ"}
                                 </span>
                               )}
 
                               <span
-                                className={`px-2 py-0.5 text-[10px] font-bold rounded ${
+                                className={`px-2 py-0.5 text-xs font-bold rounded ${
                                   isActive
                                     ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                     : "bg-slate-200 text-slate-600"
                                 }`}
                               >
-                                {isActive ? "PHIẾU HIỆN HÀNH" : "LỊCH SỬ CŨ"}
+                                {isActive ? "Phiếu hiện hành" : "Lịch sử cũ"}
                               </span>
 
                               {v.incident_wave > 1 && (
-                                <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-sky-100 text-sky-700">
-                                  ĐỢT #{v.incident_wave}
+                                <span className="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700">
+                                  Đợt #{v.incident_wave}
                                 </span>
                               )}
                             </div>
 
-                            <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                            <span className="text-xs text-slate-400 flex items-center gap-1">
                               <Clock className="w-3 h-3" />
                               {v.voted_at ? new Date(v.voted_at).toLocaleString("vi-VN") : ""}
                             </span>
                           </div>
 
                           <div className="mt-2 flex items-center gap-2 flex-wrap">
-                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${vBadge.cls}`}>
+                            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${vBadge.cls}`}>
                               {vBadge.label}
                             </span>
 

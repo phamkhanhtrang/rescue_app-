@@ -25,9 +25,9 @@ export function getSosOriginMeta(sos: any): SosOriginMeta {
   if (isCrowd) {
     return {
       kind: 'CROWD',
-      label: 'Crowd / Cộng đồng',
-      shortLabel: '🌐 Crowd',
-      badgeClass: 'bg-purple-100 text-purple-800 border border-purple-300',
+      label: 'Cộng đồng',
+      shortLabel: 'Cộng đồng',
+      badgeClass: 'bg-slate-100 text-slate-600 border border-slate-200',
     };
   }
 
@@ -35,15 +35,15 @@ export function getSosOriginMeta(sos: any): SosOriginMeta {
     return {
       kind: 'ACCOUNT',
       label: 'Đã đăng nhập',
-      shortLabel: '👤 Tài khoản',
-      badgeClass: 'bg-sky-100 text-sky-800 border border-sky-300',
+      shortLabel: 'Tài khoản',
+      badgeClass: 'bg-slate-100 text-slate-600 border border-slate-200',
     };
   }
 
   return {
     kind: 'GUEST',
-    label: 'Khách (Chưa ĐN)',
-    shortLabel: '🕵️ Khách',
-    badgeClass: 'bg-slate-100 text-slate-700 border border-slate-300',
+    label: 'Khách (chưa đăng nhập)',
+    shortLabel: 'Khách',
+    badgeClass: 'bg-slate-100 text-slate-600 border border-slate-200',
   };
 }
