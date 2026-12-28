@@ -551,7 +551,9 @@ def create(request):
 def sos_unread_count(request):
     if not admin(request.user):
         raise PermissionDenied('Chỉ quản trị viên được xem số SOS chưa đọc.')
-    return Response({'count': SOSSignal.objects.filter(is_seen_by_admin=False).count()})
+    # Ca đã đóng hoặc bị loại tự động không còn việc để làm nên không tính là chưa xem.
+    unread = SOSSignal.objects.filter(is_seen_by_admin=False).exclude(status__in=['RESOLVED', 'CANCELLED'])
+    return Response({'count': unread.count()})
 
 
 @api_view(['POST'])

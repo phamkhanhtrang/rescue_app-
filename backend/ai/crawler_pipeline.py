@@ -63,6 +63,7 @@ def run_crawl_pipeline(platforms: list[str] = None) -> dict:
 
     rss = RSSCrawler(platforms=platforms)
     all_items.extend(rss.fetch())
+    stats['warnings'] = list(rss.warnings)
 
     stats['crawled'] = len(all_items)
     logger.info(f"[Pipeline] Crawl xong: {stats['crawled']} bài thô")
@@ -106,6 +107,7 @@ def run_crawl_pipeline(platforms: list[str] = None) -> dict:
                 source_url             = item.source_url,
                 raw_title              = item.raw_title,
                 raw_content            = item.raw_content,
+                posted_at              = item.posted_at,
                 content_hash           = c_hash,
                 extracted_location     = location_name,
                 extracted_lat          = Decimal(str(lat)) if lat else None,
@@ -135,6 +137,39 @@ def run_crawl_pipeline(platforms: list[str] = None) -> dict:
     return stats
 
 
+def store_facebook_item(item):
+    """
+    Phân tích một bài cầu cứu rồi đưa vào hàng chờ duyệt. Trả về (article, đã phân tích được hay chưa).
+    Model lỗi thì vẫn lưu bài để admin tự đọc.
+    """
+    from .models import CrawledArticle
+    from .sos_article_analysis import predict_article, suggested_fields, geocode_prediction
+    analyzed = True
+    try:
+        prediction = predict_article(item.raw_title, item.raw_content)
+        fields = suggested_fields(prediction)
+        fields['extracted_lat'], fields['extracted_lng'] = geocode_prediction(prediction)
+    except Exception:
+        logger.exception('[FB Pipeline] Two-model analysis failed; retaining article for review')
+        prediction = {'method': 'unavailable', 'requires_review': True,
+                      'error': 'Chưa phân tích được bằng hai model. Hãy phân tích lại hoặc nhập thông tin khi duyệt.'}
+        fields, analyzed = {}, False
+    article = CrawledArticle.objects.create(
+        source_platform='FACEBOOK', source_url=item.source_url,
+        raw_title=item.raw_title, raw_content=item.raw_content,
+        content_hash=compute_hash(item.raw_title, item.raw_content),
+        posted_at=getattr(item, 'posted_at', None),
+        ai_analysis=prediction, **fields,
+        facebook_post_id=getattr(item, 'facebook_post_id', None),
+        facebook_author=getattr(item, 'facebook_author', ''),
+        extracted_phone=getattr(item, 'extracted_phone', ''),
+        has_media=getattr(item, 'has_media', False),
+        fb_reactions_count=getattr(item, 'fb_reactions_count', 0),
+        status='ANALYZED', analyzed_at=timezone.now(),
+    )
+    return article, analyzed
+
+
 def run_facebook_crawl_pipeline(
     group_ids: list = None,
     lookback_hours: int = 6,
@@ -149,17 +184,27 @@ def run_facebook_crawl_pipeline(
     của TẤT CẢ thành viên trong group (không chỉ admin/token owner).
 
     Args:
-        group_ids:           Danh sách Facebook Group ID cần quét. None = đọc từ settings.
+        group_ids:           Danh sách Facebook Group ID cần quét. None = các nhóm đang bật.
         lookback_hours:      Chỉ lấy bài trong N giờ gần đây (mặc định 6h).
         headless:            True = chạy ngầm (production). False = mở cửa sổ (debug).
         scroll_times:        Số lần scroll để load thêm bài.
         max_posts_per_group: Số bài tối đa mỗi group.
 
     Returns:
-        dict thống kê: crawled, duplicates, saved, skipped_no_location, skipped_spam, errors
+        dict thống kê: crawled, duplicates, saved, skipped_old, unknown_time, errors, warnings...
+
+    Raises:
+        CrawlError: không đọc được nhóm nào (khác với "đọc được nhưng không có bài mới").
     """
-    from .models import CrawledArticle
+    from .models import CrawledArticle, CrawlSource
+    from .crawlers.base_crawler import CrawlError
     from .crawlers.fb_playwright_crawler import FacebookPlaywrightCrawler
+
+    sources = {s.external_id: s for s in CrawlSource.objects.filter(kind='FACEBOOK')}
+    if group_ids is None:
+        group_ids = [gid for gid, source in sources.items() if source.enabled]
+        if not group_ids:
+            raise CrawlError('Chưa bật nhóm Facebook nào. Hãy mở Quản lý nguồn để bật.')
 
     stats = {
         'crawled':             0,
@@ -178,8 +223,17 @@ def run_facebook_crawl_pipeline(
         scroll_times=scroll_times,
         max_posts_per_group=max_posts_per_group,
     )
-    items = fb.fetch()
+    try:
+        items = fb.fetch()
+    finally:
+        # Ghi kết quả từng nhóm kể cả khi mọi nhóm đều hỏng.
+        for gid, (ok, message, found) in fb.group_results.items():
+            if gid in sources:
+                sources[gid].record(ok, message, found)
     stats['crawled'] = len(items)
+    stats['skipped_old'] = fb.skipped_old
+    stats['unknown_time'] = fb.unknown_time
+    stats['warnings'] = list(fb.warnings)
     logger.info(f"[FB Pipeline] Thu thập được {stats['crawled']} bài SOS thô")
 
     if not items:
@@ -196,34 +250,16 @@ def run_facebook_crawl_pipeline(
                     stats['duplicates'] += 1
                     continue
             
-            dup, reason = is_duplicate(item.source_url, c_hash, item.raw_title, item.raw_content)
+            # Không so "gần giống": hai gia đình hay dùng chung một mẫu bài cầu cứu, chỉ khác
+            # địa chỉ/SĐT. Bài thật sự cùng sự kiện sẽ được gộp ở bước duyệt.
+            dup, reason = is_duplicate(item.source_url, c_hash, item.raw_title, item.raw_content,
+                                       check_similar=False)
             if dup:
                 stats['duplicates'] += 1
                 continue
 
-            # Both models propose data; every unique post remains available for human review.
-            from .sos_article_analysis import predict_article, suggested_fields, geocode_prediction
-            try:
-                prediction = predict_article(item.raw_title, item.raw_content)
-                fields = suggested_fields(prediction)
-                fields['extracted_lat'], fields['extracted_lng'] = geocode_prediction(prediction)
-            except Exception:
-                logger.exception('[FB Pipeline] Two-model analysis failed; retaining article for review')
-                prediction = {'method': 'unavailable', 'requires_review': True,
-                              'error': 'Chưa phân tích được bằng hai model. Hãy phân tích lại hoặc nhập thông tin khi duyệt.'}
-                fields = {}
-                stats['errors'] += 1
-            CrawledArticle.objects.create(
-                source_platform='FACEBOOK', source_url=item.source_url,
-                raw_title=item.raw_title, raw_content=item.raw_content, content_hash=c_hash,
-                ai_analysis=prediction, **fields,
-                facebook_post_id=getattr(item, 'facebook_post_id', None),
-                facebook_author=getattr(item, 'facebook_author', ''),
-                extracted_phone=getattr(item, 'extracted_phone', ''),
-                has_media=getattr(item, 'has_media', False),
-                fb_reactions_count=getattr(item, 'fb_reactions_count', 0),
-                status='ANALYZED', analyzed_at=timezone.now(),
-            )
+            _, analyzed = store_facebook_item(item)
+            stats['errors'] += not analyzed
             stats['saved'] += 1
 
         except Exception as e:

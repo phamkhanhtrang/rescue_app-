@@ -40,12 +40,12 @@ class SOSPredictor:
             setattr(self, task, model.to(self.device).eval())
             self.metadata[task] = meta
 
-    def predict(self, raw_text, mode='both'):
+    def predict(self, raw_text, mode='both', *, normalized=False):
         self.ensure(mode)
         from .text_normalizer import clean_text_for_pipeline
         from .hybrid_guardrails import apply_guardrails
 
-        cleaned = clean_text_for_pipeline(raw_text)
+        cleaned = raw_text if normalized else clean_text_for_pipeline(raw_text)
         text = cleaned if cleaned else unicodedata.normalize('NFC', raw_text)
         tasks = ['a', 'b'] if mode == 'both' else [mode]
         meta = [self.metadata[t] for t in tasks]

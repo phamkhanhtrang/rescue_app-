@@ -17,6 +17,8 @@ from django.db import transaction
 from django.db.models import Q
 
 from .clustering import run_clustering
+from .crawlers.base_crawler import CrawlError
+from .crawl_jobs import FACEBOOK, INTERVALS, NEWS, JobBusy, describe, run_job, set_interval
 from .priority_scorer import run_priority_scoring, score_label
 from rescue_operations.models import Zone
 from rescue_operations.serializers import ZoneListSerializer
@@ -235,9 +237,11 @@ def run_crawl(request):
 
     try:
         from .crawler_pipeline import run_crawl_pipeline
-        stats = run_crawl_pipeline(
-            platforms=platforms
-        )
+        stats = run_job(NEWS, lambda: run_crawl_pipeline(platforms=platforms))
+    except JobBusy as e:
+        return Response({'error': str(e)}, status=status.HTTP_409_CONFLICT)
+    except CrawlError as e:
+        return Response({'error': str(e)}, status=status.HTTP_502_BAD_GATEWAY)
     except Exception as e:
         return Response(
             {'error': f'Lỗi pipeline crawl: {str(e)}'},
@@ -247,9 +251,24 @@ def run_crawl(request):
     msg = (
         f"Crawl hoàn tất: {stats['crawled']} bài thu thập, "
         f"{stats['duplicates']} trùng bỏ qua, "
+        f"{stats['skipped_no_location']} không rõ tỉnh/thành, "
         f"{stats['saved']} lưu mới."
     )
     return Response({'message': msg, 'stats': stats})
+
+
+@api_view(['GET', 'PATCH'])
+def crawl_schedule(request):
+    """GET: trạng thái quét báo chí và Facebook. PATCH {"interval_minutes": 15}: đổi lịch quét báo chí."""
+    from rescue_operations.flow import admin
+    if not admin(request.user):
+        return Response({'error': 'Không có quyền truy cập.'}, status=403)
+    if request.method == 'PATCH':
+        minutes = request.data.get('interval_minutes')
+        if type(minutes) is not int or minutes not in INTERVALS:
+            return Response({'error': f'Chu kỳ phải là một trong: {", ".join(map(str, INTERVALS))} phút.'}, status=400)
+        set_interval(minutes)
+    return Response({'news': describe(NEWS), 'facebook': describe(FACEBOOK)})
 
 
 # ─── 6. Danh sách bài đã Crawl ───────────────────────────────────────────────
@@ -346,18 +365,30 @@ def crawled_list(request):
         'id', 'source_platform', 'source_url', 'raw_title',
         'extracted_location', 'extracted_lat', 'extracted_lng',
         'extracted_severity', 'extracted_incident_type',
-        'confidence_score', 'status', 'crawled_at', 'analyzed_at',
+        'confidence_score', 'status', 'posted_at', 'crawled_at', 'analyzed_at',
         'facebook_author', 'extracted_people_count', 'extracted_phone',
         'extracted_address', 'has_media', 'fb_reactions_count',
         'linked_alert_id', 'linked_sos_id', 'reject_reason',
         'is_published', 'published_at', 'unpublished_at', 'linked_alert__is_active', 'linked_alert__expires_at',
     ))
+    from .source_api import source_names
+    names = source_names()
+    for row in data:
+        row['source_name'] = names.get(row['source_platform'], row['source_platform'])
+    # Các báo đã có bài, cho ô lọc theo báo.
+    sources = []
+    if plt and plt.upper() != 'FACEBOOK':
+        rows = base_qs.exclude(source_platform='FACEBOOK').order_by().values('source_platform').annotate(
+            total=Count('id'), pending=Count('id', filter=Q(status='ANALYZED')))
+        sources = sorted(({'code': r['source_platform'], 'name': names.get(r['source_platform'], r['source_platform']),
+                           'total': r['total'], 'pending': r['pending']} for r in rows), key=lambda r: r['name'].lower())
     return Response({
         'count': len(data),
         'total': total,
         'limit': lim,
         'offset': offset,
         'summary': summary,
+        'sources': sources,
         'results': data,
     })
 
@@ -389,11 +420,13 @@ def crawled_detail(request, pk):
         'facebook_post_id', 'facebook_author', 'extracted_people_count',
         'extracted_phone', 'extracted_address', 'has_media',
         'fb_reactions_count', 'status', 'linked_alert_id', 'linked_sos_id',
-        'reject_reason', 'crawled_at', 'analyzed_at',
+        'reject_reason', 'posted_at', 'crawled_at', 'analyzed_at',
         'is_published', 'published_at', 'unpublished_at',
         'linked_alert__title', 'linked_alert__is_active', 'linked_alert__expires_at',
     ).get(pk=pk)
     data['publication_events'] = list(article.publication_events.values('action', 'created_at', 'actor__full_name', 'alert_id_snapshot'))
+    from .source_api import source_names
+    data['source_name'] = source_names().get(article.source_platform, article.source_platform)
     data['ai_analysis'] = article.ai_analysis
     data['reviewed_analysis'] = article.reviewed_analysis
     # Báo trước cho admin nếu bài có vẻ trùng với một SOS đang có (cùng SĐT / nội dung / vị trí).
@@ -408,6 +441,32 @@ def crawled_detail(request, pk):
                                           'address': match.address, 'sent_at': match.sent_at}
     return Response(data)
 
+
+
+@api_view(['POST'])
+def bulk_reject(request):
+    """
+    Từ chối nhiều bài báo đang chờ duyệt: {ids: [...], reason}.
+    Không nhận bài Facebook: mỗi bài có thể là một lời cầu cứu, phải đọc từng bài.
+    """
+    import uuid
+    from rescue_operations.flow import admin
+    from .models import CrawledArticle
+    if not admin(request.user):
+        return Response({'error': 'Không có quyền truy cập.'}, status=403)
+    reason = str(request.data.get('reason') or '').strip()
+    if not reason:
+        return Response({'error': 'Cần nhập lý do từ chối.'}, status=400)
+    try:
+        ids = {uuid.UUID(value) for value in request.data.get('ids')}
+    except (TypeError, ValueError, AttributeError):
+        return Response({'error': 'Danh sách bài không hợp lệ.'}, status=400)
+    if not 1 <= len(ids) <= 100:
+        return Response({'error': 'Chọn từ 1 đến 100 bài.'}, status=400)
+    # Một câu UPDATE: bài vừa được người khác duyệt sẽ không bị ghi đè.
+    rejected = CrawledArticle.objects.filter(pk__in=ids, status='ANALYZED').exclude(
+        source_platform='FACEBOOK').update(status='REJECTED', reject_reason=reason[:200])
+    return Response({'rejected': rejected, 'skipped': len(ids) - rejected})
 
 
 # ─── 7. Duyệt / Từ chối bài Crawl ───────────────────────────────────────────
@@ -695,13 +754,17 @@ def run_facebook_crawl(request):
 
     try:
         from .crawler_pipeline import run_facebook_crawl_pipeline
-        stats = run_facebook_crawl_pipeline(
+        stats = run_job(FACEBOOK, lambda: run_facebook_crawl_pipeline(
             group_ids=group_ids,
             lookback_hours=lookback_hours,
             headless=headless,
             scroll_times=scroll_times,
             max_posts_per_group=max_posts,
-        )
+        ))
+    except JobBusy as e:
+        return Response({'error': str(e)}, status=status.HTTP_409_CONFLICT)
+    except CrawlError as e:
+        return Response({'error': str(e)}, status=status.HTTP_502_BAD_GATEWAY)
     except Exception as e:
         return Response(
             {'error': f'Lỗi khi crawl Facebook: {str(e)}'},

@@ -33,7 +33,7 @@ Dưới đây là mô tả chi tiết nhiệm vụ và ý nghĩa của từng fi
 - **`fb_playwright_crawler.py`**: (Đặc vụ hạng nặng) Dùng thư viện Playwright để giả lập trình duyệt y như người thật. Vượt qua lớp bảo vệ của Facebook để cuộn trang, cào dữ liệu từ các hội nhóm kín/mở.
 - **`fb_crawler.py`**: (Đặc vụ hạng nhẹ) Crawler Facebook thông thường (có thể dùng request cơ bản hoặc Graph API cũ), tốc độ nhanh nhưng dễ bị chặn hơn Playwright.
 - **`rss_crawler.py`**: Cào tin tức thời tiết, cảnh báo thiên tai từ các trang báo chính thống thông qua công nghệ RSS Feeds (VnExpress, cơ quan khí tượng...).
-- **`fb_session_cookies.json`**: File lưu trữ "phiên đăng nhập" (Cookies) của Facebook. Giúp `fb_playwright_crawler.py` không cần phải đăng nhập lại từ đầu mỗi khi chạy, tránh bị checkpoint/khóa acc.
+- **`backend/.fb_session.json`** (không commit): File lưu trữ "phiên đăng nhập" (Cookies) của Facebook. Giúp `fb_playwright_crawler.py` không cần phải đăng nhập lại từ đầu mỗi khi chạy, tránh bị checkpoint/khóa acc.
 
 ---
 

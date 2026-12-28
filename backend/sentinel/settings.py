@@ -108,6 +108,11 @@ DATABASES = {
         'PASSWORD': env('PASS_DB'),      
         'HOST': env('IP_ADDRESS'),      
         'PORT': env('DB_PORT'),                    
+        # DB ở xa: mở kết nối mới mất ~650ms nên giữ lại để dùng cho request sau.
+        'CONN_MAX_AGE': env.int('DB_CONN_MAX_AGE', default=300),
+        'CONN_HEALTH_CHECKS': True,
+        # Bắt buộc với pooler chế độ transaction (cổng 6543).
+        'DISABLE_SERVER_SIDE_CURSORS': True,
     }
 }
 # 6543
@@ -187,6 +192,9 @@ FB_GROUP_IDS = env('FB_GROUP_IDS', default='').split(',') if env('FB_GROUP_IDS',
 # Cấu hình Facebook Playwright Crawler (đăng nhập tài khoản — bài của tất cả thành viên)
 FB_EMAIL    = env('FB_EMAIL',    default=None)
 FB_PASSWORD = env('FB_PASSWORD', default=None)
+
+# Bộ hẹn giờ quét báo chí chạy cùng server; đặt False ở máy không muốn tham gia quét.
+CRAWL_SCHEDULER_ENABLED = env.bool('CRAWL_SCHEDULER_ENABLED', default=True)
 
 # Optional bundle exported by the Colab two-model training kit.
 # Nếu không khai báo, dùng bundle đặt sẵn trong repo (khi đã giải nén model vào đó).

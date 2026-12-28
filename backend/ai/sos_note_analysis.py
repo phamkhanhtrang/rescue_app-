@@ -114,6 +114,7 @@ def build_analysis(text: str, prediction: dict, emergency_type: str = None, peop
         'is_request': bool(prediction.get('is_request')),
         'request_score': prediction.get('request_score'),
         'decision_source': prediction.get('decision_source'),
+        'decision_sources': prediction.get('decision_sources', []),
         'needs': needs,
         'candidate_needs': list(prediction.get('candidate_needs') or []),
         'need_scores': prediction.get('need_scores', {}),

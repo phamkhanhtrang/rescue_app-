@@ -21,3 +21,5 @@ media/
 # Các file rác của hệ điều hành
 .DS_Store
 Thumbs.db
+.fb_session.json
+ai/crawlers/fb_session_cookies.json

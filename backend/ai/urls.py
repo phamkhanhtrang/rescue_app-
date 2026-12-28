@@ -5,7 +5,7 @@ URL patterns cho module AI.
 """
 
 from django.urls import path
-from . import views, news, sos_inference_api, sos_article_api
+from . import views, news, sos_inference_api, sos_article_api, source_api
 
 urlpatterns = [
     path('analyze-sos/', sos_inference_api.analyze_sos, name='ai-analyze-sos'),
@@ -25,6 +25,15 @@ urlpatterns = [
     # ── Crawler endpoints ──────────────────────────────────────────────────
     # Chạy pipeline crawl tin thiên tai
     path('crawl/', views.run_crawl, name='ai-run-crawl'),
+    # Xem trạng thái / đổi lịch quét tự động
+    path('crawl/schedule/', views.crawl_schedule, name='ai-crawl-schedule'),
+
+    # Quản lý nguồn quét, đọc thử RSS, nhập tay một bài
+    path('sources/', source_api.sources, name='ai-sources'),
+    path('sources/preview/', source_api.preview, name='ai-source-preview'),
+    path('sources/<int:pk>/', source_api.source_detail, name='ai-source-detail'),
+    path('crawled/bulk-reject/', views.bulk_reject, name='ai-bulk-reject'),
+    path('crawled/manual/', source_api.manual_post, name='ai-manual-post'),
 
     # Danh sách bài đã crawl (có lọc theo status, platform)
     path('crawled/', views.crawled_list, name='ai-crawled-list'),

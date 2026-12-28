@@ -11,7 +11,9 @@ from typing import Dict, List, Any, Tuple
 
 # ─── 1. BỘ TỪ KHÓA NGUY CẤP SINH TỬ (EMERGENCY OVERRIDE) ─────────────────────
 EMERGENCY_RESCUE_PATTERNS = [
-    re.compile(r'(cứu|giải cứu|cứu hộ)\s+(với|giúp|gấp|khẩn|nhanh|ngay|hộ|em|nhà|bà con)', re.I),
+    re.compile(r'^\s*cứu hộ[.!?\s]*$', re.I),
+    # “Đội cứu hộ” alone is a noun, not a request for emergency assistance.
+    re.compile(r'\b(cứu|giải cứu|cứu hộ)\s+(với|giúp|gấp|khẩn|nhanh|ngay|em|nhà|bà con)\b', re.I),
     re.compile(r'(ngập|nước)\s+(lên|tới|đến|ngang)\s+(cổ|ngực|mũi|nóc|mái|trần|gác|đầu)', re.I),
     re.compile(r'(kẹt|mắc kẹt)\s+(trên|ở|trong)\s+(mái|nóc|gác|cột|ngọn cây|tầng 2|tầng 3)', re.I),
     re.compile(r'(chìm|lật|thủng|trôi)\s+(thuyền|cano|ca nô|xuồng|bè|nhà)', re.I),
@@ -207,7 +209,8 @@ def refine_entities(text: str, existing_entities: List[Dict[str, Any]]) -> List[
     for reg in LOCATION_REGEXES:
         for m in reg.finditer(text):
             s, e = m.start(), m.end()
-            val = text[s:e].strip(' ,.')
+            s += len(text[s:e]) - len(text[s:e].lstrip(' ,.'))
+            val = text[s:e].rstrip(' ,.')
             if len(val) >= 4 and not overlaps(s, s + len(val)):
                 entities.append({
                     'start': s,

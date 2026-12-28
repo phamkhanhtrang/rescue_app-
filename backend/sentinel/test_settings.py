@@ -21,3 +21,5 @@ PASSWORD_RESET_TIMEOUT = 15 * 60
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 MEDIA_URL = '/media/'
 MEDIA_ROOT = ''
+AI_BACKGROUND_INLINE = True
+SOS_NOTE_ANALYSIS_ENABLED = False

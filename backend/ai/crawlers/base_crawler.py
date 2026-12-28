@@ -5,9 +5,24 @@ Abstract base class cho tất cả các crawler.
 """
 
 import hashlib
+import html
+import re
+import unicodedata
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
+
+
+class CrawlError(Exception):
+    """Không quét được gì; nội dung lỗi viết cho admin đọc trên web."""
+
+
+def clean_text(text: str) -> str:
+    """Bỏ thẻ HTML và giải mã ký tự (có báo mã hóa hai lần: B&amp;atilde;o → Bão)."""
+    text = html.unescape(html.unescape(text or ''))
+    text = re.sub(r'<[^>]+>', ' ', text)
+    return ' '.join(unicodedata.normalize('NFC', text).split())
 
 
 @dataclass
@@ -20,6 +35,7 @@ class CrawledItem:
     source_url:      str          # URL gốc duy nhất
     raw_title:       str          # Tiêu đề bài viết
     raw_content:     str          # Nội dung tóm tắt / mô tả
+    posted_at:       Optional[datetime] = None   # Giờ đăng ở nguồn; None = không rõ
     content_hash:    str = field(init=False)  # Tự tính sau khi khởi tạo
 
     def __post_init__(self):
@@ -44,6 +60,12 @@ class BaseCrawler(ABC):
         'landslide', 'storm', 'disaster', 'emergency', 'alert',
     ]
 
+    # Cụm từ chứa từ khóa nhưng không nói về thiên tai.
+    NOT_DISASTER_PHRASES = ['bão giá', 'bão sale', 'bão mạng', 'bão lòng', 'lũ lượt']
+
+    _KEYWORD_RE = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, DISASTER_KEYWORDS)) + r')(?!\w)')
+    _EXCLUDE_RE = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, NOT_DISASTER_PHRASES)) + r')(?!\w)')
+
     @abstractmethod
     def fetch(self) -> list[CrawledItem]:
         """Crawl và trả về danh sách CrawledItem."""
@@ -51,5 +73,6 @@ class BaseCrawler(ABC):
 
     def is_disaster_related(self, text: str) -> bool:
         """Kiểm tra bài viết có liên quan đến thiên tai không."""
-        text_lower = text.lower()
-        return any(kw in text_lower for kw in self.DISASTER_KEYWORDS)
+        # Khớp trọn từ: "lũ" không được khớp với "thung lũng" hay "lũy kế".
+        text = self._EXCLUDE_RE.sub(' ', clean_text(text).lower())
+        return bool(self._KEYWORD_RE.search(text))

@@ -87,7 +87,7 @@ class TwoModelFlowTests(TestCase):
         from .crawler_pipeline import run_facebook_crawl_pipeline
         crawler.return_value.fetch.return_value=[SimpleNamespace(source_url='https://example.org/new',raw_title='',
             raw_content='Một bài chưa xác định',facebook_post_id='post-2')]
-        result=run_facebook_crawl_pipeline()
+        result=run_facebook_crawl_pipeline(group_ids=['9'])
         self.assertEqual(result['saved'],1)
         article=CrawledArticle.objects.get(source_url='https://example.org/new')
         self.assertEqual(article.status,'ANALYZED')
@@ -96,6 +96,12 @@ class TwoModelFlowTests(TestCase):
 
 
 class AggregationTests(SimpleTestCase):
+    def test_rescue_team_mention_is_not_an_emergency_override(self):
+        from .sos_ml.hybrid_guardrails import check_emergency
+        self.assertFalse(check_emergency('Đội cứu hộ đã về tới nhà an toàn.')[0])
+        for message in ['Cứu hộ!', 'Cứu hộ gấp', 'Cứu em với']:
+            self.assertIn('RESCUE', check_emergency(message)[1])
+
     def test_ambiguous_people_count_not_guessed(self):
         result=prediction()
         result['entities']=[{'label':'PEOPLE_COUNT','text':'3 người'}, {'label':'PEOPLE_COUNT','text':'5 người'}]
@@ -109,14 +115,19 @@ class AggregationTests(SimpleTestCase):
             def encode(self, text, **kwargs): return [1]
         class Predictor:
             ta=tb=Tokenizer()
-            def predict(self,text):
+            def predict(self,text, *, normalized=False):
                 result=prediction()
+                result['decision_source']='MODEL'
                 result['entities']=[{'label':'LOCATION','text':text[:1],'start':0,'end':1}]
                 return result
         get.return_value=Predictor()
         text='a ' * 600
         with patch('ai.sos_ml.preprocess.segmented_words', return_value=[('a',i,i+1) for i in range(0,len(text.strip()),2)]):
-            result=predict_article('',text)
+            raw = 'a_  ' * 600
+            result=predict_article('',raw)
+        self.assertEqual(result['text'], text.strip())
+        self.assertEqual(result['original_text'], raw.strip())
+        self.assertEqual(result['decision_source'], 'MODEL')
         self.assertEqual(len(result['chunks']),3)
         self.assertEqual(''.join(result['text'][c['start']:c['end']] for c in result['chunks']),result['text'])
         for entity in result['entities']:

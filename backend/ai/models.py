@@ -7,6 +7,7 @@ Bảng này là "kho đệm" trước khi dữ liệu được duyệt và tạo
 
 import uuid
 from django.db import models
+from django.utils import timezone
 
 
 class CrawledArticle(models.Model):
@@ -95,6 +96,8 @@ class CrawledArticle(models.Model):
     reject_reason   = models.CharField(max_length=200, blank=True, null=True,
                                        verbose_name='Lý do từ chối')
 
+    # Bài Facebook chỉ ghi ngày thì lưu 23:59:59 của ngày đó (xem parse_fb_time).
+    posted_at       = models.DateTimeField(null=True, blank=True, verbose_name='Giờ đăng ở nguồn')
     crawled_at      = models.DateTimeField(auto_now_add=True, verbose_name='Thời gian crawl')
     analyzed_at     = models.DateTimeField(null=True, blank=True, verbose_name='Thời gian phân tích')
     is_published = models.BooleanField(default=False, db_index=True)
@@ -120,3 +123,44 @@ class NewsPublicationEvent(models.Model):
 
     class Meta:
         ordering = ['-created_at', '-id']
+
+
+class CrawlJob(models.Model):
+    """Lịch và kết quả lần quét gần nhất; mỗi loại quét một dòng. Xem ai/crawl_jobs.py."""
+
+    kind             = models.CharField(max_length=20, primary_key=True,
+                                        choices=(('NEWS', 'Báo chí'), ('FACEBOOK', 'Facebook')))
+    interval_minutes = models.PositiveIntegerField(default=0, verbose_name='Chu kỳ (phút), 0 = tắt')
+    next_run_at      = models.DateTimeField(null=True, blank=True)
+    running_since    = models.DateTimeField(null=True, blank=True)
+    last_started_at  = models.DateTimeField(null=True, blank=True)
+    last_finished_at = models.DateTimeField(null=True, blank=True)
+    last_ok          = models.BooleanField(null=True)
+    last_message     = models.TextField(blank=True, default='')
+    last_saved       = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = 'crawl_jobs'
+
+
+class CrawlSource(models.Model):
+    """Nguồn quét do admin quản lý: một link RSS hoặc một nhóm Facebook."""
+
+    kind            = models.CharField(max_length=20, choices=(('NEWS', 'Báo chí'), ('FACEBOOK', 'Facebook')))
+    code            = models.CharField(max_length=20, verbose_name='Mã ghi vào source_platform của bài')
+    name            = models.CharField(max_length=100)
+    url             = models.CharField(max_length=500, unique=True)
+    external_id     = models.CharField(max_length=100, blank=True, default='', verbose_name='Mã nhóm Facebook')
+    enabled         = models.BooleanField(default=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    last_ok         = models.BooleanField(null=True)
+    last_message    = models.TextField(blank=True, default='')
+    last_found      = models.PositiveIntegerField(default=0)
+    created_at      = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'crawl_sources'
+
+    def record(self, ok, message, found=0):
+        self.last_checked_at, self.last_ok, self.last_message, self.last_found = timezone.now(), ok, message, found
+        self.save(update_fields=['last_checked_at', 'last_ok', 'last_message', 'last_found'])

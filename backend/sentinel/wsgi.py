@@ -14,3 +14,7 @@ from django.core.wsgi import get_wsgi_application
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "sentinel.settings")
 
 application = get_wsgi_application()
+
+from ai.crawl_jobs import start_scheduler  # noqa: E402 - cần Django nạp xong app
+
+start_scheduler()

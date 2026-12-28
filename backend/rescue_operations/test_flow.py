@@ -84,6 +84,26 @@ class RescueFlowTests(TestCase):
         updated_page = self.client.get('/rescue_operations/sos/?include_images=0')
         self.assertIs(updated_page.data['results'][0]['is_seen_by_admin'], True)
 
+    def test_unread_count_ignores_closed_sos(self):
+        for status in ('PENDING', 'IN_PROGRESS', 'RESOLVED', 'CANCELLED'):
+            SOSSignal.objects.create(citizen=self.citizen, location_lat=16, location_lng=108, status=status)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.get('/rescue_operations/sos/unread-count/').data['count'], 2)
+
+    def test_admin_assigns_a_team_to_one_sos_inside_a_zone(self):
+        self.resources()
+        target, other = (SOSSignal.objects.create(citizen=self.citizen, zone=self.zone, location_lat=16, location_lng=108)
+                         for _ in range(2))
+        self.client.force_authenticate(self.admin)
+        response = self.client.post('/reporting/missions/create/', {
+            'rescuer': str(self.team.pk), 'zone': str(self.zone.pk), 'sos_ids': [str(target.pk)],
+        }, format='json')
+        self.assertEqual(response.status_code, 201)
+        target.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(str(target.assigned_mission_id), str(response.data['id']))
+        self.assertIsNone(other.assigned_mission_id)
+
     def test_citizen_sos_requires_previous_request_to_be_finished(self):
         self.client.force_authenticate(self.citizen)
         draft_path = '/rescue_operations/sos/draft/'

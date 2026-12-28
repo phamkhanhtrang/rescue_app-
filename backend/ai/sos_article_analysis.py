@@ -15,9 +15,14 @@ def article_text(title, content):
 
 def predict_article(title, content):
     from .sos_ml.preprocess import segmented_words
-    text = article_text(title, content)
-    if not text or len(text) > 100000:
+    from .sos_ml.text_normalizer import clean_text_for_pipeline
+    original = article_text(title, content)
+    if not original or len(original) > 100000:
         raise ValueError('Bài trống hoặc dài hơn 100.000 ký tự; cần kiểm tra thủ công.')
+    # Chunking, token budgets and returned entity offsets must use the same string.
+    text = clean_text_for_pipeline(original)
+    if not text:
+        raise ValueError('Bài trống sau chuẩn hóa.')
     with _lock:
         predictor = get_predictor('both')
         words = segmented_words(text)
@@ -34,7 +39,7 @@ def predict_article(title, content):
         chunks.append((start, len(text)))
         results = []
         for a, b in chunks:
-            result = predictor.predict(text[a:b])
+            result = predictor.predict(text[a:b], normalized=True)
             results.append({'start': a, 'end': b, 'prediction': result})
     first = results[0]['prediction']
     entities = []
@@ -50,7 +55,9 @@ def predict_article(title, content):
         return list(dict.fromkeys(c['prediction'][key] for c in results if c['prediction'].get(key)))
 
     from .sos_ml.hybrid_guardrails import check_emergency
+    sources = distinct('decision_source')
     result = {'method': 'phobert_two_model_v1', 'mode': 'both', 'text': text,
+            'original_text': original,
             'is_request': any(c['prediction']['is_request'] for c in results),
             'request_score': max(c['prediction']['request_score'] for c in results),
             'needs': union('needs'), 'candidate_needs': union('candidate_needs'),
@@ -60,7 +67,8 @@ def predict_article(title, content):
             'chunks': results, 'aggregation': 'any_request_union_needs; max_scores; all_spans',
             'severity_source': 'need_mapping_not_a_model_prediction',
             # Luật nào đã can thiệp ở bất kỳ đoạn nào, và bài có dấu hiệu nguy hiểm tính mạng không.
-            'decision_sources': distinct('decision_source'),
+            'decision_sources': sources,
+            'decision_source': sources[0] if len(sources) == 1 else None,
             'guardrail_applied': next(iter(distinct('guardrail_applied')), None),
             'emergency_detected': check_emergency(text)[0]}
     result['triage'] = triage(result)

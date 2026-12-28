@@ -164,7 +164,7 @@ class IntakePipelineTests(TestCase):
         with patch('ai.sos_article_analysis.predict_article', return_value=note_prediction()):
             response = client.post('/rescue_operations/sos/create/', {
                 'location_lat': '16.0005000', 'location_lng': '108.0000000', 'people_count': 3,
-                'emergency_type': 'MEDICAL', 'note': 'Nhà có bà cụ khó thở'}, format='json', HTTP_X_SOS_KEY=key)
+                'emergency_type': 'MEDICAL', 'phone': '0900000001', 'note': 'Nhà có bà cụ khó thở'}, format='json', HTTP_X_SOS_KEY=key)
         self.assertEqual(response.status_code, 201, response.data)
         created = SOSSignal.objects.get(pk=response.data['id'])
         self.assertIsNotNone(created.zone_id)
@@ -177,7 +177,7 @@ class IntakePipelineTests(TestCase):
         with patch('ai.clustering.run_clustering', side_effect=RuntimeError('boom')):
             response = client.post('/rescue_operations/sos/create/', {
                 'location_lat': '16.0', 'location_lng': '108.0', 'people_count': 1,
-                'emergency_type': 'RESCUE'}, format='json', HTTP_X_SOS_KEY=key)
+                'emergency_type': 'RESCUE', 'phone': '0900000002', 'note': 'Cần cứu hộ gấp'}, format='json', HTTP_X_SOS_KEY=key)
         self.assertEqual(response.status_code, 201, response.data)
 
 

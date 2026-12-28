@@ -35,7 +35,7 @@ def mission_list(request):
     if active and active.lower() in ['1', 'true', 'yes']:
         queryset = queryset.filter(status__in=['PENDING_ACCEPTANCE', 'ACCEPTED', 'ON_MY_WAY', 'ACTIVE', 'NEEDS_HELP'])
     serializer = MissionSerializer(queryset, many=True)
-    return Response({'count': queryset.count(), 'results': serializer.data})
+    return Response({'count': len(serializer.data), 'results': serializer.data})
 
 
 @api_view(['POST'])
@@ -155,7 +155,7 @@ def resource_list(request):
     if available is not None:
         queryset = queryset.filter(is_available=available.lower() == 'true')
     serializer = ResourceSerializer(queryset, many=True)
-    return Response({'count': queryset.count(), 'results': serializer.data})
+    return Response({'count': len(serializer.data), 'results': serializer.data})
 
 
 @api_view(['POST'])

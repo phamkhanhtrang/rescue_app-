@@ -1,7 +1,10 @@
+from django.db.models import Exists
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.exceptions import InvalidToken
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
-from .models import RevokedSession
+from .models import RevokedSession, User
 
 
 def issue_session(user):
@@ -18,9 +21,20 @@ def issue_session(user):
 
 class AccountJWTAuthentication(JWTAuthentication):
     def get_user(self, validated_token):
-        user = super().get_user(validated_token)
+        # Gộp tài khoản và trạng thái thu hồi phiên vào một truy vấn (DB ở xa, ~100ms/truy vấn).
+        try:
+            user_id = validated_token[api_settings.USER_ID_CLAIM]
+        except KeyError as exc:
+            raise InvalidToken('Token không có thông tin tài khoản.') from exc
+        user = User.objects.annotate(
+            _session_revoked=Exists(RevokedSession.objects.filter(sid=validated_token.get('sid', '')))
+        ).filter(**{api_settings.USER_ID_FIELD: user_id}).first()
+        if user is None:
+            raise AuthenticationFailed('Không tìm thấy tài khoản.', code='user_not_found')
+        if not user.is_active:
+            raise AuthenticationFailed('Tài khoản đã bị khóa.', code='user_inactive')
         if validated_token.get('session_version', 0) != user.session_version:
             raise AuthenticationFailed('Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.')
-        if RevokedSession.objects.filter(sid=validated_token.get('sid', '')).exists():
+        if user._session_revoked:
             raise AuthenticationFailed('Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.')
         return user

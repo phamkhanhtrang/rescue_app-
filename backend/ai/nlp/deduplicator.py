@@ -37,7 +37,7 @@ def compute_hash(title: str, content: str) -> str:
 
 
 def is_duplicate(source_url: str, content_hash: str,
-                 title: str, content: str) -> tuple[bool, str]:
+                 title: str, content: str, check_similar: bool = True) -> tuple[bool, str]:
     """
     Kiểm tra bài viết có bị trùng với dữ liệu trong DB không.
 
@@ -46,6 +46,7 @@ def is_duplicate(source_url: str, content_hash: str,
         content_hash: MD5 hash nội dung (tính sẵn từ CrawledItem).
         title:        Tiêu đề.
         content:      Nội dung.
+        check_similar: False = chỉ coi là trùng khi cùng URL hoặc nguyên văn.
 
     Returns:
         (is_dup: bool, reason: str)
@@ -60,6 +61,9 @@ def is_duplicate(source_url: str, content_hash: str,
     # ── Tầng 1: Trùng hash ───────────────────────────────────────────────────
     if CrawledArticle.objects.filter(content_hash=content_hash).exists():
         return True, 'hash_match'
+
+    if not check_similar:
+        return False, ''
 
     # ── Tầng 2: So sánh nội dung tương tự (trong 24h gần đây) ───────────────
     cutoff    = timezone.now() - timedelta(hours=RECENT_HOURS)
