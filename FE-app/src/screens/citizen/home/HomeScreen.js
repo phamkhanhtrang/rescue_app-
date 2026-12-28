@@ -28,6 +28,7 @@ import SOSButton from '../../../components/citizen/home/SOSButton';
 import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
+import { SEVERITY } from '../../../constants/symbols';
 import { useNetworkStatus } from '../../../context/NetworkContext';
 import {
   checkPermissionsBatch,
@@ -42,13 +43,6 @@ const PLATFORM_CONFIG = {
   THANHNIEN: { label: 'Thanh Niên', color: '#1D4ED8', bg: '#DBEAFE', border: '#BFDBFE' },
   DANTRI: { label: 'Dân Trí', color: '#047857', bg: '#D1FAE5', border: '#A7F3D0' },
   GDACS: { label: 'GDACS', color: '#C2410C', bg: '#FFEDD5', border: '#FED7AA' },
-};
-
-const SEVERITY_CONFIG = {
-  CRITICAL: { label: 'Khẩn cấp', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA', icon: '🔴' },
-  HIGH: { label: 'Nguy cơ cao', color: '#EA580C', bg: '#FFF7ED', border: '#FFEDD5', icon: '🟠' },
-  MEDIUM: { label: 'Theo dõi', color: '#0284C7', bg: '#F0F9FF', border: '#BAE6FD', icon: '🔵' },
-  LOW: { label: 'Thông tin', color: '#475569', bg: '#F8FAFC', border: '#E2E8F0', icon: '⚪' },
 };
 
 const cleanHtml = (str) => {
@@ -376,7 +370,7 @@ const HomeScreen = ({ navigation }) => {
               const platformKey = (item.source_platform || '').toUpperCase();
               const plt = PLATFORM_CONFIG[platformKey] || { label: item.source_platform || 'Báo chí' };
               const sevKey = (item.severity || item.extracted_severity || 'LOW').toUpperCase();
-              const sev = SEVERITY_CONFIG[sevKey] || SEVERITY_CONFIG.LOW;
+              const sev = SEVERITY[sevKey] || SEVERITY.LOW;
               const title = item.title || item.raw_title || 'Bản tin thiên tai';
               const summary = item.summary || item.raw_content;
               const location = item.location || item.extracted_location;
@@ -489,11 +483,11 @@ const HomeScreen = ({ navigation }) => {
 
                   {(() => {
                     const sKey = (selectedNews?.severity || selectedNews?.extracted_severity || 'LOW').toUpperCase();
-                    const sev = SEVERITY_CONFIG[sKey] || SEVERITY_CONFIG.LOW;
+                    const sev = SEVERITY[sKey] || SEVERITY.LOW;
                     return (
                       <View style={[styles.modalTagChip, { backgroundColor: sev.bg, borderColor: sev.border }]}>
                         <Text style={[styles.modalTagChipText, { color: sev.color, fontWeight: '700' }]}>
-                          {sev.icon} {sev.label}
+                          {sev.emoji} {sev.label}
                         </Text>
                       </View>
                     );

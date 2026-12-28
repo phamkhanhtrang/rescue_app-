@@ -8,7 +8,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
  *  - Chế độ Bản đồ Sáng / Vệ tinh (Light Mode / Satellite toggle)
  *  - Cụm nút điều khiển điều hướng thông minh (Locate Me 🎯, Đổi kiểu bản đồ 🗺️, Chú giải ℹ️, Refresh 🔄)
  *  - Panel Bảng Chú Giải Màu Sắc (Map Legend Panel)
- *  - Marker Zone (🔴 Cần cứu trợ gấp / 🟡 Đang ứng cứu / 🟢 Đã an toàn) & Rescuer Pin 🚁
+ *  - Ký hiệu vùng, đội cứu hộ, báo cáo: theo bộ chuẩn constants/symbols.js
  *  - Vùng cảnh báo nguy hiểm (Circles) màu sắc trực quan
  * ─────────────────────────────────────────────────────────────────────────────
  */
@@ -17,7 +17,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
   ActivityIndicator, Animated, ScrollView,
-  Modal, Linking, Image
+  Modal, Linking, Image, useWindowDimensions
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
@@ -30,6 +30,10 @@ import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import CustomModal from '../../../components/common/CustomModal';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
+import { layoutPoints, zoomFromRegion } from '../../../utils/mapLayout';
+import { getReportRoad, isMapPointValid, reportToPoint, teamToPoint, zoneToPoint } from '../../../utils/mapPoints';
+import { ACTIVE_MISSION_STATUSES, getHazardIcon, getSeverity, TEAM, ZONE } from '../../../constants/symbols';
+import { MapClusters, MapLegendRows, RoundPin, TeamPin, ZoneArea, ZonePin } from '../../../components/common/MapSymbols';
 
 
 // ─── Mission statuses tính là "có đội" ───────────────────────────────────────
@@ -55,46 +59,6 @@ const formatDistanceLabel = (lat1, lng1, lat2, lng2) => {
   const km = R * c;
   if (km < 1) return `Cách ~${Math.round(km * 1000)} m`;
   return `Cách ~${km.toFixed(1).replace('.', ',')} km`;
-};
-
-const ACTIVE_MISSION_STATUSES = ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'];
-
-/**
- * Tính màu marker cho một zone dựa vào:
- *  - zone.status === 'RESOLVED'      → xanh
- *  - có mission active cho zone đó  → vàng
- *  - không có                        → đỏ (nhấp nháy)
- */
-const getZoneMarkerState = (zone, activeMissionZoneIds) => {
-  if (zone.status === 'RESOLVED') return 'resolved';  // xanh
-  if (activeMissionZoneIds.has(zone.id)) return 'has_team'; // vàng
-  return 'no_team'; // đỏ nhấp nháy
-};
-
-const ZONE_MARKER_COLOR = {
-  no_team:  '#B7131A', // đỏ
-  has_team: '#FDD835', // vàng
-  resolved: '#43A047', // xanh
-};
-
-const ZONE_MARKER_LABEL = {
-  no_team:  'Chưa có đội cứu hộ',
-  has_team: 'Đội đang trên đường',
-  resolved: 'Đã được giải quyết',
-};
-
-// ─── Màu vùng cảnh báo theo severity ─────────────────────────────────────────
-const getAlertZoneColor = (severity) => {
-  switch ((severity || '').toUpperCase()) {
-    case 'CRITICAL':
-    case 'EMERGENCY':
-      return { fill: 'rgba(183,19,26,0.22)', stroke: '#B7131A' };
-    case 'WARNING':
-    case 'HIGH':
-      return { fill: 'rgba(255,179,0,0.22)', stroke: '#FFB300' };
-    default:
-      return { fill: 'rgba(30,136,229,0.18)', stroke: '#1E88E5' };
-  }
 };
 
 // ─── Bán kính vùng cảnh báo (m) theo severity ────────────────────────────────
@@ -127,6 +91,8 @@ const BlinkingDot = ({ color }) => {
     </Animated.View>
   );
 };
+
+const INITIAL_DELTA = 0.05;
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 const MapScreen = ({ navigation, route }) => {
@@ -215,6 +181,8 @@ const MapScreen = ({ navigation, route }) => {
   // Map view custom options
   const [mapType, setMapType]                 = useState('standard'); // 'standard' | 'satellite'
   const [showLegend, setShowLegend]           = useState(false);
+  const { width: screenWidth }                = useWindowDimensions();
+  const [mapZoom, setMapZoom]                 = useState(() => zoomFromRegion(INITIAL_DELTA, screenWidth));
   const [isBottomCollapsed, setIsBottomCollapsed] = useState(false);
 
   // ─── Lấy GPS (Tức thì qua cache + cập nhật ngầm độ chính xác cao) ────────
@@ -234,6 +202,12 @@ const MapScreen = ({ navigation, route }) => {
         .then(async (loc) => {
           if (loc) {
             setLocation(loc.coords);
+            mapRef.current?.animateToRegion({
+              latitude: loc.coords.latitude,
+              longitude: loc.coords.longitude,
+              latitudeDelta: INITIAL_DELTA,
+              longitudeDelta: INITIAL_DELTA,
+            }, 500);
             try {
               let reverse = await Location.reverseGeocodeAsync({
                 latitude: loc.coords.latitude,
@@ -337,12 +311,23 @@ const MapScreen = ({ navigation, route }) => {
 
   const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'NO_TEAM' | 'HAS_TEAM' | 'ALERTS'
 
+  const zoneHasTeam = (zone) => activeMissionZoneIds.has(zone.id);
+  const zonesWithTeamCount = zonesList.filter(zoneHasTeam).length;
   const filteredZones = zonesList.filter(zone => {
-    const state = getZoneMarkerState(zone, activeMissionZoneIds);
-    if (filterType === 'NO_TEAM') return state === 'no_team';
-    if (filterType === 'HAS_TEAM') return state === 'has_team' || state === 'resolved';
+    if (filterType === 'NO_TEAM') return !zoneHasTeam(zone);
+    if (filterType === 'HAS_TEAM') return zoneHasTeam(zone);
     return true;
   });
+
+  const showReports = filterType === 'ALL' || filterType === 'ALERTS';
+  const placed = layoutPoints([
+    ...(filterType !== 'ALERTS' ? filteredZones.map(zoneToPoint) : []),
+    ...(showReports ? fieldReportsList.map(reportToPoint) : []),
+    ...rescuersList.map(teamToPoint),
+  ].filter(isMapPointValid), mapZoom);
+  // Vị trí của ký hiệu đứng riêng; ký hiệu đã nằm trong cụm thì không có ở đây
+  const pins = new Map(placed.filter((p) => p.members.length === 1)
+    .map((p) => [p.key, { latitude: p.lat, longitude: p.lng }]));
 
   return (
     <ScreenSafeArea style={styles.safe}>
@@ -362,14 +347,14 @@ const MapScreen = ({ navigation, route }) => {
             style={[styles.filterChip, filterType === 'NO_TEAM' && styles.filterChipActiveRed]}
             onPress={() => setFilterType('NO_TEAM')}
           >
-            <Text style={[styles.filterText, filterType === 'NO_TEAM' && styles.filterTextActiveRed]}>🔴 Cần cứu trợ ({zonesList.filter(z => getZoneMarkerState(z, activeMissionZoneIds) === 'no_team').length})</Text>
+            <Text style={[styles.filterText, filterType === 'NO_TEAM' && styles.filterTextActiveRed]}>{ZONE.icon} Chưa có đội ({zonesList.length - zonesWithTeamCount})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.filterChip, filterType === 'HAS_TEAM' && styles.filterChipActiveYellow]}
             onPress={() => setFilterType('HAS_TEAM')}
           >
-            <Text style={[styles.filterText, filterType === 'HAS_TEAM' && styles.filterTextActiveYellow]}>🟡 Đang ứng cứu ({zonesList.filter(z => getZoneMarkerState(z, activeMissionZoneIds) !== 'no_team').length})</Text>
+            <Text style={[styles.filterText, filterType === 'HAS_TEAM' && styles.filterTextActiveYellow]}>{TEAM.icon} Đã có đội ({zonesWithTeamCount})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -397,12 +382,13 @@ const MapScreen = ({ navigation, route }) => {
             provider={PROVIDER_GOOGLE}
             style={styles.map}
             mapType={mapType}
-            region={{
+            initialRegion={{
               latitude:      location.latitude,
               longitude:     location.longitude,
-              latitudeDelta:  0.05,
-              longitudeDelta: 0.05,
+              latitudeDelta:  INITIAL_DELTA,
+              longitudeDelta: INITIAL_DELTA,
             }}
+            onRegionChangeComplete={(reg) => setMapZoom(zoomFromRegion(reg.longitudeDelta, screenWidth))}
             showsUserLocation={true}
             showsMyLocationButton={false}
             zoomEnabled={true}
@@ -410,7 +396,7 @@ const MapScreen = ({ navigation, route }) => {
           >
             {/* ── Vùng cảnh báo từ alerts API ─────────────────────────────── */}
             {(filterType === 'ALL' || filterType === 'ALERTS') && alertsList.map((alert) => {
-              const colors = getAlertZoneColor(alert.severity);
+              const colors = getSeverity(alert.severity === 'EMERGENCY' ? 'CRITICAL' : alert.severity === 'WARNING' ? 'HIGH' : alert.severity);
               const radius = getAlertRadius(alert.severity);
               return (
                 <Circle
@@ -421,14 +407,14 @@ const MapScreen = ({ navigation, route }) => {
                   }}
                   radius={radius}
                   fillColor={colors.fill}
-                  strokeColor={colors.stroke}
+                  strokeColor={colors.color}
                   strokeWidth={2}
                 />
               );
             })}
 
             {/* ── Điểm / Đoạn đường sự cố từ người dân (1 điểm = chỉ icon, đoạn đường = tô màu + icon, kèm số vote) ── */}
-            {(filterType === 'ALL' || filterType === 'ALERTS') && fieldReportsList.map((rep) => {
+            {showReports && fieldReportsList.map((rep) => {
               const rLat = parseFloat(rep.location_lat);
               const rLng = parseFloat(rep.location_lng);
               if (!rLat || !rLng || isNaN(rLat) || isNaN(rLng)) return null;
@@ -436,20 +422,14 @@ const MapScreen = ({ navigation, route }) => {
               const isVer = rep.status === 'VERIFIED' || rep.is_verified;
               const isReceding = rep.status === 'RECEDING';
               const strokeCol = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
-              const roadCoords =
-                Array.isArray(rep.road_geometry) && rep.road_geometry.length >= 2
-                  ? rep.road_geometry
-                      .map((pt) => ({
-                        latitude: parseFloat(Array.isArray(pt) ? pt[0] : pt.lat),
-                        longitude: parseFloat(Array.isArray(pt) ? pt[1] : pt.lng),
-                      }))
-                      .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
-                  : [];
+              const roadCoords = getReportRoad(rep);
               const hasSegment = roadCoords.length >= 2;
               const markerPt = hasSegment
                 ? roadCoords[Math.floor(roadCoords.length / 2)]
                 : { latitude: rLat, longitude: rLng };
               const voteCount = rep.total_votes || rep.report_count || 1;
+              const pin = pins.get(`report:${rep.id}`);
+              if (!pin) return null;
               const openQuickSheet = () => focusOnReport(rep, markerPt);
 
               return (
@@ -473,26 +453,18 @@ const MapScreen = ({ navigation, route }) => {
                   )}
                   <Marker
                     key={`field-rep-marker-${rep.id}-${voteCount}-${rep.status}`}
-                    coordinate={markerPt}
+                    coordinate={pin}
                     anchor={{ x: 0.5, y: 0.5 }}
                     zIndex={5}
                     onPress={openQuickSheet}
                   >
                     <View collapsable={false} pointerEvents="none" style={styles.reportPinWrap}>
-                      <View
-                        collapsable={false}
-                        style={[
-                          styles.reportPinCircle,
-                          {
-                            backgroundColor: strokeCol,
-                            borderColor: isReceding ? '#FEF08A' : '#FFFFFF',
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name={isCleared ? 'checkmark' : 'warning'}
-                          size={13}
-                          color="#FFFFFF"
+                      <View collapsable={false} style={{ marginTop: 6 }}>
+                        <RoundPin
+                          color={strokeCol}
+                          icon={getHazardIcon(rep.hazard_type)}
+                          size={26}
+                          borderColor={isReceding ? '#FEF08A' : '#FFFFFF'}
                         />
                       </View>
                       <View collapsable={false} style={styles.voteCountBadge}>
@@ -506,52 +478,36 @@ const MapScreen = ({ navigation, route }) => {
 
             {/* ── Zone Markers & Boundaries (Pin tròn gọn 28px, nền mờ 0.12 rõ tên đường) ── */}
             {(filterType !== 'ALERTS') && filteredZones.map((zone) => {
-              const state   = getZoneMarkerState(zone, activeMissionZoneIds);
-              const color   = ZONE_MARKER_COLOR[state];
-              const label   = ZONE_MARKER_LABEL[state];
+              const hasTeam = zoneHasTeam(zone);
+              const severity = getSeverity(zone.severity);
               const lat     = parseFloat(zone.location_lat);
               const lng     = parseFloat(zone.location_lng);
               if (!lat || !lng || isNaN(lat) || isNaN(lng)) return null;
-              const zoneIcon = state === 'resolved' ? '✓' : state === 'has_team' ? '🚑' : '🎯';
+              const pin = pins.get(`zone:${zone.id}`);
 
               return (
                 <React.Fragment key={`zone-frag-${zone.id}`}>
-                  <Circle
-                    center={{ latitude: lat, longitude: lng }}
+                  <ZoneArea
+                    latitude={lat}
+                    longitude={lng}
                     radius={Number(zone.radius_meters) || 800}
-                    fillColor={state === 'no_team' ? 'rgba(220, 38, 38, 0.12)' : 'rgba(245, 158, 11, 0.12)'}
-                    strokeColor={color}
-                    strokeWidth={2}
-                    zIndex={1}
+                    severity={zone.severity}
+                    hasTeam={hasTeam}
                   />
 
-                  <Marker
-                    coordinate={{ latitude: lat, longitude: lng }}
+                  {pin && <Marker
+                    coordinate={pin}
                     anchor={{ x: 0.5, y: 0.5 }}
                     zIndex={2}
                   >
-                    <View
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 14,
-                        backgroundColor: color,
-                        borderWidth: 2,
-                        borderColor: '#FFF',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        elevation: 3,
-                      }}
-                      collapsable={false}
-                      pointerEvents="none"
-                    >
-                      <Text style={{ fontSize: 12, color: '#FFF', fontWeight: '900' }}>{zoneIcon}</Text>
-                    </View>
+                    <ZonePin severity={zone.severity} />
 
                     <Callout tooltip>
                       <View style={styles.calloutBox}>
-                        <Text style={styles.calloutTitle}>📍 {zone.name}</Text>
-                        <Text style={[styles.calloutStatus, { color }]}>{label}</Text>
+                        <Text style={styles.calloutTitle}>{ZONE.icon} {zone.name}</Text>
+                        <Text style={[styles.calloutStatus, { color: severity.color }]}>
+                          {severity.label} · {hasTeam ? 'Đã có đội' : 'Chưa có đội'}
+                        </Text>
                         {zone.incident_type ? (
                           <Text style={styles.calloutMeta}>⚠️ {zone.incident_type}</Text>
                         ) : null}
@@ -566,7 +522,7 @@ const MapScreen = ({ navigation, route }) => {
                         ) : null}
                       </View>
                     </Callout>
-                  </Marker>
+                  </Marker>}
                 </React.Fragment>
               );
             })}
@@ -575,20 +531,17 @@ const MapScreen = ({ navigation, route }) => {
             {rescuersList.map((rescuer) => {
               const rp = rescuer.rescuer_profile;
               if (!rp) return null;
+              const pin = pins.get(`team:${rescuer.id}`);
+              if (!pin) return null;
               const unitName = rp.unit_name || 'Đội Cứu Hộ';
               return (
                 <Marker
                   key={`rescuer-${rescuer.id}`}
-                  coordinate={{
-                    latitude:  parseFloat(rp.current_lat),
-                    longitude: parseFloat(rp.current_lng),
-                  }}
+                  coordinate={pin}
                   anchor={{ x: 0.5, y: 0.5 }}
                   zIndex={999}
                 >
-                  <View style={styles.rescuerCirclePin} collapsable={false} pointerEvents="none">
-                    <Text style={styles.circlePinText}>🛟</Text>
-                  </View>
+                  <TeamPin />
 
                   <Callout tooltip>
                     <View style={styles.calloutBox}>
@@ -610,6 +563,7 @@ const MapScreen = ({ navigation, route }) => {
                 </Marker>
               );
             })}
+            <MapClusters placed={placed} mapRef={mapRef} />
           </MapView>
         ) : (
           <View style={styles.loadingContainer}>
@@ -685,34 +639,7 @@ const MapScreen = ({ navigation, route }) => {
                 <Ionicons name="close" size={16} color="#64748B" />
               </TouchableOpacity>
             </View>
-            <View style={styles.legendRow}>
-              <View style={[styles.legendMiniPin, { backgroundColor: '#B7131A' }]}>
-                <Text style={{ fontSize: 10 }}>🎯</Text>
-              </View>
-              <Text style={styles.legendLabel}>Vùng cần cứu hộ (chưa có đội)</Text>
-            </View>
-            <View style={styles.legendRow}>
-              <View style={[styles.legendMiniPin, { backgroundColor: '#F59E0B' }]}>
-                <Text style={{ fontSize: 10 }}>🚑</Text>
-              </View>
-              <Text style={styles.legendLabel}>Đội cứu hộ đang tiếp cận</Text>
-            </View>
-            <View style={styles.legendRow}>
-              <View style={styles.legendMiniPin}>
-                <Ionicons name="warning" size={11} color="#FFFFFF" />
-              </View>
-              <Text style={styles.legendLabel}>Báo cáo tình hình (kèm số vote)</Text>
-            </View>
-            <View style={styles.legendRow}>
-              <View style={[styles.legendMiniPin, { backgroundColor: '#16A34A' }]}>
-                <Ionicons name="checkmark" size={11} color="#FFFFFF" />
-              </View>
-              <Text style={styles.legendLabel}>Đường đã thông</Text>
-            </View>
-            <View style={styles.legendRow}>
-              <Text style={styles.legendEmojiIcon}>🛟</Text>
-              <Text style={styles.legendLabel}>Vị trí đội cứu hộ trực chiến</Text>
-            </View>
+            <MapLegendRows showAlerts />
           </View>
         )}
 
@@ -725,7 +652,7 @@ const MapScreen = ({ navigation, route }) => {
               activeOpacity={0.85}
             >
               <View style={styles.collapsedLeftRow}>
-                <Text style={{ fontSize: 16 }}>{activeRescueMission ? '🚑' : '⏳'}</Text>
+                <Text style={{ fontSize: 16 }}>{activeRescueMission ? TEAM.icon : '⏳'}</Text>
                 <Text style={styles.collapsedAlertText} numberOfLines={1}>
                   {activeRescueMission
                     ? `${activeRescueMission.rescuer_unit || activeRescueMission.rescuer_name || 'Đội cứu hộ'} đang đến`
@@ -774,7 +701,7 @@ const MapScreen = ({ navigation, route }) => {
                     activeOpacity={0.85}
                   >
                     <View style={styles.rescueIconBadge}>
-                      <Text style={{ fontSize: 22 }}>🚑</Text>
+                      <Text style={{ fontSize: 22 }}>{TEAM.icon}</Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.rescueAlertTitle}>
@@ -1369,30 +1296,10 @@ const styles = StyleSheet.create({
   },
 
   // ── Custom Circular Icon Markers (Tròn Gọn) ───────────────────────
-  circlePinText: {
-    fontSize: 16,
-    textAlign: 'center',
-    includeFontPadding: false,
-  },
   zoneCirclePin: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    borderWidth: 2.5,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-  },
-  rescuerCirclePin: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#43A047',
     borderWidth: 2.5,
     borderColor: '#FFFFFF',
     alignItems: 'center',
@@ -1566,36 +1473,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.8,
-  },
-  legendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  legendDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: '#FFF',
-  },
-  legendEmojiIcon: {
-    fontSize: 13,
-    width: 14,
-    textAlign: 'center',
-  },
-  legendMiniPin: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#DC2626',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  legendLabel: {
-    color: '#1E293B',
-    fontSize: 11.5,
-    fontWeight: '600',
   },
 
   // ── Alert Đội cứu hộ Phía Dưới ────────────────────────────────
@@ -1847,15 +1724,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     padding: 4,
-  },
-  reportPinCircle: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    marginTop: 6,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   voteCountBadge: {
     marginLeft: -9,

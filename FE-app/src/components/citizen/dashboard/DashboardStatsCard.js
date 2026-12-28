@@ -18,6 +18,7 @@ import {
     RefreshControl,
     ScrollView,
 } from 'react-native';
+import { SEVERITY } from '../../../constants/symbols';
 import useDashboardStats from '../../hooks/useDashboardStats';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/citizen/theme';
 
@@ -95,11 +96,7 @@ const DashboardStatsCard = () => {
                                     {Object.entries(stats.zones_by_severity).map(([severity, count]) => (
                                         <View key={severity} style={styles.breakdownItem}>
                                             <Text style={styles.breakdownLabel}>
-                                                {severity === 'HIGH'
-                                                    ? '🔴 Cao'
-                                                    : severity === 'MEDIUM'
-                                                        ? '🟡 Trung bình'
-                                                        : '🟢 Thấp'}
+                                                {SEVERITY[severity] ? `${SEVERITY[severity].emoji} ${SEVERITY[severity].label}` : severity}
                                             </Text>
                                             <Text style={styles.breakdownCount}>{count}</Text>
                                         </View>

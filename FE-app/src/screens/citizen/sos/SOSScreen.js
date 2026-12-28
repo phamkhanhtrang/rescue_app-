@@ -37,7 +37,7 @@ const EMERGENCY_TYPES = [
   { id: 'RESCUE', label: 'Cứu hộ / Sơ tán', icon: '🚨', color: COLORS.primary },
   { id: 'MEDICAL', label: 'Y tế / Cấp cứu', icon: '🏥', color: '#1565C0' },
   { id: 'FOOD', label: 'Lương thực / Tiếp tế', icon: '🍽️', color: '#2E7D32' },
-  { id: 'OTHER', label: 'Khác', icon: '…', color: '#546E7A' },
+  { id: 'OTHER', label: 'Khác', icon: 'ℹ️', color: '#546E7A' },
 ];
 
 const SOSScreen = ({ navigation }) => {

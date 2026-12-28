@@ -14,11 +14,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  ActivityIndicator, ScrollView, Modal, Pressable, Linking
+  ActivityIndicator, ScrollView, Modal, Pressable, Linking, useWindowDimensions
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
-import MapView, { Marker, Circle, PROVIDER_GOOGLE, Polyline } from '../../../components/common/AppMap';
+import MapView, { Marker, PROVIDER_GOOGLE, Polyline } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 
@@ -30,6 +30,12 @@ import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
+import { layoutPoints, zoomFromRegion } from '../../../utils/mapLayout';
+import { getReportRoad, isMapPointValid, reportToPoint, sosToPoint, teamToPoint, zoneToPoint } from '../../../utils/mapPoints';
+import {
+  ACTIVE_MISSION_STATUSES, getHazardIcon, getSosVerification, SEVERITY, SOS_STATUS, TEAM, ZONE,
+} from '../../../constants/symbols';
+import { MapClusters, MapLegendRows, RoundPin, SosPin, TeamPin, ZoneArea, ZonePin } from '../../../components/common/MapSymbols';
 import { useAuth } from '../../../context/AuthContext';
 import {
   formatZoneDisplayName,
@@ -57,13 +63,10 @@ const RescuerMapScreen = ({ navigation }) => {
   // Map view custom options
   const [mapType, setMapType] = useState('standard'); // 'standard' | 'satellite'
   const [showLegend, setShowLegend] = useState(false);
+  const [teamZoneIds, setTeamZoneIds] = useState(new Set());
   const [filterMode, setFilterMode] = useState('ALL'); // 'ALL' | 'SOS' | 'ZONES' | 'HAZARDS' | 'RESCUERS'
-  const [mapRegion, setMapRegion] = useState({
-    latitude: 15.9829225,
-    longitude: 108.2109632,
-    latitudeDelta: 0.08,
-    longitudeDelta: 0.08,
-  });
+  const { width: screenWidth } = useWindowDimensions();
+  const [mapZoom, setMapZoom] = useState(() => zoomFromRegion(0.05, screenWidth));
 
   const mapRef = useRef(null);
   const [selectedItem, setSelectedItem] = useState(null);
@@ -79,16 +82,8 @@ const RescuerMapScreen = ({ navigation }) => {
     setSelectedItem({ type, item });
   };
 
-  const statusLabel = value => ({
-    PENDING: 'Chờ tiếp nhận',
-    ACKNOWLEDGED: 'Đang xử lý',
-    IN_PROGRESS: 'Đang xử lý',
-    ACTIVE: 'Đang hoạt động',
-    CRITICAL: 'Nguy cấp',
-    HIGH: 'Cao',
-    MEDIUM: 'Trung bình',
-    LOW: 'Thấp',
-  }[value] || value || 'Chưa cập nhật');
+  const statusLabel = value =>
+    SEVERITY[value]?.label || SOS_STATUS[value]?.label || value || 'Chưa cập nhật';
 
   const flyTo = (lat, lng) => {
     if (mapRef.current && validCoords(lat, lng)) {
@@ -110,12 +105,13 @@ const RescuerMapScreen = ({ navigation }) => {
   const fetchData = async () => {
     try {
       setRefreshing(true);
-      const [zonesRes, missionsRes, sosRes, rescuersRes, fieldReportsRes] = await Promise.all([
+      const [zonesRes, missionsRes, sosRes, rescuersRes, fieldReportsRes, activeMissionsRes] = await Promise.all([
         API.zones.getAll(),
         API.missions.getAll({ rescuer_id: userInfo?.id }),
         API.sos.getAll(),
         API.rescuers.getAll(),
         API.fieldReports.getAll({ active_only: 'true' }).catch(() => ({ results: [] })),
+        API.missions.getAll({ active: 'true' }).catch(() => null),
       ]);
 
       const fetchedSos = sosRes.results || sosRes || [];
@@ -129,6 +125,13 @@ const RescuerMapScreen = ({ navigation }) => {
       let fetchedZones = zonesRes.results || [];
       fetchedZones = fetchedZones.filter(z => z.status !== 'RESOLVED');
       setZones(fetchedZones);
+
+      // Lỗi tải nhiệm vụ của các đội khác thì giữ trạng thái "đã có đội" đang có
+      if (activeMissionsRes) {
+        const active = (activeMissionsRes.results || activeMissionsRes)
+          .filter(m => m.zone && ACTIVE_MISSION_STATUSES.includes(m.status));
+        setTeamZoneIds(new Set(active.map(m => m.zone)));
+      }
 
       const rawReports = Array.isArray(fieldReportsRes) ? fieldReportsRes : fieldReportsRes?.results || [];
       setFieldReports(rawReports.filter(r => validCoords(r.location_lat, r.location_lng)));
@@ -231,25 +234,6 @@ const RescuerMapScreen = ({ navigation }) => {
     };
   }, []);
 
-  const getSeverityColor = (severity) => {
-    switch ((severity || '').toUpperCase()) {
-      case 'CRITICAL': return RCOLORS.primary;
-      case 'HIGH':     return '#F57C00';
-      case 'MEDIUM':   return '#0288D1';
-      case 'LOW':      return '#16A34A';
-      default:         return '#1E293B';
-    }
-  };
-
-  const getZoneFillColor = (severity) => {
-    switch ((severity || '').toUpperCase()) {
-      case 'CRITICAL': return 'rgba(183, 19, 26, 0.15)';
-      case 'HIGH':     return 'rgba(245, 124, 0, 0.15)';
-      case 'MEDIUM':   return 'rgba(2, 136, 209, 0.15)';
-      default:         return 'rgba(22, 163, 74, 0.15)';
-    }
-  };
-
   const deployedZone = zones.find(z => z.id === activeMission?.zone);
 
   const filteredSosList = sosList.filter(s => {
@@ -301,6 +285,16 @@ const RescuerMapScreen = ({ navigation }) => {
       zoneName: name,
     });
   };
+
+  const placed = layoutPoints([
+    ...filteredSosList.map(sosToPoint),
+    ...filteredZones.map(zoneToPoint),
+    ...filteredFieldReports.map(reportToPoint),
+    ...filteredOtherRescuers.map(teamToPoint),
+  ].filter(isMapPointValid), mapZoom);
+  // Vị trí của ký hiệu đứng riêng; ký hiệu đã nằm trong cụm thì không có ở đây
+  const pins = new Map(placed.filter(p => p.members.length === 1)
+    .map(p => [p.key, { latitude: p.lat, longitude: p.lng }]));
 
   return (
     <ScreenSafeArea style={styles.safe}>
@@ -381,7 +375,7 @@ const RescuerMapScreen = ({ navigation }) => {
                 latitudeDelta: 0.05,
                 longitudeDelta: 0.05,
               }}
-              onRegionChangeComplete={(reg) => setMapRegion(reg)}
+              onRegionChangeComplete={(reg) => setMapZoom(zoomFromRegion(reg.longitudeDelta, screenWidth))}
               showsUserLocation={true}
               showsMyLocationButton={false}
             >
@@ -402,140 +396,60 @@ const RescuerMapScreen = ({ navigation }) => {
 
               {/* Các vùng sự cố (Vòng tròn & Marker) */}
               {filteredZones.map(z => {
-                const color = getSeverityColor(z.severity);
                 const lat = parseFloat(z.location_lat);
                 const lng = parseFloat(z.location_lng);
                 if (!validCoords(z.location_lat, z.location_lng)) return null;
+                const pin = pins.get(`zone:${z.id}`);
 
                 return (
                   <React.Fragment key={`zone-frag-${z.id}`}>
-                    <Circle
-                      center={{ latitude: lat, longitude: lng }}
+                    <ZoneArea
+                      latitude={lat}
+                      longitude={lng}
                       radius={Number(z.radius_meters) || 800}
-                      fillColor={getZoneFillColor(z.severity)}
-                      strokeColor={color}
+                      severity={z.severity}
+                      hasTeam={teamZoneIds.has(z.id)}
                       strokeWidth={z.id === activeMission?.zone ? 3.5 : 2}
-                      zIndex={1}
                     />
 
-                    <Marker
-                      coordinate={{ latitude: lat, longitude: lng }}
+                    {pin && <Marker
+                      coordinate={pin}
                       anchor={{ x: 0.5, y: 0.5 }}
                       zIndex={2}
                       onPress={() => openItem('zone', z)}
                     >
-                      <View style={[styles.zonePin, { backgroundColor: color }]} collapsable={false} pointerEvents="none">
-                        <MaterialCommunityIcons name="map-marker-alert" size={18} color="#FFF" />
-                      </View>
-                    </Marker>
+                      <ZonePin severity={z.severity} />
+                    </Marker>}
                   </React.Fragment>
                 );
               })}
 
-              {/* Điểm SOS của người dân (Gom cụm thông minh khi zoom xa, tách góc khi zoom gần) */}
-              {(() => {
-                const validSos = filteredSosList.filter(s => validCoords(s.location_lat, s.location_lng));
-                const shouldCluster = (mapRegion?.latitudeDelta || 0.05) > 0.028 && validSos.length > 3;
-
-                if (shouldCluster) {
-                  const gridSize = Math.max(0.01, (mapRegion?.latitudeDelta || 0.05) * 0.16);
-                  const buckets = {};
-                  validSos.forEach(s => {
-                    const sLat = parseFloat(s.location_lat);
-                    const sLng = parseFloat(s.location_lng);
-                    const key = `${Math.floor(sLat / gridSize)}_${Math.floor(sLng / gridSize)}`;
-                    if (!buckets[key]) buckets[key] = [];
-                    buckets[key].push(s);
-                  });
-
-                  return Object.entries(buckets).map(([key, group]) => {
-                    if (group.length === 1) {
-                      const s = group[0];
-                      return (
-                        <Marker
-                          key={`sos-${s.id}`}
-                          onPress={() => openItem('sos', s)}
-                          coordinate={{
-                            latitude: parseFloat(s.location_lat),
-                            longitude: parseFloat(s.location_lng),
-                          }}
-                          anchor={{ x: 0.5, y: 0.5 }}
-                          zIndex={3}
-                        >
-                          <View style={styles.sosPin} collapsable={false} pointerEvents="none">
-                            <MaterialCommunityIcons name="alert-decagram" size={16} color="#FFF" />
-                          </View>
-                        </Marker>
-                      );
-                    }
-
-                    const avgLat = group.reduce((acc, s) => acc + parseFloat(s.location_lat), 0) / group.length;
-                    const avgLng = group.reduce((acc, s) => acc + parseFloat(s.location_lng), 0) / group.length;
-                    return (
-                      <Marker
-                        key={`cluster-${key}`}
-                        coordinate={{ latitude: avgLat, longitude: avgLng }}
-                        anchor={{ x: 0.5, y: 0.5 }}
-                        zIndex={4}
-                        onPress={() => {
-                          mapRef.current?.animateCamera({
-                            center: { latitude: avgLat, longitude: avgLng },
-                            zoom: 15.2,
-                          }, { duration: 600 });
-                        }}
-                      >
-                        <View style={styles.clusterPin} collapsable={false} pointerEvents="none">
-                          <Text style={styles.clusterPinText}>{group.length}</Text>
-                        </View>
-                      </Marker>
-                    );
-                  });
-                }
-
-                return validSos.map((s, idx) => {
-                  const angle = idx * 2.39996;
-                  const dLat = 0.00014 * Math.sin(angle);
-                  const dLng = 0.00014 * Math.cos(angle);
-                  return (
-                    <Marker
-                      key={`sos-${s.id}`}
-                      onPress={() => openItem('sos', s)}
-                      coordinate={{
-                        latitude: parseFloat(s.location_lat) + dLat,
-                        longitude: parseFloat(s.location_lng) + dLng,
-                      }}
-                      anchor={{ x: 0.5, y: 0.5 }}
-                      zIndex={3}
-                    >
-                      <View style={styles.sosPin} collapsable={false} pointerEvents="none">
-                        <MaterialCommunityIcons name="alert-decagram" size={16} color="#FFF" />
-                      </View>
-                    </Marker>
-                  );
-                });
-              })()}
+              {/* Điểm SOS của người dân */}
+              {filteredSosList.map(s => {
+                const pin = pins.get(`sos:${s.id}`);
+                return pin ? (
+                  <Marker
+                    key={`sos-${s.id}-${s.verification_status}`}
+                    onPress={() => openItem('sos', s)}
+                    coordinate={pin}
+                    anchor={{ x: 0.5, y: 0.5 }}
+                    zIndex={3}
+                  >
+                    <SosPin verificationStatus={s.verification_status} />
+                  </Marker>
+                ) : null;
+              })}
 
               {/* Điểm / Đoạn đường ngập / Chướng ngại vật do người dân báo */}
               {filteredFieldReports.map((rep) => {
-                const rLat = parseFloat(rep.location_lat);
-                const rLng = parseFloat(rep.location_lng);
+                const pin = pins.get(`report:${rep.id}`);
+                if (!pin) return null;
                 const isReceding = rep.status === 'RECEDING';
                 const isVer = rep.status === 'VERIFIED' || rep.is_verified;
                 const isCleared = rep.status === 'CLEARED';
                 const col = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
-                const roadCoords =
-                  Array.isArray(rep.road_geometry) && rep.road_geometry.length >= 2
-                    ? rep.road_geometry
-                        .map((pt) => ({
-                          latitude: parseFloat(Array.isArray(pt) ? pt[0] : pt.lat),
-                          longitude: parseFloat(Array.isArray(pt) ? pt[1] : pt.lng),
-                        }))
-                        .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
-                    : [];
+                const roadCoords = getReportRoad(rep);
                 const hasSegment = roadCoords.length >= 2;
-                const markerPt = hasSegment
-                  ? roadCoords[Math.floor(roadCoords.length / 2)]
-                  : { latitude: rLat, longitude: rLng };
                 const voteCount = rep.total_votes || rep.report_count || 1;
                 return (
                   <React.Fragment key={`hazard-${rep.id}`}>
@@ -560,7 +474,7 @@ const RescuerMapScreen = ({ navigation }) => {
                     )}
                     <Marker
                       key={`field-rep-marker-${rep.id}-${voteCount}-${rep.status}`}
-                      coordinate={markerPt}
+                      coordinate={pin}
                       anchor={{ x: 0.5, y: 0.5 }}
                       onPress={() => openItem('hazard', rep)}
                       zIndex={4}
@@ -574,24 +488,12 @@ const RescuerMapScreen = ({ navigation }) => {
                           padding: 4,
                         }}
                       >
-                        <View
-                          collapsable={false}
-                          style={{
-                            width: 26,
-                            height: 26,
-                            borderRadius: 13,
-                            marginTop: 6,
-                            backgroundColor: col,
-                            borderWidth: 2,
-                            borderColor: '#FFF',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <Ionicons
-                            name={isCleared ? 'checkmark' : 'warning'}
-                            size={13}
-                            color="#FFFFFF"
+                        <View collapsable={false} style={{ marginTop: 6 }}>
+                          <RoundPin
+                            color={col}
+                            icon={getHazardIcon(rep.hazard_type)}
+                            size={26}
+                            borderColor={isReceding ? '#FEF08A' : '#FFFFFF'}
                           />
                         </View>
                         <View
@@ -618,22 +520,18 @@ const RescuerMapScreen = ({ navigation }) => {
               })}
 
               {/* Đồng đội cứu hộ */}
-              {filteredOtherRescuers.filter(r => validCoords(r.rescuer_profile?.current_lat, r.rescuer_profile?.current_lng)).map(r => (
+              {filteredOtherRescuers.filter(r => pins.has(`team:${r.id}`)).map(r => (
                 <Marker
                   key={`rescuer-${r.id}`}
                   onPress={() => openItem('rescuer', r)}
-                  coordinate={{
-                    latitude: parseFloat(r.rescuer_profile.current_lat),
-                    longitude: parseFloat(r.rescuer_profile.current_lng),
-                  }}
+                  coordinate={pins.get(`team:${r.id}`)}
                   anchor={{ x: 0.5, y: 0.5 }}
                   zIndex={2}
                 >
-                  <View style={styles.rescuerPin} collapsable={false} pointerEvents="none">
-                    <MaterialCommunityIcons name="account-group" size={16} color="#FFF" />
-                  </View>
+                  <TeamPin />
                 </Marker>
               ))}
+              <MapClusters placed={placed} mapRef={mapRef} />
             </MapView>
 
             {/* Cụm nút nhanh góc trên trái (Danh sách & Chú giải) */}
@@ -720,37 +618,8 @@ const RescuerMapScreen = ({ navigation }) => {
             {/* Chú giải nổi */}
             {showLegend && (
               <View style={styles.legendPanel}>
-                <Text style={styles.legendTitle}>KÝ HIỆU TÁC CHIẾN</Text>
-                <View style={styles.legendRow}>
-                  <View style={[styles.legendMiniPin, { backgroundColor: RCOLORS.primary }]}>
-                    <MaterialCommunityIcons name="alert-decagram" size={10} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.legendLabel}>Điểm SOS người dân</Text>
-                </View>
-                <View style={styles.legendRow}>
-                  <View style={styles.legendMiniPin}>
-                    <Ionicons name="warning" size={10} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.legendLabel}>Báo cáo tình hình (kèm số vote)</Text>
-                </View>
-                <View style={styles.legendRow}>
-                  <View style={[styles.legendMiniPin, { backgroundColor: '#16A34A' }]}>
-                    <Ionicons name="checkmark" size={10} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.legendLabel}>Đường đã thông</Text>
-                </View>
-                <View style={styles.legendRow}>
-                  <View style={[styles.legendMiniPin, { backgroundColor: '#EA580C' }]}>
-                    <MaterialCommunityIcons name="map-marker-alert" size={10} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.legendLabel}>Tâm vùng sự cố</Text>
-                </View>
-                <View style={styles.legendRow}>
-                  <View style={[styles.legendMiniPin, { backgroundColor: RCOLORS.bgBlue }]}>
-                    <MaterialCommunityIcons name="account-group" size={10} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.legendLabel}>Vị trí đồng đội cứu hộ</Text>
-                </View>
+                <Text style={styles.legendTitle}>CHÚ GIẢI BẢN ĐỒ</Text>
+                <MapLegendRows showSos color="#E2E8F0" />
                 <View style={styles.legendRow}>
                   <View style={[styles.legendDot, { backgroundColor: RCOLORS.statusGreen }]} />
                   <Text style={styles.legendLabel}>Vị trí của bạn</Text>
@@ -864,11 +733,9 @@ const RescuerMapScreen = ({ navigation }) => {
                   <View style={styles.detailBox}>
                     <View style={styles.detailTitleRow}>
                       <View style={[styles.detailTypeIcon, { backgroundColor: type === 'sos' ? '#FEF2F2' : type === 'zone' || type === 'hazard' ? '#FFF7ED' : '#EFF6FF' }]}>
-                        <MaterialCommunityIcons
-                          name={type === 'sos' ? 'alert-decagram' : type === 'hazard' ? 'waves' : type === 'zone' ? 'map-marker-radius' : 'account-group'}
-                          size={24}
-                          color={type === 'sos' ? RCOLORS.primary : type === 'zone' || type === 'hazard' ? '#EA580C' : RCOLORS.bgBlue}
-                        />
+                        <Text style={{ fontSize: 22 }}>
+                          {type === 'sos' ? '🆘' : type === 'hazard' ? getHazardIcon(item.hazard_type) : type === 'zone' ? ZONE.icon : TEAM.icon}
+                        </Text>
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.detailHeaderTitle}>{title}</Text>
@@ -876,7 +743,7 @@ const RescuerMapScreen = ({ navigation }) => {
                           {type === 'zone'
                             ? `Mức độ: ${statusLabel(item.severity)}${distLabel ? ` · Cách ${distLabel}` : ''}`
                             : type === 'sos'
-                            ? `${getEmergencyTypeLabel(item.emergency_type)} · ${statusLabel(item.status)}${timeAgo ? ` · ${timeAgo}` : ''}`
+                            ? `${getEmergencyTypeLabel(item.emergency_type)} · ${statusLabel(item.status)} · ${getSosVerification(item.verification_status).label}${timeAgo ? ` · ${timeAgo}` : ''}`
                             : type === 'hazard'
                             ? `${item.status_display || item.status} (${item.report_count || 1} xác nhận)${distLabel ? ` · Cách ${distLabel}` : ''}`
                             : `Đồng đội cứu hộ${distLabel ? ` · Cách ${distLabel}` : ''}`}
@@ -1150,7 +1017,7 @@ const RescuerMapScreen = ({ navigation }) => {
                     >
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={styles.sideMenuRowTitle}>
-                          🚨 {s.contact_name || s.emergency_type || 'SOS khẩn cấp'} · {s.people_count || 1} người
+                          🆘 {s.contact_name || (s.emergency_type && getEmergencyTypeLabel(s.emergency_type)) || 'SOS khẩn cấp'} · {s.people_count || 1} người
                         </Text>
                         <Text style={styles.sideMenuRowSub} numberOfLines={1}>
                           📍 {s.address || 'Hiện trường chưa rõ địa chỉ'}
@@ -1170,7 +1037,7 @@ const RescuerMapScreen = ({ navigation }) => {
                     >
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={styles.sideMenuRowTitle}>
-                          🛟 {r.rescuer_profile?.unit_name || r.full_name || 'Đội cứu hộ'}
+                          {TEAM.icon} {r.rescuer_profile?.unit_name || r.full_name || 'Đội cứu hộ'}
                         </Text>
                         <Text style={styles.sideMenuRowSub}>
                           📞 {r.phone || 'Chưa cập nhật SĐT'}
@@ -1217,11 +1084,6 @@ const styles = StyleSheet.create({
 
   // Marker Pins
   myLocationPin: { width: 36, height: 36, borderRadius: 18, backgroundColor: RCOLORS.statusGreen, borderWidth: 3, borderColor: '#FFF', alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
-  zonePin: { width: 36, height: 36, borderRadius: 18, borderWidth: 2, borderColor: '#FFF', alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
-  sosPin: { width: 34, height: 34, borderRadius: 17, backgroundColor: RCOLORS.primary, borderWidth: 2, borderColor: '#FFF', alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
-  clusterPin: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#991B1B', borderWidth: 3, borderColor: '#FEF2F2', alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
-  clusterPinText: { color: '#FFF', fontSize: 14, fontWeight: '900' },
-  rescuerPin: { width: 32, height: 32, borderRadius: 16, backgroundColor: RCOLORS.bgBlue, borderWidth: 2, borderColor: '#FFF', alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
 
   // Top-left map pills
   topLeftPills: { position: 'absolute', top: 12, left: 12, right: 12, flexDirection: 'row', flexWrap: 'wrap', gap: 8, zIndex: 10 },
@@ -1239,7 +1101,6 @@ const styles = StyleSheet.create({
   legendTitle: { fontSize: 10, fontWeight: '800', color: '#CBD5E1', letterSpacing: 0.5 },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   legendDot: { width: 10, height: 10, borderRadius: 5 },
-  legendMiniPin: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#DC2626', alignItems: 'center', justifyContent: 'center' },
   legendLabel: { fontSize: 11, color: '#E2E8F0', fontWeight: '500' },
 
   // Bottom Command Bar

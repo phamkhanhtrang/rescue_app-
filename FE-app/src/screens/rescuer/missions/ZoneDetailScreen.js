@@ -30,6 +30,7 @@ import {
   getEmergencyTypeLabel,
   getSosSupplyNeeds,
 } from '../../../utils/rescuerFormatters';
+import { getSosVerification, SOS_STATUS } from '../../../constants/symbols';
 
 const SUPPLY_LABELS = {
   water: 'Nước uống',
@@ -43,21 +44,6 @@ const SUPPLY_LABELS = {
   flashlight: 'Đèn pin/Bộ đàm',
   blanket: 'Chăn ấm',
   clothes: 'Quần áo',
-};
-
-const SOS_STATUS_META = {
-  PENDING: { label: 'Chờ xử lý', bg: '#FEF3C7', color: '#B45309' },
-  ACKNOWLEDGED: { label: 'Đang xử lý', bg: '#E0E7FF', color: '#4338CA' },
-  IN_PROGRESS: { label: 'Đang xử lý', bg: '#E0E7FF', color: '#4338CA' },
-  RESOLVED: { label: 'Đã giải quyết', bg: '#DCFCE7', color: '#15803D' },
-  CANCELLED: { label: 'Đã hủy', bg: '#F1F5F9', color: '#475569' },
-};
-
-const VERIFY_STATUS_META = {
-  VERIFIED: { label: 'Đã xác minh', bg: '#DCFCE7', color: '#15803D' },
-  CHECKING: { label: 'Đang kiểm tra', bg: '#E0F2FE', color: '#0369A1' },
-  UNVERIFIED: { label: 'Chưa xác minh', bg: '#FEF3C7', color: '#B45309' },
-  INCORRECT: { label: 'Tin giả / Hủy', bg: '#FEE2E2', color: '#B91C1C' },
 };
 
 const TRUST_TIER_META = {
@@ -473,8 +459,8 @@ const ZoneDetailScreen = ({ navigation, route }) => {
               ) : (
                 sosSignals.map((sos, index) => {
                   const { cleanNote, address } = parseSosDetails(sos);
-                  const sMeta = SOS_STATUS_META[sos.status] || { label: sos.status || 'Chờ xử lý', bg: '#F1F5F9', color: '#475569' };
-                  const vMeta = VERIFY_STATUS_META[sos.verification_status || 'UNVERIFIED'] || VERIFY_STATUS_META.UNVERIFIED;
+                  const sMeta = SOS_STATUS[sos.status] || { label: sos.status || 'Chờ xử lý', bg: '#F1F5F9', color: '#475569' };
+                  const vMeta = getSosVerification(sos.verification_status);
                   const tMeta = sos.trust_tier ? TRUST_TIER_META[sos.trust_tier] : null;
                   const supplyItems = getSosSupplyNeeds(sos).map(([item, qty]) => {
                     const label = SUPPLY_LABELS[item] || item;

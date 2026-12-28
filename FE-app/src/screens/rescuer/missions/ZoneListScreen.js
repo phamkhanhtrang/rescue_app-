@@ -26,7 +26,8 @@ import {
   RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT,
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
-import { formatZoneDisplayName } from '../../../utils/rescuerFormatters';
+import { formatZoneDisplayName, getSeverityMeta } from '../../../utils/rescuerFormatters';
+import { SEVERITY } from '../../../constants/symbols';
 
 
 function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -42,27 +43,7 @@ function calculateDistance(lat1, lon1, lat2, lon2) {
   return R * c;
 }
 
-const getSeverityInfo = (severity) => {
-  switch (severity) {
-    case 'CRITICAL':
-      return { color: RCOLORS.primary, bg: '#FEF2F2', border: '#FCA5A5', label: 'Nguy cấp', icon: 'alert-decagram' };
-    case 'HIGH':
-      return { color: RCOLORS.statusOrange, bg: '#FFF7ED', border: '#FDBA74', label: 'Cực kỳ cao', icon: 'alert' };
-    case 'MEDIUM':
-      return { color: RCOLORS.statusBlue, bg: '#EFF6FF', border: '#93C5FD', label: 'Trung bình', icon: 'alert-circle-outline' };
-    case 'LOW':
-      return { color: RCOLORS.statusGreen, bg: '#F0FDF4', border: '#86EFAC', label: 'Thấp', icon: 'shield-check-outline' };
-    default:
-      return { color: RCOLORS.textSecondary, bg: '#F8FAFC', border: '#CBD5E1', label: 'Đang theo dõi', icon: 'information-outline' };
-  }
-};
-
-const SEVERITY_FILTERS = [
-  { id: 'CRITICAL', label: 'Nguy cấp' },
-  { id: 'HIGH', label: 'Cực kỳ cao' },
-  { id: 'MEDIUM', label: 'Trung bình' },
-  { id: 'LOW', label: 'Thấp' },
-];
+const SEVERITY_FILTERS = Object.entries(SEVERITY).map(([id, { label }]) => ({ id, label }));
 
 const DISTANCE_FILTERS = [
   { id: 2, label: '≤ 2 km' },
@@ -74,7 +55,7 @@ const DISTANCE_FILTERS = [
 const SPECIALTY_FILTERS = [
   { id: 'RESCUE', label: 'Cứu hộ / Sơ tán' },
   { id: 'MEDICAL', label: 'Y tế / Cấp cứu' },
-  { id: 'FOOD', label: 'Thực phẩm / Tiếp tế' },
+  { id: 'FOOD', label: 'Lương thực / Tiếp tế' },
 ];
 
 const ZoneListScreen = ({ navigation }) => {
@@ -407,7 +388,7 @@ const ZoneListScreen = ({ navigation }) => {
         )}
 
         {filteredZones.map(zone => {
-          const sev = getSeverityInfo(zone.severity);
+          const sev = getSeverityMeta(zone.severity);
 
           return (
             <View key={zone.id} style={styles.zoneCard}>

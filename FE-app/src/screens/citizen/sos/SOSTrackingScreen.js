@@ -19,39 +19,8 @@ import CustomModal from '../../../components/common/CustomModal';
 import ActionLoading from '../../../components/common/ActionLoading';
 import usePendingAction from '../../../hooks/usePendingAction';
 import API from '../../../services/api';
+import { getEmergencyTypeWithIcon, getSosVerification, SOS_STATUS } from '../../../constants/symbols';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
-
-const STATUS = {
-  PENDING: 'Chờ phân công đội cứu hộ',
-  ACKNOWLEDGED: 'Đội cứu hộ đang xử lý',
-  IN_PROGRESS: 'Đội cứu hộ đang xử lý',
-  RESOLVED: 'Đã hoàn thành cứu hộ',
-  CANCELLED: 'Đã hủy yêu cầu',
-};
-
-const VERIFY = {
-  UNVERIFIED: 'Chưa xác minh',
-  CHECKING: 'Đang xác minh',
-  VERIFIED: 'Đã xác minh',
-  INCORRECT: 'Thông tin không chính xác',
-};
-
-const VERIFY_COLOR = {
-  UNVERIFIED: '#FB8C00',
-  CHECKING: '#1565C0',
-  VERIFIED: '#2E7D32',
-  INCORRECT: '#C62828',
-};
-
-const EMERGENCY_LABEL = {
-  RESCUE: '🚨 Cứu hộ / Sơ tán',
-  EVACUATION: '🚨 Cứu hộ / Sơ tán',
-  MEDICAL: '🏥 Y tế / Cấp cứu',
-  FOOD: '🍽️ Lương thực / Tiếp tế',
-  SUPPLY: '🍽️ Lương thực / Tiếp tế',
-  FIRE: '🔥 Hỏa hoạn',
-  OTHER: '… Khác',
-};
 
 const parseSosNote = (data) => {
   const rawNote = String(data?.note || '').trim();
@@ -177,7 +146,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
     }
   });
 
-  let status = STATUS[data?.status] || 'Đang tải...';
+  let status = SOS_STATUS[data?.status]?.label || 'Đang tải...';
   if (!['RESOLVED', 'CANCELLED'].includes(data?.status)) {
     if (data?.mission_status === 'PENDING_ACCEPTANCE') status = 'Chờ đội xác nhận nhiệm vụ';
     if (data?.mission_status === 'ON_MY_WAY') status = 'Đội cứu hộ đang cơ động tới vị trí';
@@ -223,7 +192,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
               <View
                 style={[
                   styles.statusStripe,
-                  { backgroundColor: VERIFY_COLOR[data.verification_status] || '#FB8C00' },
+                  { backgroundColor: getSosVerification(data.verification_status).color },
                 ]}
               />
               <View style={styles.statusBody}>
@@ -231,23 +200,23 @@ export default function SOSTrackingScreen({ navigation, route }) {
                   <View
                     style={[
                       styles.badge,
-                      { backgroundColor: `${VERIFY_COLOR[data.verification_status] || '#FB8C00'}18` },
+                      { backgroundColor: `${getSosVerification(data.verification_status).color}18` },
                     ]}
                   >
                     <Text
                       style={[
                         styles.badgeText,
-                        { color: VERIFY_COLOR[data.verification_status] || '#FB8C00' },
+                        { color: getSosVerification(data.verification_status).color },
                       ]}
                     >
-                      {VERIFY[data.verification_status] || 'Chưa xác minh'}
+                      {getSosVerification(data.verification_status).label}
                       {data.verification_method === 'AUTO' && data.verification_status === 'VERIFIED' ? ' (Tự động)' : ''}
                     </Text>
                   </View>
                   {!!data.emergency_type && (
                     <View style={[styles.badge, { backgroundColor: '#F1F5F9' }]}>
                       <Text style={[styles.badgeText, { color: '#334155' }]}>
-                        {EMERGENCY_LABEL[String(data.emergency_type).toUpperCase()] || data.emergency_type}
+                        {getEmergencyTypeWithIcon(data.emergency_type)}
                       </Text>
                     </View>
                   )}

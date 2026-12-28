@@ -18,6 +18,7 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../consta
 import { records, getDraft, remember, clearDraft, forget, trackingKey } from '../../../services/sosStorage';
 import { apiClient, BASE_URL } from '../../../services/apiClient';
 import API from '../../../services/api';
+import { getEmergencyTypeWithIcon, SOS_STATUS, SOS_VERIFICATION } from '../../../constants/symbols';
 import { useAuth } from '../../../context/AuthContext';
 
 const cleanAddress = (addr) => {
@@ -25,33 +26,6 @@ const cleanAddress = (addr) => {
   let res = String(addr).replace(/Zone\s*AI\s*/gi, 'Khu vực Cứu hộ ');
   res = res.replace(/\(\d+\s*SOS\)/gi, '').trim();
   return res;
-};
-
-const STATUS = {
-  PENDING: 'CHỜ PHÂN CÔNG',
-  ACKNOWLEDGED: 'ĐANG XỬ LÝ',
-  IN_PROGRESS: 'ĐANG XỬ LÝ',
-  RESOLVED: 'HOÀN THÀNH',
-  CANCELLED: 'ĐÃ HỦY',
-};
-
-const STATUS_COLOR = {
-  PENDING: '#FB8C00',
-  ACKNOWLEDGED: '#1565C0',
-  IN_PROGRESS: '#0288D1',
-  RESOLVED: '#43A047',
-  CANCELLED: '#64748B',
-  REJECTED: '#C62828',
-};
-
-const EMERGENCY_LABEL = {
-  RESCUE: '🚨 Cứu hộ / Sơ tán',
-  EVACUATION: '🚨 Cứu hộ / Sơ tán',
-  MEDICAL: '🏥 Y tế / Cấp cứu',
-  FOOD: '🍽️ Lương thực / Tiếp tế',
-  SUPPLY: '🍽️ Lương thực / Tiếp tế',
-  FIRE: '🔥 Hỏa hoạn',
-  OTHER: '… Khác',
 };
 
 const isSystemRejected = (item) =>
@@ -254,11 +228,11 @@ export default function SOSRequestsScreen({ navigation }) {
 
         {filteredItems.map(item => {
           const rejected = isSystemRejected(item);
-          const color = rejected ? STATUS_COLOR.REJECTED : (STATUS_COLOR[item.status] || STATUS_COLOR.PENDING);
+          const color = rejected ? SOS_VERIFICATION.INCORRECT.color : (SOS_STATUS[item.status] || SOS_STATUS.PENDING).color;
           const statusLabel = rejected
             ? 'BỊ HỦY'
-            : (item.status === 'CANCELLED' ? 'ĐÃ HỦY' : (STATUS[item.status] || 'SOS ĐÃ GỬI'));
-          const emergencyLabel = EMERGENCY_LABEL[String(item.emergency_type || '').toUpperCase()] || item.emergency_type || 'Yêu cầu cứu trợ khẩn cấp';
+            : (SOS_STATUS[item.status]?.label || 'SOS đã gửi').toUpperCase();
+          const emergencyLabel = getEmergencyTypeWithIcon(item.emergency_type) || 'Yêu cầu cứu trợ khẩn cấp';
           const shortCode = item.id ? `#${String(item.id).slice(0, 8).toUpperCase()}` : '';
           return (
             <TouchableOpacity

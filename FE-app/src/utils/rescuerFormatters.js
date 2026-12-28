@@ -6,6 +6,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { EMERGENCY_TYPE, getSosVerification, SEVERITY } from '../constants/symbols';
+
 export const formatZoneDisplayName = (name, description, id) => {
   const shortId = id ? `#${String(id).slice(-4).toUpperCase()}` : '';
   const cleanDesc =
@@ -140,65 +142,21 @@ export const formatDistanceMeters = (meters) => {
 };
 
 export const getSeverityMeta = (severity) => {
-  switch (String(severity || '').toUpperCase()) {
-    case 'CRITICAL':
-      return {
-        label: 'Nguy cấp',
-        shortLabel: 'NGUY CẤP',
-        color: '#B7131A',
-        bg: '#FEF2F2',
-        border: '#FCA5A5',
-        icon: 'alert-decagram',
-      };
-    case 'HIGH':
-      return {
-        label: 'Mức độ cao',
-        shortLabel: 'CAO',
-        color: '#EA580C',
-        bg: '#FFF7ED',
-        border: '#FDBA74',
-        icon: 'alert',
-      };
-    case 'MEDIUM':
-      return {
-        label: 'Trung bình',
-        shortLabel: 'TRUNG BÌNH',
-        color: '#1D4ED8',
-        bg: '#EFF6FF',
-        border: '#93C5FD',
-        icon: 'alert-circle-outline',
-      };
-    case 'LOW':
-      return {
-        label: 'Mức độ thấp',
-        shortLabel: 'THẤP',
-        color: '#16A34A',
-        bg: '#F0FDF4',
-        border: '#86EFAC',
-        icon: 'shield-check-outline',
-      };
-    default:
-      return {
-        label: 'Đang theo dõi',
-        shortLabel: 'THEO DÕI',
-        color: '#64748B',
-        bg: '#F8FAFC',
-        border: '#CBD5E1',
-        icon: 'information-outline',
-      };
-  }
-};
-
-const SOS_VERIFICATION = {
-  VERIFIED: { label: 'Đã xác minh', color: '#166534', backgroundColor: '#DCFCE7' },
-  UNVERIFIED: { label: 'Chưa xác minh', color: '#475569', backgroundColor: '#F1F5F9' },
-  CHECKING: { label: 'Đang xác minh', color: '#92400E', backgroundColor: '#FEF3C7' },
-  INCORRECT: { label: 'Thông tin không chính xác', color: '#991B1B', backgroundColor: '#FEE2E2' },
+  const meta = SEVERITY[String(severity || '').toUpperCase()];
+  if (meta) return { ...meta, shortLabel: meta.label.toUpperCase() };
+  return {
+    label: 'Đang theo dõi',
+    shortLabel: 'THEO DÕI',
+    color: '#64748B',
+    bg: '#F8FAFC',
+    border: '#CBD5E1',
+    icon: 'information-outline',
+  };
 };
 
 export const getSosVerificationMeta = (status) => {
-  const key = String(status || '').toUpperCase();
-  return SOS_VERIFICATION[key] || SOS_VERIFICATION.UNVERIFIED;
+  const { label, color, bg } = getSosVerification(status);
+  return { label, color, backgroundColor: bg };
 };
 
 const QUANTITY_OPTIONAL_SUPPLIES = ['food', 'life_jacket', 'medicine', 'water'];
@@ -225,14 +183,5 @@ export const getSosSupplyNeeds = (sos) => {
 };
 
 export const getEmergencyTypeLabel = (type) => {
-  const map = {
-    RESCUE: 'Cứu người',
-    MEDICAL: 'Hỗ trợ y tế',
-    FOOD: 'Tiếp tế lương thực',
-    FIRE: 'Hỏa hoạn',
-    BLE: 'Cứu nạn Ngoại tuyến BLE',
-    OTHER: 'Khác',
-
-  };
-  return map[String(type || '').toUpperCase()] || type || 'Cầu cứu khẩn cấp';
+  return EMERGENCY_TYPE[String(type || '').toUpperCase()]?.label || type || 'Cầu cứu khẩn cấp';
 };

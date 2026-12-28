@@ -9,7 +9,7 @@ const resolveBaseUrl = () => {
     if (typeof window !== 'undefined' && window.location && window.location.hostname) {
       return `http://${window.location.hostname}:8000`;
     }
-    return 'http://127.0.0.1:8000';
+    return 'http://192.168.1.252';
   }
   return process.env.EXPO_PUBLIC_API_URL;
 };
