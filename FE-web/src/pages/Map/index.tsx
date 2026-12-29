@@ -1,3 +1,4 @@
+import BleBadge from "../../components/BleBadge";
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
 import { useAutoRefresh } from "../../hooks/useAutoRefresh";
@@ -28,7 +29,7 @@ import markerShadow from "leaflet/dist/images/marker-shadow.png";
 import { api } from "../../services/api";
 import { toast } from "../../utils/feedback";
 import {
-  EMERGENCY_TYPE,
+  getEmergencyTypeLabel,
   HAZARD_ICON,
   HAZARD_STATUS,
   SEVERITY,
@@ -43,12 +44,9 @@ import { ClusterMarker } from "../../components/MapCluster";
 import { layoutPoints, type MapPoint } from "../../utils/mapLayout";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { getSosNote } from "../../utils/bleSos";
 import { getSosOriginMeta } from "../../utils/sosSource";
 
-const getEmergencyTypeLabel = (type?: string | null) => {
-  if (!type) return "Yêu cầu Cứu nạn SOS";
-  return EMERGENCY_TYPE[type.toUpperCase()]?.label || type;
-};
 import {
   Phone,
   MapPin,
@@ -1344,7 +1342,7 @@ export default function AdminMapPage() {
                     <Marker position={displayCoords} icon={icon}>
                       <Tooltip direction="top" offset={[0, -14]}>
                         <span className="font-bold text-xs">
-                          {sos.contact_name || sos.citizen_name || "Người dân"} (
+                          <BleBadge sos={sos} />{sos.contact_name || sos.citizen_name || "Người dân"} (
                           {sos.people_count || 1} người)
                         </span>
                       </Tooltip>
@@ -1370,7 +1368,7 @@ export default function AdminMapPage() {
                           </div>
 
                           <h4 className="font-bold text-slate-900 text-sm flex items-center justify-between gap-1 flex-wrap">
-                            <span>{getEmergencyTypeLabel(sos.emergency_type)}</span>
+                            <span><BleBadge sos={sos} />{getEmergencyTypeLabel(sos.emergency_type, "Yêu cầu Cứu nạn SOS")}</span>
                             <div className="flex items-center gap-1">
                               {(() => {
                                 const origin = getSosOriginMeta(sos);
@@ -1380,11 +1378,6 @@ export default function AdminMapPage() {
                                   </span>
                                 );
                               })()}
-                              {sos.location_source === 'BLE_OFFLINE' && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
-                                  BLE OFFLINE
-                                </span>
-                              )}
                             </div>
                           </h4>
 
@@ -1409,7 +1402,7 @@ export default function AdminMapPage() {
                               </a>
                             </p>
                             <p className="text-slate-500 line-clamp-2">
-                              {sos.description || sos.note || "Không có mô tả chi tiết"}
+                              {sos.description || getSosNote(sos) || "Không có mô tả chi tiết"}
                             </p>
                             {sos.fake_sos_warning && (
                               <p className="p-1.5 rounded bg-red-50 border border-red-300 text-xs font-bold text-red-800">
@@ -1651,7 +1644,7 @@ export default function AdminMapPage() {
                         </div>
 
                         <h4 className="font-semibold text-slate-900 text-xs flex items-center justify-between gap-1 flex-wrap">
-                          <span>Phân loại: {getEmergencyTypeLabel(s.emergency_type)}</span>
+                          <span>Phân loại: {getEmergencyTypeLabel(s.emergency_type, "Yêu cầu Cứu nạn SOS")}</span>
                           <div className="flex items-center gap-1">
                             {(() => {
                               const origin = getSosOriginMeta(s);
@@ -1661,16 +1654,11 @@ export default function AdminMapPage() {
                                 </span>
                               );
                             })()}
-                            {s.location_source === 'BLE_OFFLINE' && (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-xs font-bold bg-slate-50 text-slate-700 border border-slate-200">
-                                Ngoại tuyến (BLE)
-                              </span>
-                            )}
                           </div>
                         </h4>
 
                         <p className="text-xs text-slate-600 font-medium mt-0.5">
-                          {s.contact_name || s.citizen_name || "Người dân ẩn danh"} (
+                          <BleBadge sos={s} />{s.contact_name || s.citizen_name || "Người dân ẩn danh"} (
                           {s.people_count || 1} người)
                         </p>
 
@@ -1680,7 +1668,7 @@ export default function AdminMapPage() {
                         </div>
 
                         <p className="text-xs text-slate-500 line-clamp-2 mt-1.5 bg-slate-50 p-1.5 rounded">
-                          {s.description || s.note || "Không có mô tả"}
+                          {s.description || getSosNote(s) || "Không có mô tả"}
                         </p>
                         {s.fake_sos_warning && (
                           <div className="mt-1.5 p-1.5 rounded bg-red-50 border border-red-300 text-xs font-bold text-red-800">

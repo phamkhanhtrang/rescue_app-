@@ -1,3 +1,5 @@
+import { isBleSos } from './bleSos';
+
 export type SosOriginKind = 'CROWD' | 'ACCOUNT' | 'GUEST';
 
 export interface SosOriginMeta {
@@ -27,6 +29,17 @@ export function getSosOriginMeta(sos: any): SosOriginMeta {
       kind: 'CROWD',
       label: 'Cộng đồng',
       shortLabel: 'Cộng đồng',
+      badgeClass: 'bg-slate-100 text-slate-600 border border-slate-200',
+    };
+  }
+
+  if (isBleSos(sos)) {
+    const known = Boolean(sos?.citizen || sos?.citizen_name);
+    const sender = known ? 'đã đăng nhập' : sos?.contact_name || sos?.contact_phone ? 'khách' : 'chưa rõ người gửi';
+    return {
+      kind: known ? 'ACCOUNT' : 'GUEST',
+      label: `Phao Bluetooth (${sender})`,
+      shortLabel: known ? 'Tài khoản' : sender === 'khách' ? 'Khách' : 'Chưa rõ người gửi', // cạnh đó đã có nhãn BLE
       badgeClass: 'bg-slate-100 text-slate-600 border border-slate-200',
     };
   }

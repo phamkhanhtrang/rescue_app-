@@ -41,8 +41,16 @@ export const EMERGENCY_TYPE: Record<string, { label: string; icon: string }> = {
   FOOD: { label: "Lương thực / Tiếp tế", icon: "🍽️" },
   SUPPLY: { label: "Lương thực / Tiếp tế", icon: "🍽️" },
   FIRE: { label: "Hỏa hoạn", icon: "🔥" },
-  BLE: { label: "Cứu nạn ngoại tuyến BLE", icon: "📡" },
+  // Chỉ còn ở SOS từ phao đời cũ. Web luôn ghi nguồn "Phao Bluetooth" ngay bên cạnh nên ở đây nói về nhu cầu.
+  BLE: { label: "Chưa rõ nhu cầu", icon: "📡" },
   OTHER: { label: "Khác", icon: "ℹ️" },
+};
+
+/** Tên loại khẩn cấp để hiển thị. Backend lưu SOS từ phao bằng cả câu tiếng Việt thay vì mã BLE. */
+export const getEmergencyTypeLabel = (type?: string | null, fallback = "Cứu hộ") => {
+  const key = String(type || "").trim().toUpperCase();
+  if (key === "CỨU NẠN NGOẠI TUYẾN BLE") return EMERGENCY_TYPE.BLE.label;
+  return EMERGENCY_TYPE[key]?.label || type || fallback;
 };
 
 export const HAZARD_ICON: Record<string, string> = {

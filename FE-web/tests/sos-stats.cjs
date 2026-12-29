@@ -18,6 +18,13 @@ test('critical SOS are open requests with three or more people', () => {
   assert.equal(isCriticalSos(sos({ status: 'CANCELLED' })), false);
 });
 
+test('a beacon reporting "Nguy kịch" is critical even for one person', () => {
+  const beacon = (ble_severity, extra) => sos({ people_count: 1, supplies_needed: { ble_severity }, ...extra });
+  assert.equal(isCriticalSos(beacon(3)), true);
+  assert.equal(isCriticalSos(beacon(2)), false);
+  assert.equal(isCriticalSos(beacon(3, { status: 'RESOLVED' })), false);
+});
+
 test('a direct mission, a team in the zone or a false report means no team is missing', () => {
   const staffed = new Map([['z1', 1]]);
   assert.equal(isCriticalWithoutTeam(sos(), staffed), true);

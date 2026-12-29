@@ -1,3 +1,4 @@
+import BleBadge from "./BleBadge";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../services/api";
 import { apiErrorMessage } from "../utils/apiError";
@@ -102,7 +103,7 @@ export default function AssignTeamDialog({ sos, onClose, onAssigned, children }:
         <div>
           <h2 id="assign-team-title" className="text-base font-bold">Phân công đội</h2>
           <p className="mt-1 text-sm text-slate-600">
-            {sos.contact_name || sos.citizen_name || "Người dân ẩn danh"} · {sos.people_count || 1} người
+            <BleBadge sos={sos} />{sos.contact_name || sos.citizen_name || "Người dân ẩn danh"} · {sos.people_count || 1} người
             {sos.zone && ` · ${sos.zone_name || "Trong vùng cứu hộ"}`}
           </p>
           {sos.address && <p className="text-sm text-slate-600">{sos.address}</p>}

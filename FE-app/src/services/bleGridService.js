@@ -31,6 +31,8 @@ import {
   encodeMessagePacket,
   encodeResolvedPacket,
   encodeMetaPackets,
+  encodeInfoPackets,
+  joinInfoParts,
   encodeTextChunks,
   bytesToUtf8,
   bytesToUuid,
@@ -54,6 +56,9 @@ const STORAGE_KEYS = {
 
 const TX_DURATION_MS = 6000; // thời gian phát một lệnh PING / tin nhắn
 const META_TX_DURATION_MS = 2000;
+const INFO_TX_DURATION_MS = 1500;
+const INFO_CHUNKS_PER_ROUND = 3; // chia nhiều lượt để còn chỗ phát SOS, trả lời còi và tin nhắn
+const INFO_ROUND_MS = 15000;
 const META_INTERVAL_MS = 20000; // nhắc lại SĐT / tài khoản để đội vừa mở radar cũng nhận được
 const CHUNK_TX_DURATION_MS = 1200; // thời gian phát mỗi mảnh (phát 2 vòng nếu >1 mảnh)
 const SINGLE_CHUNK_TX_DURATION_MS = 2000;
@@ -90,7 +95,7 @@ let lastPingAt = 0;
 let rescueClaimMutedUntil = 0;
 let citizenPingMuted = false;
 let bleTestBypass = false;
-let citizenMetaCache = null; // { phone: SĐT khách tự nhập, sharePhone: { [userId]: true } }
+let citizenMetaCache = null; // { phone, name: SĐT và tên khách tự nhập }
 
 export function setBleTestBypass(enabled) {
   bleTestBypass = Boolean(enabled);
@@ -105,7 +110,7 @@ async function loadCitizenMeta() {
   } catch (e) {
     // Dữ liệu hỏng: coi như chưa lưu gì.
   }
-  citizenMetaCache = citizenMetaCache || { phone: saved?.phone || '', sharePhone: saved?.sharePhone || {} };
+  citizenMetaCache = citizenMetaCache || { phone: saved?.phone || '', name: saved?.name || '' };
   return citizenMetaCache;
 }
 
@@ -125,39 +130,25 @@ export async function getCitizenContactPhone() {
   return (await loadCitizenMeta()).phone;
 }
 
+export async function setCitizenContactName(name) {
+  await saveCitizenMeta({ name: String(name || '').trim() });
+}
+
+export async function getCitizenContactName() {
+  return (await loadCitizenMeta()).name;
+}
+
+/** Tên khách tự nhập; người đã đăng nhập thì máy chủ tự tra theo tài khoản. */
+const guestName = () => (bleAuthContext.userId ? '' : citizenMetaCache?.name || '');
+
 /** SĐT tài khoản ở dạng gọi được trong nước (+84 901… → 0901…); rỗng nếu không dùng được. */
 function accountPhone() {
   const digits = String(bleAuthContext.userPhone || '').replace(/[^0-9]/g, '').replace(/^84(?=\d{9}$)/, '0');
   return digits.length >= 7 && digits.length <= 11 ? digits : '';
 }
 
-/**
- * SĐT được phép phát qua sóng. Máy nào ở gần cũng đọc được, nên số của người đã đăng nhập
- * chỉ phát khi họ tự chọn; khách tự nhập số tức là đã đồng ý.
- */
-function phoneToBroadcast() {
-  const { userId } = bleAuthContext;
-  if (!userId) return citizenMetaCache?.phone || '';
-  return citizenMetaCache?.sharePhone?.[userId] ? accountPhone() : '';
-}
-
-/** Lựa chọn chia sẻ SĐT của tài khoản đang đăng nhập. `phone` rỗng: không có số để chia sẻ. */
-export async function getCitizenPhoneSharing() {
-  const { sharePhone } = await loadCitizenMeta();
-  const { userId } = bleAuthContext;
-  return { phone: userId ? accountPhone() : '', enabled: Boolean(userId && sharePhone[userId]) };
-}
-
-export async function setCitizenPhoneSharing(enabled) {
-  const { userId } = bleAuthContext;
-  if (!userId) return;
-  const sharePhone = { ...(await loadCitizenMeta()).sharePhone };
-  if (Boolean(sharePhone[userId]) === Boolean(enabled)) return;
-  if (enabled) sharePhone[userId] = true;
-  else delete sharePhone[userId];
-  await saveCitizenMeta({ sharePhone });
-  if (enabled && citizen.active && !citizen.fault) sendCitizenMeta();
-}
+/** SĐT phát kèm phao để đội mất mạng vẫn gọi được: số tài khoản, hoặc số khách tự nhập. */
+const phoneToBroadcast = () => (bleAuthContext.userId ? accountPhone() : citizenMetaCache?.phone || '');
 
 export function setBleAuthContext(next = {}) {
   bleAuthContext = {
@@ -321,6 +312,9 @@ const citizen = {
   background: false, // phao vẫn chạy khi tắt màn hình / chuyển app
   locationSub: null,
   metaAt: 0,
+  infoAt: 0,
+  infoKey: '', // nội dung thông tin đang phát, để biết khi nào phải phát lại từ mảnh đầu
+  infoCursor: 0,
 };
 const rescuer = { active: false, position: null, signals: new Map(), emitTimer: null, onUpdate: null };
 
@@ -625,12 +619,33 @@ function handlePacket({ hex, rssi }) {
           changed = true;
         }
       }
+    } else if (packet.metaKind === META_KIND.INFO) {
+      const next = { ...prevMeta };
+      if (packet.need) next.need = packet.need; // mảnh nào cũng mang loại nhu cầu, không cần chờ đủ
+      let asm = infoAssemblies.get(packet.sosId);
+      if (asm?.infoId !== packet.infoId || asm.total !== packet.totalParts) {
+        asm = { infoId: packet.infoId, total: packet.totalParts, parts: [] };
+        infoAssemblies.set(packet.sosId, asm);
+      }
+      asm.parts[packet.partIndex] = packet.infoPart;
+      const info = joinInfoParts(asm.parts, asm.total, asm.infoId);
+      if (info) {
+        next.contactName = info.name;
+        next.description = info.description;
+      }
+      if (relayInfoKey(next) !== relayInfoKey(prevMeta)) {
+        relayMetaCache[packet.sosId] = next;
+        changed = true;
+      }
     }
     if (changed && relayQueue[packet.sosId]) {
       const cur = relayQueue[packet.sosId];
       const meta = relayMetaCache[packet.sosId];
       cur.contactPhone = meta.contactPhone || cur.contactPhone || '';
       cur.citizenId = meta.citizenId || cur.citizenId || null;
+      cur.need = meta.need || cur.need || null;
+      cur.contactName = meta.contactName ?? cur.contactName ?? null;
+      cur.description = meta.description ?? cur.description ?? null;
       if (cur.syncedStatus === 'PENDING') {
         cur.syncedStatus = null; // cần đẩy bổ sung thông tin người dùng lên server
       }
@@ -641,6 +656,11 @@ function handlePacket({ hex, rssi }) {
 
 const textAssemblies = new Map();
 const metaAssemblies = new Map();
+const infoAssemblies = new Map();
+/** So hai bộ thông tin người gửi để biết có gì mới cần đẩy lên máy chủ không. */
+const relayInfoKey = (e) => JSON.stringify([
+  e.contactPhone || '', e.citizenId || '', e.need || '', e.contactName ?? null, e.description ?? null,
+]);
 const relayMetaCache = {};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -727,22 +747,51 @@ async function advertiseCitizenPacket() {
   const contactPhone = bleAuthContext.userPhone || guestPhone || '';
   const citizenId = bleAuthContext.userId || null;
   // Máy của chính nạn nhân cũng tự gửi SOS lên máy chủ nếu bắt được mạng.
-  rememberForRelay(packet.decodedSummary, null, { isOwnBeacon: true, contactPhone, citizenId });
+  rememberForRelay(packet.decodedSummary, null, {
+    isOwnBeacon: true,
+    contactPhone,
+    citizenId,
+    need: citizen.config.need,
+    contactName: guestName(),
+    description: citizen.config.description,
+  });
   sendCitizenMeta();
 }
 
-/** Phát kèm gói META (SĐT được phép chia sẻ, UUID tài khoản) để máy cứu hộ nhặt hộ có đủ thông tin. */
+/** Phát kèm gói META (SĐT, UUID tài khoản) để máy cứu hộ nhặt hộ có đủ thông tin. */
 function sendCitizenMeta() {
   citizen.metaAt = Date.now();
+  const phone = phoneToBroadcast();
   const metaPackets = encodeMetaPackets({
     sosId: citizen.sosId,
-    phone: phoneToBroadcast(),
+    phone,
     userId: bleAuthContext.userId || '',
   });
   for (const mp of metaPackets) {
-    // Gói có thể nằm chờ trong hàng phát: nếu vừa bỏ chia sẻ số thì không phát nữa.
-    const isAllowed = mp.metaKind === META_KIND.PHONE ? () => Boolean(phoneToBroadcast()) : null;
+    // Gói có thể nằm chờ trong hàng phát: nếu vừa đổi tài khoản thì không phát số cũ nữa.
+    const isAllowed = mp.metaKind === META_KIND.PHONE ? () => phoneToBroadcast() === phone : null;
     transmit(mp.hexString, META_TX_DURATION_MS, null, isAllowed).catch(() => {});
+  }
+  sendCitizenInfo();
+}
+
+/** Phát loại nhu cầu, tên khách và mô tả, mỗi lượt vài mảnh rồi xoay vòng. */
+function sendCitizenInfo() {
+  const { session } = citizen;
+  const { need, description } = citizen.config;
+  const packets = encodeInfoPackets({ sosId: citizen.sosId, need, name: guestName(), description });
+  if (packets.length === 0) return;
+  const key = packets.map((p) => p.hexString).join();
+  const isNew = key !== citizen.infoKey;
+  if (!isNew && Date.now() - citizen.infoAt < INFO_ROUND_MS) return;
+  if (isNew) citizen.infoCursor = 0;
+  citizen.infoKey = key;
+  citizen.infoAt = Date.now();
+  const isCurrent = () => session === citizen.session && key === citizen.infoKey;
+  for (let i = 0; i < Math.min(INFO_CHUNKS_PER_ROUND, packets.length); i++) {
+    const { hexString } = packets[citizen.infoCursor % packets.length];
+    citizen.infoCursor += 1;
+    transmit(hexString, INFO_TX_DURATION_MS, null, isCurrent).catch(() => {});
   }
 }
 
@@ -829,6 +878,8 @@ export async function startCitizenBeacon(config, resume = null) {
     hasChildren: !!config.hasChildren,
     hasInjury: !!config.hasInjury,
     severity: config.severity || 2,
+    need: config.need || null,
+    description: String(config.description || '').trim(),
     lat: Number(config.lat) || 0,
     lng: Number(config.lng) || 0,
   };
@@ -884,9 +935,10 @@ async function startBeaconBackground() {
 /**
  * Tắt phao. `cancelSos: true` = người dùng báo đã an toàn: hủy luôn SOS của phao này trên
  * máy chủ (gửi ngay nếu có mạng, không thì gửi khi có mạng lại).
+ * `rescued: true` = người dùng xác nhận đội đã cứu: đóng SOS dù máy của đội chưa gửi được.
  * `restarting: true` = sắp phát lại ngay bằng mã mới: giữ dịch vụ chạy nền và không báo là đã tắt.
  */
-export async function stopCitizenBeacon({ cancelSos = false, restarting = false } = {}) {
+export async function stopCitizenBeacon({ cancelSos = false, rescued = false, restarting = false } = {}) {
   const wasActive = citizen.active;
   citizen.session += 1;
   clearInterval(citizen.pulseTimer);
@@ -901,7 +953,8 @@ export async function stopCitizenBeacon({ cancelSos = false, restarting = false 
     await getTransport().stopAdvertise('sos').catch(() => {});
     await persistCitizenState();
     await stopAlarmSiren();
-    if (cancelSos) await queueOwnCancel();
+    if (cancelSos) await queueOwnClose('CANCELLED');
+    else if (rescued) await queueOwnClose('RESOLVED');
   }
   if (restarting) return;
   citizen.background = false;
@@ -912,14 +965,14 @@ export async function stopCitizenBeacon({ cancelSos = false, restarting = false 
 
 /**
  * Nạn nhân trả lời câu hỏi "đã được cứu chưa".
- * - Đã an toàn: tắt phao; hồ sơ "đã cứu" do máy của đội gửi lên máy chủ.
+ * - Đã an toàn: tắt phao và báo máy chủ đã được cứu; máy của đội cũng gửi, máy nào có mạng trước thì tính trước.
  * - Chưa: đội đã ẩn mã phao cũ và máy chủ có thể đã đóng SOS đó, nên hủy mã cũ và phát lại bằng mã mới.
  */
 export async function answerRescueClaim(isSafe) {
   if (!citizen.active || !citizen.rescueClaim) return;
   citizen.rescueClaim = null;
   if (isSafe) {
-    await stopCitizenBeacon();
+    await stopCitizenBeacon({ rescued: true });
     return;
   }
   rescueClaimMutedUntil = Date.now() + RESCUE_CLAIM_MUTE_MS;
@@ -1041,6 +1094,9 @@ function buildSignalList() {
       hasLocation: packet.hasLocation,
       minutesActive: packet.minutesActive,
       contactPhone: relayMetaCache[sosId]?.contactPhone || queued?.contactPhone || '',
+      contactName: relayMetaCache[sosId]?.contactName ?? queued?.contactName ?? '',
+      need: relayMetaCache[sosId]?.need || queued?.need || null,
+      description: relayMetaCache[sosId]?.description ?? queued?.description ?? '',
       lastSeen: entry.lastSeen,
       isStale: now - entry.lastSeen > SIGNAL_STALE_MS,
     });
@@ -1283,13 +1339,14 @@ function syncAfterCurrent() {
   return Promise.resolve(syncInFlight).then(() => syncOfflineQueueToBackend());
 }
 
-async function queueOwnCancel() {
+/** Chính chủ phao đóng SOS của mình: CANCELLED = tự báo an toàn, RESOLVED = xác nhận đội đã cứu. */
+async function queueOwnClose(status) {
   await ensureQueueLoaded();
   const entry = relayQueue[citizen.sosId];
   if (!entry) return;
   relayQueue[citizen.sosId] = {
     ...entry,
-    status: 'CANCELLED',
+    status,
     ownerSecret: citizen.secret,
     note: '',
     heardAt: Date.now(),
@@ -1351,6 +1408,10 @@ function rememberForRelay(packet, rssi, options = {}) {
   const meta = relayMetaCache[packet.sosId] || {};
   const contactPhone = options.contactPhone || meta.contactPhone || existing?.contactPhone || '';
   const citizenId = options.citizenId || meta.citizenId || existing?.citizenId || null;
+  // null = chưa nghe được; chuỗi rỗng = người gửi không điền.
+  const need = options.need || meta.need || existing?.need || null;
+  const contactName = options.contactName ?? meta.contactName ?? existing?.contactName ?? null;
+  const description = options.description ?? meta.description ?? existing?.description ?? null;
   relayQueue[packet.sosId] = {
     sosId: packet.sosId,
     hex_packet: packet.hexString,
@@ -1365,6 +1426,9 @@ function rememberForRelay(packet, rssi, options = {}) {
     isOwnBeacon: Boolean(options.isOwnBeacon || existing?.isOwnBeacon),
     contactPhone,
     citizenId,
+    need,
+    contactName,
+    description,
     syncedStatus: dirtyUpdate ? null : (existing?.syncedStatus || null),
     syncedLat: existing?.syncedLat ?? null,
     syncedLng: existing?.syncedLng ?? null,
@@ -1417,6 +1481,7 @@ export async function markVictimResolvedOffline(sosSignal, note = 'Đã đưa l�
   };
   rescuer.signals.delete(sosSignal.sosId);
   persistQueue();
+  syncAfterCurrent(); // lượt đang gửi (nếu có) chưa mang "đã cứu"
 
   // Phát lệnh BLE báo cho máy nạn nhân tự tắt phao (không chặn việc lưu hồ sơ nếu phát thất bại).
   const resolvedPacket = encodeResolvedPacket({
@@ -1448,7 +1513,7 @@ async function runSync() {
     // Máy chủ chỉ nhận "đã cứu" từ tài khoản đội: đã đăng xuất thì giữ lại chờ đăng nhập, không gửi để bị bỏ qua.
     const canResolve = !bleAuthContext.enforced || bleAuthContext.role === 'RESCUER';
     const batch = Object.values(relayQueue)
-      .filter((e) => e.status !== e.syncedStatus && (canResolve || e.status !== 'RESOLVED'))
+      .filter((e) => e.status !== e.syncedStatus && (canResolve || e.status !== 'RESOLVED' || e.ownerSecret))
       .slice(0, SYNC_BATCH_SIZE)
       .map((e) => ({ ...e }));
     if (batch.length === 0) return { success: true, syncedCount: 0, empty: true };
@@ -1457,7 +1522,7 @@ async function runSync() {
       method: 'POST',
       body: JSON.stringify({
         device_id: await getDeviceId(),
-        packets: batch.map(({ hex_packet, rssi, status, note, contactPhone, citizenId, isOwnBeacon, ownerSecret, packetAt, heardAt, heardLat, heardLng }) => ({
+        packets: batch.map(({ hex_packet, rssi, status, note, contactPhone, citizenId, need, contactName, description, isOwnBeacon, ownerSecret, packetAt, heardAt, heardLat, heardLng }) => ({
           hex_packet,
           age_seconds: Math.max(0, Math.round((Date.now() - (packetAt || heardAt)) / 1000)),
           ...(Number.isFinite(heardLat) && Number.isFinite(heardLng) ? { heard_lat: heardLat, heard_lng: heardLng } : {}),
@@ -1466,8 +1531,11 @@ async function runSync() {
           note,
           ...(contactPhone ? { contact_phone: contactPhone } : {}),
           ...(citizenId ? { citizen_id: citizenId } : {}),
+          ...(need ? { emergency_type: need } : {}),
+          ...(contactName ? { contact_name: contactName } : {}),
+          ...(description != null ? { description } : {}),
           ...(isOwnBeacon ? { is_own_beacon: true } : {}),
-          ...(status === 'CANCELLED' && ownerSecret ? { owner_secret: ownerSecret } : {}),
+          ...(status !== 'PENDING' && ownerSecret ? { owner_secret: ownerSecret } : {}),
         })),
       }),
     });
@@ -1487,7 +1555,10 @@ async function runSync() {
       // Máy chủ bản cũ chưa biết lệnh hủy: giữ lại để gửi lại sau, không coi là đã hủy.
       if (sent.status === 'CANCELLED' && itemByIndex.get(index)?.cancel_ignored === undefined) return;
       // Nếu trong lúc gửi mục này đã đổi trạng thái (vd. vừa đánh dấu đã cứu) thì lần sau gửi tiếp.
-      current.syncedStatus = sent.status;
+      // Máy chủ chưa nhận "đã cứu" (phiên đăng nhập hết hạn, máy chủ bản cũ): giữ lại để gửi tiếp.
+      if (itemByIndex.get(index)?.resolve_ignored) return;
+      // Vừa nghe thêm tên, số hoặc mô tả trong lúc gửi: để lần sau gửi bổ sung.
+      if (relayInfoKey(current) === relayInfoKey(sent)) current.syncedStatus = sent.status;
       const decoded = decodePacket(sent.hex_packet);
       if (decoded.isValid && decoded.type === PACKET_TYPE.SOS) {
         if (decoded.hasLocation) {

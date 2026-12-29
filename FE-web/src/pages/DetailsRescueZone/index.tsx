@@ -1,3 +1,4 @@
+import BleBadge from "../../components/BleBadge";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
@@ -5,6 +6,7 @@ import SOSDetailModal from "../../components/SOSDetailModal";
 import TeamDetailModal from "../../components/TeamDetailModal";
 import { api } from "../../services/api";
 import { SEVERITY, SOS_STATUS, SOS_VERIFICATION, getZoneSymbol } from "../../constants/symbols";
+import { getSosNote } from "../../utils/bleSos";
 import { createSosDivIcon, createZonePinIcon } from "../../utils/mapIcons";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
@@ -624,7 +626,7 @@ export default function Page() {
                               <div className="flex items-center gap-2 truncate">
                                 <p className={`text-sm font-semibold truncate transition-colors ${isResolved ? 'text-slate-700' : 'text-slate-900 group-hover:text-brand'
                                   }`}>
-                                  {s.contact_name || s.citizen_name || 'Người dân'} · {s.signal_type || 'SOS'}
+                                  <BleBadge sos={s} />{s.contact_name || s.citizen_name || 'Người dân'} · {s.signal_type || 'SOS'}
                                 </p>
                                 {isResolved ? (
                                   <span className="badge bg-emerald-100 text-emerald-800">
@@ -654,7 +656,7 @@ export default function Page() {
                               {s.people_count ? ` · ${s.people_count} người` : ''}
                               {isResolved && s.assigned_rescuer_name ? ` · Đã cứu: ${s.assigned_rescuer_name}` : ''}
                             </p>
-                            {s.note && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{s.note}</p>}
+                            {getSosNote(s) && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{getSosNote(s)}</p>}
                           </div>
                         </div>
                       );

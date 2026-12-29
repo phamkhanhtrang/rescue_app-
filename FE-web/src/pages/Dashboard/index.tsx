@@ -1,3 +1,4 @@
+import BleBadge from "../../components/BleBadge";
 import { useState, useEffect, useRef } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
@@ -8,6 +9,7 @@ import TeamDetailModal from "../../components/TeamDetailModal";
 import { ShieldAlert, Phone, AlertTriangle, ArrowRight, Radio } from "lucide-react";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { getSosNote } from "../../utils/bleSos";
 import { formatDelta, isCriticalWithoutTeam } from "../../utils/sosStats";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
 import { useAutoRefresh } from "../../hooks/useAutoRefresh";
@@ -450,14 +452,14 @@ export default function AdminDashboard() {
                         </span>
                       </div>
                       <h4 className="font-semibold text-slate-900 text-sm truncate">
-                        {s.contact_name || s.user_full_name || "Người dân ẩn danh"}
+                        <BleBadge sos={s} />{s.contact_name || s.user_full_name || "Người dân ẩn danh"}
                       </h4>
                       <div className="flex items-center gap-1.5 text-xs text-accent mt-0.5">
                         <Phone className="w-3.5 h-3.5" />
                         <span>{s.contact_phone || s.phone || "Chưa có số"}</span>
                       </div>
                       <p className="text-xs text-slate-600 mt-2 line-clamp-2 leading-relaxed">
-                        {s.description || s.note || "Không có mô tả chi tiết"}
+                        {s.description || getSosNote(s) || "Không có mô tả chi tiết"}
                       </p>
                     </div>
 

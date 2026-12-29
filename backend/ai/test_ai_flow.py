@@ -384,6 +384,7 @@ class ExportCommandTests(TestCase):
             reviewed = {'is_request': False} if n % 3 == 0 else {'is_request': True, 'needs': [needs[n % 4]]}
             CrawledArticle.objects.create(
                 source_platform='FACEBOOK', source_url=f'https://example.org/{n}', content_hash=f'h{n}',
+                facebook_post_id=f'9_{n}',  # mã cố định để cách chia Train/Validation/Test không ngẫu nhiên
                 raw_content=f'Bài thật số {n} cần hỗ trợ', status='ALERT_CREATED', reviewed_analysis=reviewed)
         with tempfile.TemporaryDirectory() as folder:
             call_command('ai_export_reviewed', out=folder, test_percent=30, validation_percent=30, stdout=StringIO())

@@ -35,6 +35,7 @@ def add_source(name, url, **kwargs):
 
 class RSSTests(TestCase):
     def setUp(self):
+        CrawlSource.objects.all().delete()  # bỏ các nguồn mặc định do migration nạp sẵn
         self.good = add_source('Báo Đà Nẵng', 'https://good.vn/rss')
         self.bad = add_source('Tuổi Trẻ', 'https://bad.vn/rss')
         self.off = add_source('Tắt', 'https://off.vn/rss', enabled=False)
@@ -115,6 +116,7 @@ class ReviewQueueTests(TestCase):
 
 class SourceApiTests(TestCase):
     def setUp(self):
+        CrawlSource.objects.all().delete()  # bỏ các nguồn mặc định do migration nạp sẵn
         self.client = APIClient()
         self.client.force_authenticate(User.objects.create_user(username='src-admin', phone='src-admin', role='ADMIN'))
 

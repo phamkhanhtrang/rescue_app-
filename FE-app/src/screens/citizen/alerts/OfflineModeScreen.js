@@ -36,7 +36,8 @@ import BleQuickChatPanel from '../../../components/ble/BleQuickChatPanel';
 import BeaconPulseVisualizer from '../../../components/citizen/ble/BeaconPulseVisualizer';
 import { COLORS, SPACING, LAYOUT } from '../../../constants/citizen/theme';
 import { useAuth } from '../../../context/AuthContext';
-import { CITIZEN_MESSAGES } from '../../../services/bleProtocol';
+import { CITIZEN_MESSAGES, INFO_DESCRIPTION_MAX_BYTES, INFO_NAME_MAX_BYTES, utf8ToBytes } from '../../../services/bleProtocol';
+import { EMERGENCY_TYPE } from '../../../constants/symbols';
 import { checkPermissionStatus, checkPermissionsBatch, openAppSettings, requestSinglePermission } from '../../../services/permissionService';
 import {
   startCitizenBeacon,
@@ -60,14 +61,21 @@ import {
   isCitizenPingMuted,
   setCitizenContactPhone,
   getCitizenContactPhone,
-  setCitizenPhoneSharing,
-  getCitizenPhoneSharing,
+  setCitizenContactName,
+  getCitizenContactName,
   triggerHaptic,
 } from '../../../services/bleGridService';
 import { P } from '../../../constants/palette';
 import { safeRemove } from '../../../utils/safeRemove';
 
 const PING_ALARM_MS = 15000;
+const NEEDS = [
+  { id: 'RESCUE', icon: 'lifebuoy' },
+  { id: 'MEDICAL', icon: 'medical-bag' },
+  { id: 'FOOD', icon: 'food-apple-outline' },
+  { id: 'OTHER', icon: 'dots-horizontal' },
+];
+const fits = (text, maxBytes) => utf8ToBytes(text).length <= maxBytes; // sóng Bluetooth chỉ chở được ít chữ
 
 const formatElapsed = (totalSec) => {
   const m = Math.floor(totalSec / 60);
@@ -90,10 +98,10 @@ const OfflineModeScreen = ({ navigation }) => {
   const [hasChildren, setHasChildren] = useState(false);
   const [hasInjury, setHasInjury] = useState(false);
   const [severity, setSeverity] = useState(2);
+  const [need, setNeed] = useState('RESCUE');
+  const [description, setDescription] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
-  // Người đã đăng nhập tự chọn có phát SĐT qua sóng hay không. saved = lựa chọn đang áp dụng.
-  const [sharing, setSharing] = useState({ phone: '', saved: false });
-  const [sharePhone, setSharePhone] = useState(false);
+  const [guestName, setGuestName] = useState('');
 
   // Trạng thái phát sóng
   const [isBroadcasting, setIsBroadcasting] = useState(false);
@@ -232,6 +240,8 @@ const OfflineModeScreen = ({ navigation }) => {
     setHasChildren(config.hasChildren);
     setHasInjury(config.hasInjury);
     setSeverity(config.severity);
+    setNeed(config.need || 'RESCUE');
+    setDescription(config.description || '');
   };
 
   // 2. Khôi phục phao đang bật & lịch sử chat
@@ -249,25 +259,10 @@ const OfflineModeScreen = ({ navigation }) => {
       setChatMessages(await getQuickChatHistory());
       const savedPhone = await getCitizenContactPhone();
       if (savedPhone) setGuestPhone(savedPhone);
+      const savedName = await getCitizenContactName();
+      if (savedName) setGuestName(savedName);
     })();
   }, []);
-
-  // 3. Lựa chọn chia sẻ SĐT của tài khoản đang đăng nhập
-  useEffect(() => {
-    let cancelled = false;
-    getCitizenPhoneSharing().then(({ phone, enabled }) => {
-      if (cancelled) return;
-      setSharing({ phone, saved: enabled });
-      setSharePhone(enabled);
-    });
-    return () => { cancelled = true; };
-  }, [userInfo?.id, userInfo?.phone]);
-
-  const saveSharing = async () => {
-    if (!sharing.phone) return;
-    await setCitizenPhoneSharing(sharePhone);
-    setSharing((prev) => ({ ...prev, saved: sharePhone }));
-  };
 
   // 4. Lắng nghe nhịp phát, trạng thái phao và tin nhắn
   useEffect(() => {
@@ -330,14 +325,16 @@ const OfflineModeScreen = ({ navigation }) => {
         }
         if (!userInfo?.id) {
           await setCitizenContactPhone(guestPhone);
+          await setCitizenContactName(guestName);
         }
-        await saveSharing();
         const beacon = await startCitizenBeacon({
           peopleCount,
           hasElderly,
           hasChildren,
           hasInjury,
           severity,
+          need,
+          description,
           lat: gps.lat,
           lng: gps.lng,
         });
@@ -376,15 +373,13 @@ const OfflineModeScreen = ({ navigation }) => {
 
   const cancelEdit = () => {
     fillForm(getCitizenBeaconState().config);
-    setSharePhone(sharing.saved);
     setEditing(false);
   };
 
   const saveEdit = async () => {
     setSavingEdit(true);
     try {
-      await saveSharing();
-      await updateCitizenConfig({ peopleCount, hasElderly, hasChildren, hasInjury, severity });
+      await updateCitizenConfig({ peopleCount, hasElderly, hasChildren, hasInjury, severity, need, description: description.trim() });
       setEditing(false);
     } finally {
       setSavingEdit(false);
@@ -580,6 +575,27 @@ const OfflineModeScreen = ({ navigation }) => {
               </View>
             </View>
 
+            {/* Loại nhu cầu: cùng lựa chọn với form SOS gửi qua mạng */}
+            <Text style={styles.configLabel}>Bạn cần gì nhất</Text>
+            <View style={[styles.tagsGrid, { flexWrap: 'wrap' }]}>
+              {NEEDS.map((item) => {
+                const selected = need === item.id;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.tagItem, { flexBasis: '46%' }, selected && styles.tagActive]}
+                    onPress={() => setNeed(item.id)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    activeOpacity={0.8}
+                  >
+                    <MaterialCommunityIcons name={item.icon} size={20} color={selected ? P.sky300 : P.slate300} />
+                    <Text style={[styles.tagText, selected && styles.tagTextActive]}>{EMERGENCY_TYPE[item.id].label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
             {/* Đối tượng ưu tiên */}
             <Text style={styles.configLabel}>Trường hợp cần ưu tiên</Text>
             <View style={styles.tagsGrid}>
@@ -641,9 +657,29 @@ const OfflineModeScreen = ({ navigation }) => {
               })}
             </View>
 
-            {/* SĐT liên hệ cho khách chưa đăng nhập */}
+            <View style={styles.guestPhoneBox}>
+              <Text style={styles.configLabel}>Mô tả ngắn (tùy chọn)</Text>
+              <TextInput
+                style={styles.guestPhoneInput}
+                value={description}
+                onChangeText={(t) => { if (fits(t, INFO_DESCRIPTION_MAX_BYTES)) setDescription(t.replace(/\n/g, ' ')); }}
+                placeholder="Ví dụ: kẹt trên gác, nước lên nhanh"
+                placeholderTextColor={P.slate500}
+              />
+              <Text style={styles.shareNote}>Tối đa khoảng 50 chữ cái. Máy khác ở gần cũng có thể đọc được.</Text>
+            </View>
+
+            {/* Liên hệ của khách chưa đăng nhập */}
             {!userInfo?.id && !editing && (
               <View style={styles.guestPhoneBox}>
+                <Text style={styles.configLabel}>Tên của bạn (tùy chọn)</Text>
+                <TextInput
+                  style={styles.guestPhoneInput}
+                  value={guestName}
+                  onChangeText={(t) => { if (fits(t, INFO_NAME_MAX_BYTES)) setGuestName(t); }}
+                  placeholder="Để đội biết đang tìm ai"
+                  placeholderTextColor={P.slate500}
+                />
                 <Text style={styles.configLabel}>SĐT liên hệ (tùy chọn)</Text>
                 <TextInput
                   style={styles.guestPhoneInput}
@@ -657,27 +693,10 @@ const OfflineModeScreen = ({ navigation }) => {
               </View>
             )}
 
-            {/* Người đã đăng nhập: tự chọn có phát SĐT hay không */}
-            {!!sharing.phone && (
-              <TouchableOpacity
-                style={styles.shareRow}
-                onPress={() => setSharePhone((on) => !on)}
-                activeOpacity={0.8}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: sharePhone }}
-              >
-                <MaterialCommunityIcons
-                  name={sharePhone ? 'checkbox-marked' : 'checkbox-blank-outline'}
-                  size={26}
-                  color={sharePhone ? P.sky400 : P.slate400}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.configLabel}>Cho đội cứu hộ thấy số của tôi</Text>
-                  <Text style={styles.shareNote}>
-                    Số {sharing.phone} sẽ phát kèm để đội gọi được cho bạn. Máy khác ở gần cũng có thể đọc được số này.
-                  </Text>
-                </View>
-              </TouchableOpacity>
+            {!!userInfo?.id && !!userInfo?.phone && (
+              <Text style={styles.shareNote}>
+                Số {userInfo.phone} sẽ phát kèm để đội gọi được cho bạn. Máy khác ở gần cũng có thể đọc được.
+              </Text>
             )}
 
             {editing && (
@@ -701,8 +720,10 @@ const OfflineModeScreen = ({ navigation }) => {
               hasChildren={hasChildren}
               hasInjury={hasInjury}
               severity={severity}
+              need={need}
+              description={description}
               isSimulated={transport.isSimulated}
-              sharedPhone={userInfo?.id ? (sharing.saved ? sharing.phone : '') : guestPhone}
+              sharedPhone={userInfo?.id ? userInfo.phone : guestPhone}
               hasFault={!!fault}
               isMuted={pingMuted}
               onToggleMute={handleToggleMute}
@@ -710,7 +731,7 @@ const OfflineModeScreen = ({ navigation }) => {
 
             <TouchableOpacity style={styles.editOpenBtn} onPress={() => setEditing(true)} activeOpacity={0.8}>
               <MaterialCommunityIcons name="pencil-outline" size={18} color={P.white} />
-              <Text style={styles.editBtnText}>Sửa số người, tình trạng</Text>
+              <Text style={styles.editBtnText}>Sửa thông tin đang phát</Text>
             </TouchableOpacity>
 
           </View>
@@ -998,7 +1019,6 @@ const styles = StyleSheet.create({
     color: P.white,
     fontSize: 16,
   },
-  shareRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 48, paddingVertical: 4 },
   shareNote: { fontSize: 13, lineHeight: 18, color: P.slate300, marginTop: 2 },
 });
 

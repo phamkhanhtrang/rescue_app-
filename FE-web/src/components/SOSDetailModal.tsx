@@ -1,10 +1,12 @@
+import BleBadge from './BleBadge';
 import React, { useState, useEffect } from 'react';
 import { api, API_BASE_URL } from '../services/api';
 import { toast } from '../utils/feedback';
 import { useRefreshUnread } from './unreadContext';
 import AssignTeamDialog from './AssignTeamDialog';
-import { EMERGENCY_TYPE, SOS_STATUS, getSosVerification } from '../constants/symbols';
+import { SOS_STATUS, getEmergencyTypeLabel, getSosVerification } from '../constants/symbols';
 import { getSosOriginMeta } from '../utils/sosSource';
+import { getSosNote, isBleMetaKey, isBleSos } from '../utils/bleSos';
 import {
   X, Phone, MapPin, Users, AlertTriangle, CheckCircle,
   Clock, ShieldAlert, FileText, Image as ImageIcon,
@@ -46,6 +48,7 @@ function readSupplyNeeds(needs?: SupplyNeeds | null) {
   }
   if (needs && !Array.isArray(needs)) {
     for (const [item, value] of Object.entries(needs)) {
+      if (isBleMetaKey(item)) continue;
       if (value === null && EDITABLE_SUPPLIES.some(key => key === item)) {
         items.set(item, null);
       } else if ((typeof value === 'number' || typeof value === 'string') && Number(value) > 0) {
@@ -64,6 +67,7 @@ const EVENT_KIND_META: Record<string, { label: string; cls: string }> = {
   ASSIGNED: { label: 'Đã phân công đội', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   RESOLVED: { label: 'Đã cứu trợ xong', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   VERIFY: { label: 'Admin xác minh', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  CANCEL: { label: 'Đã hủy SOS', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   REQUEST_INFO: { label: 'Yêu cầu bổ sung', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
 };
 
@@ -184,7 +188,9 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
   };
 
   const vInfo = getSosVerification(sos?.verification_status);
-  const eInfo = EMERGENCY_TYPE[sos?.emergency_type?.toUpperCase()] || { label: sos?.emergency_type || 'Cứu hộ', icon: '' };
+  const typeLabel = getEmergencyTypeLabel(sos?.emergency_type);
+  const note = getSosNote(sos);
+  const ble = isBleSos(sos) ? sos.supplies_needed || {} : null;
 
   const supplyEntries = [...readSupplyNeeds(sos?.supplies_needed)];
   const delivered = Object.entries(sos?.supplies_delivered || {});
@@ -204,11 +210,12 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-bold text-slate-900">Chi tiết Yêu cầu SOS</h2>
+                <BleBadge sos={sos} />
                 <span className="text-xs font-mono text-slate-400 bg-white px-2 py-0.5 rounded-md border border-slate-200">
                   {sos?.id?.slice(0, 8) || '...'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500">{eInfo.label} · Gửi lúc {sos?.sent_at ? new Date(sos.sent_at).toLocaleString('vi-VN') : '...'}</p>
+              <p className="text-xs text-slate-500">{typeLabel} · Gửi lúc {sos?.sent_at ? new Date(sos.sent_at).toLocaleString('vi-VN') : '...'}</p>
             </div>
           </div>
           <button
@@ -316,10 +323,13 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
                         <MapPin size={12} /> Địa chỉ / Vị trí khai báo
                       </p>
                       <p className="text-xs font-bold text-slate-800 mt-1">{sos.address || 'Không có mô tả địa chỉ cụ thể'}</p>
+                      {ble?.ble_home_address && ble.ble_home_address !== sos.address && (
+                        <p className="mt-0.5 text-xs text-slate-500">Địa chỉ đăng ký tài khoản: {ble.ble_home_address}</p>
+                      )}
                       <p className="text-xs text-slate-400 font-mono mt-0.5">
                         {sos.location_lat == null
                           ? 'Chưa rõ vị trí: phao Bluetooth chưa bắt được GPS'
-                          : `Tọa độ: ${sos.location_lat}, ${sos.location_lng} (${sos.location_source === 'BLE_OFFLINE' ? 'ngoại tuyến, BLE' : sos.location_source || 'GPS'})`}
+                          : `Tọa độ: ${sos.location_lat}, ${sos.location_lng} (${ble ? (ble.ble_location === 'NEARBY' ? 'vị trí máy nghe được phao' : 'GPS của phao') : sos.location_source || 'GPS'})`}
                       </p>
                       {sos.supplies_needed?.ble_location === 'NEARBY' && (
                         <p className="text-xs text-amber-700 font-bold mt-0.5">
@@ -329,14 +339,22 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
                       <p className="mt-1 text-xs text-slate-500">Nguồn gửi: {getSosOriginMeta(sos).label}{sos.zone_name && ` · Vùng: ${sos.zone_name}`}</p>
                     </div>
 
-                    {sos.note && (
+                    {note && (
                       <div className="pt-2 border-t border-slate-100">
                         <p className="text-xs text-slate-400 font-bold flex items-center gap-1">
-                          <FileText size={12} /> Ghi chú từ người gửi
+                          <FileText size={12} /> {ble ? 'Thông tin từ phao Bluetooth' : 'Ghi chú từ người gửi'}
                         </p>
                         <div className="p-3 bg-amber-50/60 border border-amber-100 rounded-xl text-xs text-slate-700 mt-1 whitespace-pre-line leading-relaxed font-medium">
-                          {sos.note}
+                          {note}
                         </div>
+                        {ble && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            {[
+                              ble.ble_observed_at && `Nghe được phao gần nhất: ${new Date(ble.ble_observed_at).toLocaleString('vi-VN')}`,
+                              ble.ble_sos_id && `Mã phao: ${ble.ble_sos_id}`,
+                            ].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -353,7 +371,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
                             {ai.source === 'admin_review' ? 'Thông tin admin đã duyệt từ bài Facebook' : 'Gợi ý tự động từ ghi chú, cần kiểm tra'}
                           </p>
                           {ai.needs?.length > 0 && <p>Nhu cầu phát hiện: <b>{names(ai.needs)}</b></p>}
-                          {ai.suggested_needs?.length > 0 && <p className="text-amber-800">Có thể cần thêm: <b>{names(ai.suggested_needs)}</b> vì người dân chọn <b>{eInfo.label}</b></p>}
+                          {ai.suggested_needs?.length > 0 && <p className="text-amber-800">Có thể cần thêm: <b>{names(ai.suggested_needs)}</b> vì người dân chọn <b>{typeLabel}</b></p>}
                           {ai.vulnerable_groups?.length > 0 && <p>Người yếu thế: <b>{ai.vulnerable_groups.join('; ')}</b></p>}
                           {ai.resources?.length > 0 && <p>Vật tư cần: {ai.resources.join('; ')}</p>}
                           {(ai.messages || []).map((m: string, i: number) => <p key={i} className="text-amber-800">{m}</p>)}

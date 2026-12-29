@@ -2,7 +2,7 @@ from django.test import TestCase, Client
 from django.utils import timezone
 from datetime import timedelta
 from .models import CrowdReport, CrowdReportVote
-from .views import _auto_expire_stale_reports
+from .field_report_rules import _auto_expire_stale_reports
 
 
 class RoadReportNotificationTests(TestCase):
@@ -14,6 +14,7 @@ class RoadReportNotificationTests(TestCase):
         from communications.models import Notification
 
         citizen = User.objects.create_user(username='road-citizen', phone='10001', role='CITIZEN', full_name='Citizen One')
+        second = User.objects.create_user(username='road-citizen-2', phone='10006', role='CITIZEN', full_name='Citizen Two')
         admin = User.objects.create_user(username='road-admin', phone='10002', role='ADMIN')
         client = APIClient()
         list_path = '/communications/notifications/'
@@ -43,8 +44,11 @@ class RoadReportNotificationTests(TestCase):
             self.assertEqual(first.status_code, 201, first.data)
 
             client.force_authenticate(None)
+            self.assertEqual(client.post(create_path, payload).status_code, 401)
+
+            client.force_authenticate(second)
             merged = client.post(create_path, {
-                **payload, 'reporter_name': 'Citizen Two', 'description': 'Second flooded segment report',
+                **payload, 'description': 'Second flooded segment report',
             })
             self.assertEqual(merged.status_code, 200, merged.data)
             self.assertTrue(merged.data['corroborated'])
@@ -88,6 +92,9 @@ class RoadReportNotificationTests(TestCase):
         rescuer = User.objects.create_user(
             username='vote-rescuer', phone='10004', role='RESCUER', full_name='Rescuer Voter',
         )
+        second = User.objects.create_user(
+            username='vote-citizen-2', phone='10007', role='CITIZEN', full_name='Second Voter',
+        )
         admin = User.objects.create_user(username='vote-admin', phone='10005', role='ADMIN')
         report = CrowdReport.objects.create(
             address='Ham Nghi', hazard_type='FLOOD', location_lat=16.06, location_lng=108.22,
@@ -96,17 +103,17 @@ class RoadReportNotificationTests(TestCase):
         vote_path = f'/rescue_operations/field-reports/{report.pk}/vote/'
         list_path = '/communications/notifications/'
 
+        self.assertEqual(client.post(vote_path, {'verdict': 'FALSE_REPORT'}).status_code, 401)
+
         for voter, submitted_verdict, saved_verdict in (
             (citizen, 'WATER_RECEDING', 'RECEDING'),
             (rescuer, 'ROAD_CLEARED', 'CLEARED'),
-            (None, 'FALSE_REPORT', 'FALSE_REPORT'),
+            (second, 'FALSE_REPORT', 'FALSE_REPORT'),
         ):
             with self.subTest(verdict=submitted_verdict):
                 client.force_authenticate(voter)
                 response = client.post(vote_path, {
                     'verdict': submitted_verdict,
-                    'voter_name': 'Guest Voter',
-                    'voter_id': 'guest-notice-test',
                     'note': f'Observation for {submitted_verdict}',
                     'water_level_cm': 23,
                 })
@@ -117,7 +124,7 @@ class RoadReportNotificationTests(TestCase):
                 self.assertEqual(notification.crowd_report_id, report.pk)
                 self.assertFalse(notification.is_read)
                 self.assertIn(vote.get_verdict_display(), notification.title)
-                self.assertIn(voter.full_name if voter else 'Guest Voter', notification.message)
+                self.assertIn(voter.full_name, notification.message)
                 self.assertIn(f'Observation for {submitted_verdict}', notification.message)
                 self.assertIn('Ham Nghi', notification.message)
                 self.assertIn('23 cm', notification.message)
@@ -504,6 +511,8 @@ class BleOfflineSyncTests(TestCase):
         sos = self.SOSSignal.objects.get(id=item['sos_id'])
         self.assertEqual(sos.verification_status, 'UNVERIFIED')
         self.assertEqual(sos.location_source, 'BLE_OFFLINE')
+        self.assertTrue(sos.note.startswith('Mức độ: '), sos.note)
+        self.assertEqual(sos.supplies_needed['ble_sos_id'], 700001)
         self.assertAlmostEqual(float(sos.location_lat), 16.0544, places=4)
 
     def test_citizen_account_cannot_resolve(self):
@@ -570,6 +579,20 @@ class BleOfflineSyncTests(TestCase):
         self.sync([{'hex_packet': packet, 'status': 'CANCELLED', 'owner_secret': self.SECRET}])
         self.assertEqual(self.sync([{'hex_packet': packet}]).json()['synced_items'][0]['status'], 'CANCELLED')
         self.assertEqual(self.SOSSignal.objects.count(), 1)
+
+    def test_owner_confirms_rescue_and_zone_on_map_closes(self):
+        from .models import Zone
+        packet = self._owned_hex()
+        self.sync([{'hex_packet': packet}])
+        zone = Zone.objects.create(name='Vùng thử', location_lat=16.05, location_lng=108.2, status='ACTIVE')
+        self.SOSSignal.objects.update(zone=zone)
+        fake = self.sync([{'hex_packet': packet, 'status': 'RESOLVED', 'owner_secret': 'F' * 32}]).json()['synced_items'][0]
+        self.assertEqual((fake['status'], fake['resolve_ignored']), ('PENDING', True))
+        item = self.sync([{'hex_packet': packet, 'status': 'RESOLVED', 'owner_secret': self.SECRET}]).json()['synced_items'][0]
+        self.assertEqual((item['status'], item['resolve_ignored']), ('RESOLVED', False))
+        self.assertTrue(self.SOSSignal.objects.get().events.filter(kind='RESOLVED').exists())
+        zone.refresh_from_db()
+        self.assertEqual((zone.status, zone.people_affected), ('RESOLVED', 0))
 
     def test_strangers_cannot_cancel(self):
         packet = self._owned_hex()
@@ -656,6 +679,46 @@ class BleOfflineSyncTests(TestCase):
         self.assertIn('Tin tới trễ', late.note)
         self.assertIn(f'{late.sent_at + timedelta(hours=7):%H:%M %d/%m/%Y}', late.note)
         self.assertNotIn('Tin tới trễ', fresh.note)
+
+    def test_need_description_and_guest_name_are_saved_and_updated(self):
+        packet = _ble_sos_hex(700030)
+        self.sync([{'hex_packet': packet, 'age_seconds': 60}])
+        sos = self.SOSSignal.objects.get()
+        self.assertEqual(sos.emergency_type, 'Cứu nạn Ngoại tuyến BLE')
+        # Máy chuyển tiếp nghe được thông tin kèm theo sau tin SOS.
+        self.sync([{'hex_packet': packet, 'age_seconds': 30, 'emergency_type': 'MEDICAL',
+                    'description': 'Kẹt trên gác', 'contact_name': 'Chị Lan'}])
+        sos.refresh_from_db()
+        self.assertEqual((sos.emergency_type, sos.contact_name), ('MEDICAL', 'Chị Lan'))
+        self.assertIn('\nMô tả: Kẹt trên gác', sos.note)
+        # Máy khác chưa nghe được mô tả thì không xóa; sửa mô tả thì thay, không cộng dồn.
+        self.sync([{'hex_packet': packet, 'age_seconds': 20, 'emergency_type': 'x'}])
+        self.sync([{'hex_packet': packet, 'age_seconds': 10, 'description': 'Đã lên mái\nnhà'}])
+        # Tin cũ tới muộn không đè tin mới.
+        self.sync([{'hex_packet': packet, 'age_seconds': 900, 'emergency_type': 'FOOD', 'description': 'Kẹt trên gác'}])
+        sos.refresh_from_db()
+        self.assertEqual(sos.emergency_type, 'MEDICAL')
+        self.assertEqual(sos.note.count('Mô tả: '), 1)
+        self.assertIn('Mô tả: Đã lên mái nhà', sos.note)
+
+    def test_address_is_where_the_beacon_is_not_the_registered_home(self):
+        from unittest.mock import patch
+        self.citizen.full_name, self.citizen.address = 'Nguyễn Văn A', 'Nhà ở Huế'
+        self.citizen.save()
+        by_lat = lambda lat, lng: f'Nơi {float(lat):.2f}' if lat else ''
+        with patch('rescue_operations.ble_views._reverse_geocode_address', side_effect=by_lat) as geocode:
+            send = lambda lat, age: self.sync([{'hex_packet': _ble_sos_hex(700031, lat=lat), 'age_seconds': age,
+                                                'citizen_id': str(self.citizen.pk)}])
+            send(16.05, 60)
+            sos = self.SOSSignal.objects.get()
+            self.assertEqual((sos.address, sos.contact_name, sos.contact_phone, sos.citizen),
+                             ('Nơi 16.05', 'Nguyễn Văn A', '0900000902', self.citizen))
+            self.assertEqual(sos.supplies_needed['ble_home_address'], 'Nhà ở Huế')
+            send(16.0501, 40)  # nhích vài mét: không tra lại
+            self.assertEqual(geocode.call_count, 1)
+            send(16.08, 20)
+            sos.refresh_from_db()
+            self.assertEqual(sos.address, 'Nơi 16.08')
 
     def test_empty_or_oversized_batch_is_rejected(self):
         self.assertEqual(self.sync([]).status_code, 400)

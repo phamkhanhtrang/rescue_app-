@@ -1,3 +1,5 @@
+import { getEmergencyTypeLabel } from "../../constants/symbols";
+import { getSosNote } from "../../utils/bleSos";
 import React, { useEffect, useRef, useState } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import { useAutoMarkSeenOnScroll } from "../../hooks/useAutoMarkSeenOnScroll";
@@ -587,14 +589,14 @@ export default function Account() {
                             >
                               <div className="flex items-center justify-between text-xs text-red-800 font-semibold">
                                 <span>
-                                  SOS #{String(s.id).slice(0, 8)} · {s.emergency_type || "RESCUE"} ({s.people_count || 1} người)
+                                  SOS #{String(s.id).slice(0, 8)} · {getEmergencyTypeLabel(s.emergency_type)} ({s.people_count || 1} người)
                                 </span>
                                 <span className="text-slate-500 font-normal">
                                   {new Date(s.sent_at).toLocaleString("vi-VN")}
                                 </span>
                               </div>
                               {s.address && <p className="text-slate-600">{s.address}</p>}
-                              {s.note && <p className="text-slate-700 bg-white/80 p-1.5 rounded border border-red-100">{s.note}</p>}
+                              {getSosNote(s) && <p className="text-slate-700 bg-white/80 p-1.5 rounded border border-red-100">{getSosNote(s)}</p>}
                               {s.verify_reason && (
                                 <p className="text-red-700 font-medium">Lý do đánh dấu giả: {s.verify_reason}</p>
                               )}

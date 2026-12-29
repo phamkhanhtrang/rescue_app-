@@ -1,10 +1,12 @@
 const CLOSED_STATUSES = ["RESOLVED", "CANCELLED"];
 
-/** SOS khẩn cấp: còn mở và có từ 3 người trở lên (hoặc được gắn mức nguy cấp). */
+/** SOS khẩn cấp: còn mở, và có từ 3 người trở lên, hoặc mức nguy cấp, hoặc phao Bluetooth báo nguy kịch. */
 export function isCriticalSos(sos: any): boolean {
   return (
     !CLOSED_STATUSES.includes(sos.status) &&
-    ((sos.people_count || 1) >= 3 || String(sos.severity || "").toUpperCase() === "CRITICAL")
+    ((sos.people_count || 1) >= 3 ||
+      String(sos.severity || "").toUpperCase() === "CRITICAL" ||
+      sos.supplies_needed?.ble_severity === 3)
   );
 }
 

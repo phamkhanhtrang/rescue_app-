@@ -66,6 +66,7 @@ import {
   BEACON_SEVERITY_LABEL, addDistanceSample, beaconName, distanceTrend, formatDistance,
 } from '../../../utils/beaconDisplay';
 import { P } from '../../../constants/palette';
+import { EMERGENCY_TYPE } from '../../../constants/symbols';
 import { safeRemove } from '../../../utils/safeRemove';
 
 const SEVERITY_META = {
@@ -382,7 +383,6 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
       'Đã ghi nhận cứu nạn an toàn',
       `${beaconName(sosId)} (${peopleCount} người) đã lưu trên máy và tự gửi lên máy chủ khi có mạng.`
     );
-    syncOfflineQueueToBackend();
   };
 
   // Lệnh này đóng yêu cầu cứu nên phải hỏi lại, và giữ đúng phao đang chọn lúc bấm.
@@ -422,7 +422,7 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
     }
     const notes = [];
     if (result.resolveIgnored) {
-      notes.push(`${result.resolveIgnored} hồ sơ chưa được chuyển sang "đã cứu" vì tài khoản này không có quyền cứu hộ.`);
+      notes.push(`${result.resolveIgnored} hồ sơ chưa được chuyển sang "đã cứu" vì máy chủ không nhận ra tài khoản đội. Hãy đăng xuất rồi đăng nhập lại khi có mạng, máy sẽ tự gửi tiếp.`);
     }
     if (result.rejectedCount) notes.push(`${result.rejectedCount} gói tin hỏng đã bị loại.`);
     showModal(
@@ -665,6 +665,10 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
 
                 {/* Ai cần cứu, ở hướng nào */}
                 <View style={styles.factList}>
+                  {!!selectedSignal.contactName && <Text style={styles.factMain}>{selectedSignal.contactName}</Text>}
+                  {!!EMERGENCY_TYPE[selectedSignal.need] && (
+                    <Text style={styles.factMain}>Cần: {EMERGENCY_TYPE[selectedSignal.need].label}</Text>
+                  )}
                   <Text style={styles.factMain}>
                     {[
                       `${selectedSignal.peopleCount} người`,
@@ -675,6 +679,7 @@ const RescuerOfflineScreen = ({ navigation, route }) => {
                   {selectedSignal.hasInjury && (
                     <Text style={[styles.factMain, { color: P.red300 }]}>Có người bị thương</Text>
                   )}
+                  {!!selectedSignal.description && <Text style={styles.factMain}>{selectedSignal.description}</Text>}
                   <Text style={styles.factSub}>
                     {selectedSignal.bearing != null
                       ? `Hướng ${compassLabel(selectedSignal.bearing)}`

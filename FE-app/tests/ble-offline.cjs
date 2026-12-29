@@ -148,7 +148,13 @@ function createAir() {
   };
 }
 
-function loadService(name, air, api) {
+// Đồng hồ chạy nhanh bằng bộ hẹn giờ, dùng khi test cần đợi các mốc tính theo Date.now().
+const startedAt = Date.now();
+class FastDate extends Date {
+  static now() { return startedAt + (Date.now() - startedAt) * SPEEDUP; }
+}
+
+function loadService(name, air, api, globals = {}) {
   const storage = new Map();
   const transport = air.transportFor(name);
   const sounds = { played: 0 };
@@ -175,7 +181,7 @@ function loadService(name, air, api) {
     setTimeout: (fn, ms) => setTimeout(fn, (ms || 0) / SPEEDUP),
     // unref: còn tin chưa gửi thì service thử lại mãi, không được giữ tiến trình test.
     setInterval: (fn, ms) => setInterval(fn, Math.max(1, (ms || 0) / SPEEDUP)).unref(),
-    clearTimeout, clearInterval, Promise, Math, Number, JSON, Map, Set, Object, console,
+    clearTimeout, clearInterval, Promise, Math, Number, JSON, Map, Set, Object, console, ...globals,
   });
   return { service, transport, sounds, storage };
 }
@@ -355,74 +361,42 @@ test('bluetooth turned off mid-broadcast is reported and recovers with the same 
   }
 });
 
-test('account phone goes on air only after opt-in, per account, and stops when turned off', async () => {
+test('phone goes on air with the beacon: account number when logged in, typed number for guests', async () => {
   const api = async () => { const e = new Error('offline'); e.status = 0; throw e; };
-  const storage = new Map();
   const account = { enforced: false, role: 'CITIZEN', userId: '12345678-9abc-def0-1234-56789abcdef0', userPhone: '+84 901 234 567' };
   const run = async (auth, steps) => {
     const air = createAir();
-    const { service, storage: own } = loadService('citizen', air, api);
-    storage.forEach((v, k) => { if (k === 'gp_ble_citizen_meta_v1') own.set(k, v); });
+    const { service } = loadService('citizen', air, api);
     const heard = [];
-    const ear = air.transportFor('ear');
-    await ear.startScan(({ hex }) => {
+    await air.transportFor('ear').startScan(({ hex }) => {
       const p = protocol.decodePacket(hex);
       if (p.type === protocol.PACKET_TYPE.META) heard.push(p.phone || 'uuid');
     });
     service.setBleAuthContext(auth);
+    await service.setCitizenContactPhone('0999999999');
     try {
       await service.startCitizenBeacon({ lat: 16, lng: 108 });
       await steps(service, heard);
     } finally {
       await service.stopCitizenBeacon();
-      own.forEach((v, k) => storage.set(k, v));
     }
   };
-  const phones = heard => heard.filter(x => x !== 'uuid');
 
   await run(account, async (service, heard) => {
-    await wait(150);
-    assert.ok(heard.includes('uuid'));
-    assert.deepEqual(phones(heard), [], 'mặc định không phát số');
-    assert.equal(JSON.stringify(await service.getCitizenPhoneSharing()), JSON.stringify({ phone: '0901234567', enabled: false }));
-
-    await service.setCitizenPhoneSharing(true);
-    await wait(60);
-    assert.ok(phones(heard).length > 0 && phones(heard).every(x => x === '0901234567'));
-
-    await service.setCitizenPhoneSharing(false);
-    await wait(30); // gói đang phát dở được phát nốt
-    heard.length = 0;
-    await service.updateCitizenConfig({ peopleCount: 2 }); // phát lại toàn bộ thông tin
     await wait(100);
-    assert.ok(heard.includes('uuid'));
-    assert.deepEqual(phones(heard), []);
+    assert.deepEqual([...new Set(heard)].sort(), ['0901234567', 'uuid'], 'không phát số khách của người khác');
 
-    // Bật rồi tắt ngay khi gói còn chờ trong hàng: không được phát ra.
+    // Đổi tài khoản khi gói số cũ còn chờ trong hàng: số cũ không được phát ra nữa.
     const busy = service.sendQuickChatMessage('CITIZEN', 3);
-    await service.setCitizenPhoneSharing(true);
-    await service.setCitizenPhoneSharing(false);
+    const update = service.updateCitizenConfig({ peopleCount: 2 });
     await busy;
+    await update;
+    service.setBleAuthContext({ ...account, userId: '99999999-9abc-def0-1234-56789abcdef0', userPhone: '0907777777' });
+    heard.length = 0;
     await wait(100);
-    assert.deepEqual(phones(heard), []);
-
-    await service.setCitizenPhoneSharing(true);
-    await service.setCitizenContactPhone('0999999999');
-    assert.equal((await service.getCitizenPhoneSharing()).enabled, true, 'lưu số khách không xoá lựa chọn');
+    assert.ok(!heard.includes('0901234567'));
   });
-
-  // Mở lại app: lựa chọn còn giữ cho đúng tài khoản, người khác đăng nhập thì không.
-  await run(account, async (service, heard) => {
-    await wait(60);
-    assert.ok(phones(heard).includes('0901234567'));
-  });
-  await run({ ...account, userId: '99999999-9abc-def0-1234-56789abcdef0', userPhone: '0907777777' }, async (service, heard) => {
-    await wait(60);
-    assert.equal((await service.getCitizenPhoneSharing()).enabled, false);
-    assert.deepEqual(phones(heard), []);
-  });
-  // Khách tự nhập số: vẫn phát như trước.
-  await run({ enforced: false }, async (service, heard) => {
+  await run({ enforced: false }, async (_service, heard) => {
     await wait(60);
     assert.deepEqual([...new Set(heard)], ['0999999999']);
   });
@@ -724,6 +698,90 @@ test('a beacon without GPS is relayed with the listener position and packet age'
     assert.deepEqual([uploads.at(-1).heard_lat, uploads.at(-1).heard_lng], [16.05, 108.2]);
     citizen.transport.deliver();
     assert.equal(await rescuer.service.getOfflineQueueCount(), 0);
+  } finally {
+    await citizen.service.stopCitizenBeacon();
+    await rescuer.service.stopRescuerScanner();
+  }
+});
+
+test('need, guest name and description fit in INFO packets and survive reassembly', () => {
+  const pkts = protocol.encodeInfoPackets({ sosId: 77, need: 'MEDICAL', name: 'Chị Lan', description: 'Kẹt trên gác, nước lên nhanh' });
+  const parts = pkts.map(p => protocol.decodePacket(p.hexString));
+  assert.ok(pkts.length > 1 && pkts.every(p => p.byteLength === 24));
+  assert.ok(parts.every(p => p.isValid && p.need === 'MEDICAL' && p.sosId === 77));
+  const join = list => protocol.joinInfoParts(list, parts[0].totalParts, parts[0].infoId);
+  assert.equal(JSON.stringify(join(parts.map(p => p.infoPart))), JSON.stringify({ name: 'Chị Lan', description: 'Kẹt trên gác, nước lên nhanh' }));
+  assert.equal(join([parts[0].infoPart]), null);
+  assert.ok(protocol.encodeInfoPackets({ sosId: 77, need: 'OTHER', name: 'ư'.repeat(90), description: 'ế'.repeat(90) }).length <= 8);
+  assert.equal(protocol.encodeInfoPackets({ sosId: 77 }).length, 0);
+});
+
+test('radar and relay receive the need, guest name and description, including later edits', async () => {
+  const air = createAir();
+  const uploads = [];
+  const api = async (_endpoint, options) => {
+    const { packets } = JSON.parse(options.body);
+    uploads.push(...packets);
+    return { synced_count: packets.length, rejected: [], synced_items: packets.map((p, index) => ({ index })) };
+  };
+  const offline = async () => { const e = new Error('offline'); e.status = 0; throw e; };
+  const citizen = loadService('citizen', air, offline, { Date: FastDate });
+  const rescuer = loadService('rescuer', air, api);
+  try {
+    let signals = [];
+    await rescuer.service.startRescuerScanner(list => { signals = list; });
+    await citizen.service.setCitizenContactName('Chị Lan');
+    await citizen.service.startCitizenBeacon({ lat: 16, lng: 108, need: 'MEDICAL', description: 'Kẹt trên gác, nước đang lên rất nhanh' });
+    await wait(400);
+    assert.deepEqual([signals[0].need, signals[0].contactName, signals[0].description],
+      ['MEDICAL', 'Chị Lan', 'Kẹt trên gác, nước đang lên rất nhanh']);
+    await rescuer.service.syncOfflineQueueToBackend();
+    const sent = uploads.at(-1);
+    assert.deepEqual([sent.emergency_type, sent.contact_name, sent.description],
+      ['MEDICAL', 'Chị Lan', 'Kẹt trên gác, nước đang lên rất nhanh']);
+
+    await citizen.service.updateCitizenConfig({ need: 'FOOD', description: '' });
+    await wait(200);
+    await rescuer.service.syncOfflineQueueToBackend();
+    assert.deepEqual([uploads.at(-1).emergency_type, uploads.at(-1).description], ['FOOD', '']);
+  } finally {
+    await citizen.service.stopCitizenBeacon();
+    await rescuer.service.stopRescuerScanner();
+  }
+});
+
+test('"rescued" is resent until the server accepts it, and the victim can confirm it too', async () => {
+  const air = createAir();
+  const uploads = [];
+  let accept = false;
+  const api = async (_endpoint, options) => {
+    const { packets } = JSON.parse(options.body);
+    uploads.push(...packets);
+    return { synced_count: packets.length, rejected: [], synced_items: packets.map((p, index) => (
+      { index, resolve_ignored: p.status === 'RESOLVED' && !p.owner_secret && !accept, cancel_ignored: false })) };
+  };
+  const citizen = loadService('citizen', air, api);
+  const rescuer = loadService('rescuer', air, api);
+  citizen.service.setBleAuthContext({ enforced: true, role: null });
+  try {
+    let signals = [];
+    await citizen.service.startCitizenBeacon({ lat: 16, lng: 108 });
+    await rescuer.service.startRescuerScanner(list => { signals = list; });
+    await wait(30);
+    await rescuer.service.markVictimResolvedOffline(signals[0]);
+    await wait(30);
+    assert.ok(uploads.some(p => p.status === 'RESOLVED'), 'gửi ngay, không chờ lượt tự động');
+    assert.equal(await rescuer.service.getOfflineQueueCount(), 1);
+    accept = true;
+    await rescuer.service.syncOfflineQueueToBackend();
+    assert.equal(await rescuer.service.getOfflineQueueCount(), 0);
+
+    uploads.length = 0;
+    await citizen.service.answerRescueClaim(true);
+    await wait(30);
+    const own = uploads.find(p => p.status === 'RESOLVED');
+    assert.equal(own.owner_secret.length, 32);
+    assert.equal(citizen.service.getCitizenBeaconState().isActive, false);
   } finally {
     await citizen.service.stopCitizenBeacon();
     await rescuer.service.stopRescuerScanner();

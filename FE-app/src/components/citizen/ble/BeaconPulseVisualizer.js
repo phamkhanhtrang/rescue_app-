@@ -10,6 +10,7 @@ import { View, Text, StyleSheet, Animated, TouchableOpacity } from 'react-native
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { BEACON_SEVERITY_LABEL, beaconName } from '../../../utils/beaconDisplay';
 import { P } from '../../../constants/palette';
+import { EMERGENCY_TYPE } from '../../../constants/symbols';
 
 const SEVERITY_META = {
   1: { label: BEACON_SEVERITY_LABEL[1], color: P.sky300 },
@@ -25,6 +26,8 @@ const BeaconPulseVisualizer = ({
   hasChildren,
   hasInjury,
   severity,
+  need,
+  description = '',
   isSimulated,
   hasFault = false,
   sharedPhone = '',
@@ -110,6 +113,8 @@ const BeaconPulseVisualizer = ({
             hasInjury && 'có người bị thương',
           ].filter(Boolean).join(', ')}
         </Text>
+        {!!EMERGENCY_TYPE[need] && <Text style={styles.summaryText}>Cần: {EMERGENCY_TYPE[need].label}</Text>}
+        {!!description && <Text style={styles.summaryText}>{description}</Text>}
         {!!sharedPhone && <Text style={styles.summaryText}>Đội thấy được số {sharedPhone}</Text>}
       </View>
 

@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
 import { toast } from "../../utils/feedback";
-import { EMERGENCY_TYPE, SEVERITY, SOS_STATUS } from "../../constants/symbols";
+import { EMERGENCY_TYPE, getEmergencyTypeLabel, SEVERITY, SOS_STATUS } from "../../constants/symbols";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
 import { countOpenSos } from "../../utils/sosStats";
@@ -113,7 +113,7 @@ export default function ReportPage() {
     const headers = ["Thời gian", "Loại sự cố", "Trạng thái", "ID", "Vùng"];
     const rows = sosList.map((sos: any) => [
       `"${new Date(sos.sent_at).toLocaleString("vi-VN")}"`,
-      `"${SOS_TYPE_MAP[sos.emergency_type?.toUpperCase()] || sos.emergency_type || "Khẩn cấp"}"`,
+      `"${SOS_TYPE_MAP[sos.emergency_type?.toUpperCase()] || getEmergencyTypeLabel(sos.emergency_type, "Khẩn cấp")}"`,
       `"${SOS_STATUS[sos.status]?.label || sos.status}"`,
       `"${sos.id}"`,
       `"${sos.zone_name || "Chưa phân vùng"}"`,
@@ -281,7 +281,7 @@ export default function ReportPage() {
                       </td>
                       <td className="p-3.5">
                         <span className="badge border text-xs bg-slate-50 text-slate-700 border-slate-200">
-                          {SOS_TYPE_MAP[sos.emergency_type?.toUpperCase()] || sos.emergency_type || "Khẩn cấp"}
+                          {SOS_TYPE_MAP[sos.emergency_type?.toUpperCase()] || getEmergencyTypeLabel(sos.emergency_type, "Khẩn cấp")}
                         </span>
                       </td>
                       <td className="p-3.5 font-medium text-slate-900 text-xs">

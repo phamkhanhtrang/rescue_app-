@@ -1,8 +1,9 @@
+import BleBadge from "./BleBadge";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, X } from "lucide-react";
 import { api } from "../services/api";
-import { EMERGENCY_TYPE } from "../constants/symbols";
+import { getEmergencyTypeLabel } from "../constants/symbols";
 import { useSosRealtime } from "../hooks/useSosRealtime";
 import { alertSoundStore, listenForAudioUnlock, playAlertSound } from "../utils/alertSound";
 import { toast } from "../utils/feedback";
@@ -117,7 +118,7 @@ export default function SosAlertHost() {
               <li key={sos.id} className="flex items-center gap-3 py-2.5">
                 <div className="min-w-0 flex-1 text-sm">
                   <p className="truncate font-semibold text-slate-900">
-                    {sos.contact_name || sos.citizen_name || "Người dân ẩn danh"}
+                    <BleBadge sos={sos} />{sos.contact_name || sos.citizen_name || "Người dân ẩn danh"}
                   </p>
                   <p className="line-clamp-2 break-words text-slate-600">
                     {sos.address || "Chưa có địa chỉ, xem vị trí trong chi tiết"}
@@ -125,7 +126,7 @@ export default function SosAlertHost() {
                   <p className="text-xs text-slate-500">
                     {isCriticalSos(sos) && <span className="font-semibold text-red-700">Khẩn cấp · </span>}
                     {sos.people_count || 1} người
-                    {EMERGENCY_TYPE[sos.emergency_type] && ` · ${EMERGENCY_TYPE[sos.emergency_type].label}`}
+                    {sos.emergency_type && ` · ${getEmergencyTypeLabel(sos.emergency_type)}`}
                   </p>
                 </div>
                 <button type="button" onClick={() => view(sos.id)} className="btn-primary shrink-0 whitespace-nowrap text-xs">

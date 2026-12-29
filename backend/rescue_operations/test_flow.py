@@ -20,7 +20,7 @@ class RescueFlowTests(TestCase):
         self.zone = Zone.objects.create(name='Test zone', location_lat=16, location_lng=108,
             rescuers_needed=3, status='ACTIVE')
         self.payload = dict(location_lat='16.0000000', location_lng='108.0000000',
-            people_count=2, emergency_type='RESCUE', phone='', note='Need help')
+            people_count=2, emergency_type='RESCUE', phone='0912345678', note='Need help, water is rising')
 
     def submit(self):
         key = self.client.get('/rescue_operations/sos/draft/').data['tracking_key']
@@ -254,8 +254,14 @@ class RescueFlowTests(TestCase):
         mid = self.new_mission()
         result = self.client.post('/reporting/missions/create/', {'zone':str(self.zone.pk)}, format='json')
         self.assertEqual(result.status_code, 400)
-        self.assertEqual(self.client.put('/reporting/resources/current/', {'number_staff':10}, format='json').status_code, 400)
+        # Đang làm nhiệm vụ: số người/phương tiện bị khóa, chuyên môn chỉ được thêm, vật tư vẫn cập nhật được.
+        current = '/reporting/resources/current/'
+        response = self.client.put(current, {'number_staff': 10, 'vehicle_count': 9, 'supplies': {'water': 2}}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.client.put(current, {'specialties': []}, format='json').status_code, 400)
         resource = Resource.objects.get(rescuer=self.team)
+        self.assertEqual((resource.number_staff, resource.vehicle_count, resource.supplies, resource.specialties),
+                         (3, 1, {'water': 2}, ['RESCUE']))
         self.assertEqual(self.client.put(f'/reporting/resources/{resource.pk}/', {'number_staff':10}).status_code, 400)
 
     def test_wrong_team_cannot_change_mission(self):

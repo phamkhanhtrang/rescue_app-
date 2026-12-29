@@ -1,10 +1,11 @@
+import BleBadge from "../../components/BleBadge";
 import React, { useEffect, useState, useMemo, useRef } from "react";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
 import { useAutoMarkSeenOnScroll } from "../../hooks/useAutoMarkSeenOnScroll";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
 import { confirmDialog, toast } from "../../utils/feedback";
-import { EMERGENCY_TYPE, SEVERITY, SOS_VERIFICATION, TEAM, ZONE, getSosVerification, getZoneSymbol } from "../../constants/symbols";
+import { SEVERITY, SOS_VERIFICATION, TEAM, ZONE, getEmergencyTypeLabel, getSosVerification, getZoneSymbol } from "../../constants/symbols";
 import { createSosDivIcon } from "../../utils/mapIcons";
 import MapLayout from "../../components/MapCluster";
 import type { MapPoint } from "../../utils/mapLayout";
@@ -1194,7 +1195,7 @@ export default function RescueZoneManagementPage() {
                         </div>
 
                         <p className="font-bold text-slate-900">
-                          {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
+                          <BleBadge sos={s} />{s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                         </p>
                         <p className="text-slate-500 text-xs">
                           {s.people_count || 1} người · {s.contact_phone || "Không có SĐT"}
@@ -1204,7 +1205,7 @@ export default function RescueZoneManagementPage() {
                         </p>
                         {s.emergency_type && (
                           <p className="text-red-700 font-bold text-xs mt-0.5">
-                            {EMERGENCY_TYPE[s.emergency_type.toUpperCase()]?.label || s.emergency_type}
+                            {getEmergencyTypeLabel(s.emergency_type)}
                           </p>
                         )}
 
@@ -1440,14 +1441,14 @@ export default function RescueZoneManagementPage() {
                             </td>
                             <td className="px-3 py-4 sm:px-4">
                               <p className="text-sm font-bold text-slate-900">
-                                {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
+                                <BleBadge sos={s} />{s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                               </p>
                               <p className="text-xs text-slate-500">
                                 {s.people_count || 1} người · {s.contact_phone || "Chưa có SĐT"}
                               </p>
                             </td>
                             <td className="px-3 py-4 sm:px-4 text-xs font-bold text-red-700">
-                              {s.emergency_type || "SOS"}
+                              {getEmergencyTypeLabel(s.emergency_type, "SOS")}
                             </td>
                             <td className="px-3 py-4 sm:px-4">
                               <span
@@ -1877,7 +1878,7 @@ export default function RescueZoneManagementPage() {
                             />
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-slate-900 truncate">
-                                {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
+                                <BleBadge sos={s} />{s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                               </p>
                               <p className="text-xs text-slate-500 truncate">
                                 {s.people_count || 1} người · {s.contact_phone || "Không có SĐT"} · {s.address || "Chưa có địa chỉ"}
@@ -1885,7 +1886,7 @@ export default function RescueZoneManagementPage() {
                             </div>
                           </div>
                           <span className="text-xs font-bold text-red-700 shrink-0 ml-2">
-                            {s.emergency_type || "SOS"}
+                            {getEmergencyTypeLabel(s.emergency_type, "SOS")}
                           </span>
                         </div>
                       );
@@ -2470,7 +2471,7 @@ export default function RescueZoneManagementPage() {
                             />
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-slate-900 truncate">
-                                {s.contact_name || s.citizen_name || "Người dân ẩn danh"}
+                                <BleBadge sos={s} />{s.contact_name || s.citizen_name || "Người dân ẩn danh"}
                               </p>
                               <p className="text-xs text-slate-500 truncate">
                                 {s.people_count || 1} người · {s.address || "Chưa có địa chỉ"}

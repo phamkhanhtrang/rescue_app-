@@ -1,13 +1,15 @@
+import BleBadge from "../../components/BleBadge";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSosRealtime } from "../../hooks/useSosRealtime";
 import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import AdminLayout from "../../components/AdminLayout";
 import { api } from "../../services/api";
-import { EMERGENCY_TYPE, SEVERITY, SOS_STATUS, SOS_VERIFICATION, getSosVerification } from "../../constants/symbols";
+import { EMERGENCY_TYPE, SEVERITY, SOS_STATUS, SOS_VERIFICATION, getEmergencyTypeLabel, getSosVerification } from "../../constants/symbols";
 import SOSDetailModal from "../../components/SOSDetailModal";
 import DataNotice from "../../components/DataNotice";
 import { apiErrorMessage } from "../../utils/apiError";
+import { getSosNote } from "../../utils/bleSos";
 import { getSosOriginMeta } from "../../utils/sosSource";
 import { isCriticalSos } from "../../utils/sosStats";
 import {
@@ -148,7 +150,7 @@ export default function SOSAll() {
         return 5;
       }
       const address = String(item.address || "");
-      const note = String(item.note || item.description || "");
+      const note = getSosNote(item);
       if (
         address.toLowerCase().includes(query) ||
         normalizeText(address).includes(normQuery) ||
@@ -426,7 +428,7 @@ export default function SOSAll() {
               <option value="ACCOUNT">Có tài khoản</option>
               <option value="GUEST">Khách, chưa đăng nhập</option>
               <option value="CROWD">Cộng đồng</option>
-              <option value="BLE_OFFLINE">Ngoại tuyến (BLE)</option>
+              <option value="BLE_OFFLINE">Phao Bluetooth</option>
             </select>
           </div>
 
@@ -469,7 +471,7 @@ export default function SOSAll() {
               const sStatus = SOS_STATUS[item.status] || SOS_STATUS.PENDING;
               const typeKey = item.emergency_type?.toUpperCase();
               const eType = EMERGENCY_TYPE[typeKey] || LEGACY_EMERGENCY_TYPE[typeKey] || {
-                label: item.emergency_type || "Cứu hộ",
+                label: getEmergencyTypeLabel(item.emergency_type),
               };
               return (
                 <div
@@ -483,6 +485,7 @@ export default function SOSAll() {
                     {/* Tối đa 3 nhãn màu trên thẻ: khẩn cấp, xác minh và trạng thái (cuối thẻ) */}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        <BleBadge sos={item} />
                         {isCriticalSos(item) && (
                           <span className={`badge border ${SEVERITY.CRITICAL.badge}`}>Khẩn cấp</span>
                         )}
@@ -529,7 +532,7 @@ export default function SOSAll() {
                     </div>
 
                     <p className="text-xs text-slate-500">
-                      {[eType.label, getSosOriginMeta(item).label, item.location_source === "BLE_OFFLINE" && "Ngoại tuyến (BLE)", `#${String(item.id || "").slice(0, 8).toUpperCase()}`].filter(Boolean).join(" · ")}
+                      {[eType.label, getSosOriginMeta(item).label, `#${String(item.id || "").slice(0, 8).toUpperCase()}`].filter(Boolean).join(" · ")}
                     </p>
 
                     {/* Address */}
@@ -539,9 +542,9 @@ export default function SOSAll() {
                     </div>
 
                     {/* Note */}
-                    {(item.note || item.description) && (
-                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs text-slate-700 line-clamp-2 leading-relaxed">
-                        {item.note || item.description}
+                    {getSosNote(item) && (
+                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs text-slate-700 line-clamp-3 whitespace-pre-line leading-relaxed">
+                        {getSosNote(item)}
                       </div>
                     )}
 

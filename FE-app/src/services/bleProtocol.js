@@ -32,7 +32,13 @@ export const BROADCAST_ID = 0xffffffff;
 export const GP_SERVICE_UUID = '00004750-0000-1000-8000-00805f9b34fb';
 
 export const PACKET_TYPE = { SOS: 1, PING: 2, MSG: 3, TEXT: 4, RESOLVED: 5, META: 6 };
-export const META_KIND = { PHONE: 1, USER_UUID: 2 };
+export const META_KIND = { PHONE: 1, USER_UUID: 2, INFO: 3 };
+// Loại nhu cầu, trùng mã với form SOS gửi qua mạng. Vị trí trong mảng + 1 là mã phát qua sóng.
+export const BEACON_NEEDS = ['RESCUE', 'MEDICAL', 'FOOD', 'OTHER'];
+export const INFO_NAME_MAX_BYTES = 30;
+export const INFO_DESCRIPTION_MAX_BYTES = 72;
+const INFO_CHUNK_BYTES = 13;
+const INFO_MAX_CHUNKS = 8;
 export const SENDER_ROLE = { CITIZEN: 1, RESCUER: 2 };
 export const TEXT_CHUNK_PAYLOAD_BYTES = 10;
 export const TEXT_CHUNK_PAYLOAD_BYTES_V2 = 12;
@@ -358,6 +364,53 @@ export function encodeMetaPackets({ sosId, phone = '', userId = '' }) {
   return packets;
 }
 
+/**
+ * Loại nhu cầu, tên khách và mô tả của phao: 1..8 gói META 24 bytes.
+ * [7] loại META + số thứ tự mảnh, [8] mã kiểm của cả nội dung (đổi nội dung thì đổi mã),
+ * [9] nhu cầu + tổng số mảnh, [10..22] nội dung "tên\\nmô tả", [23] CRC-8.
+ * Trả về [] nếu không có gì để phát.
+ */
+export function encodeInfoPackets({ sosId, need = null, name = '', description = '' }) {
+  const id = toUint32(sosId);
+  const clean = (text, max) => truncateUtf8(String(text || '').replace(/\s+/g, ' '), max).text;
+  const cleanName = clean(name, INFO_NAME_MAX_BYTES);
+  const cleanDescription = clean(description, INFO_DESCRIPTION_MAX_BYTES);
+  const needCode = BEACON_NEEDS.indexOf(need) + 1;
+  if (!id || (!needCode && !cleanName && !cleanDescription)) return [];
+
+  const blob = utf8ToBytes(`${cleanName}\n${cleanDescription}`);
+  const total = Math.ceil(blob.length / INFO_CHUNK_BYTES);
+  const packets = [];
+  for (let part = 0; part < total; part++) {
+    const bytes = new Uint8Array(PACKET_LENGTH_V3);
+    bytes[0] = BLE_MAGIC_HEADER[0];
+    bytes[1] = BLE_MAGIC_HEADER[1];
+    bytes[2] = (PROTOCOL_VERSION << 4) | PACKET_TYPE.META;
+    new DataView(bytes.buffer).setUint32(3, id, false);
+    bytes[7] = (META_KIND.INFO << 4) | part;
+    bytes[8] = crc8(blob);
+    bytes[9] = (needCode << 4) | total;
+    bytes.set(blob.subarray(part * INFO_CHUNK_BYTES, (part + 1) * INFO_CHUNK_BYTES), 10);
+    bytes[23] = crc8(bytes, 23);
+    packets.push({ metaKind: META_KIND.INFO, partIndex: part, uint8Array: bytes, hexString: bytesToHex(bytes), byteLength: PACKET_LENGTH_V3 });
+  }
+  return packets;
+}
+
+/** Ghép các mảnh INFO; null nếu còn thiếu mảnh hoặc mảnh lẫn từ hai nội dung khác nhau. */
+export function joinInfoParts(parts, total, infoId) {
+  const joined = [];
+  for (let i = 0; i < total; i++) {
+    if (!parts[i]) return null;
+    joined.push(...parts[i]);
+  }
+  const end = joined.indexOf(0); // mảnh cuối được đệm bằng byte 0
+  const blob = new Uint8Array(end < 0 ? joined : joined.slice(0, end));
+  if (crc8(blob) !== infoId) return null;
+  const [name, description = ''] = bytesToUtf8(blob).split('\n');
+  return { name, description };
+}
+
 /** Mã hoá chuỗi UTF-8 thuần JS (chạy được cả trong Hermes/Node VM). */
 export function utf8ToBytes(str) {
   const s = String(str || '');
@@ -611,6 +664,28 @@ export function decodePacket(input, options = {}) {
         chunkIndex,
         totalChunks,
         chunkBytes: bytes.subarray(11, 11 + chunkLen),
+        hasLocation: false,
+        hexString: bytesToHex(bytes.subarray(0, PACKET_LENGTH_V3)),
+      };
+    }
+    if (type === PACKET_TYPE.META && bytes[7] >> 4 === META_KIND.INFO) {
+      const total = bytes[9] & 0x0f;
+      const partIndex = bytes[7] & 0x0f;
+      if (bytes.length < PACKET_LENGTH_V3 || crc8(bytes, 23) !== bytes[23]
+        || total < 1 || total > INFO_MAX_CHUNKS || partIndex >= total) {
+        return { isValid: false, error: 'Gói thông tin phao không hợp lệ' };
+      }
+      return {
+        isValid: true,
+        version,
+        type,
+        sosId: view.getUint32(3, false),
+        metaKind: META_KIND.INFO,
+        partIndex,
+        totalParts: total,
+        infoId: bytes[8],
+        need: BEACON_NEEDS[(bytes[9] >> 4) - 1] || null,
+        infoPart: bytes.slice(10, 23),
         hasLocation: false,
         hexString: bytesToHex(bytes.subarray(0, PACKET_LENGTH_V3)),
       };
