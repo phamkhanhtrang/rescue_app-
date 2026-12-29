@@ -9,32 +9,42 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useState, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, TextInput,
-  SafeAreaView, ScrollView, ActivityIndicator,
+  ScrollView, ActivityIndicator,
   StatusBar, Animated, KeyboardAvoidingView, Platform, Alert,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../../context/AuthContext';
+import { useNetworkStatus } from '../../../context/NetworkContext';
 import API from '../../../services/api';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const C = {
-  bg: '#0B1220',
-  bgCard: '#111E30',
-  bgInput: '#0F1B2D',
-  primary: '#B7131A',
-  primaryDark: '#8B0E13',
-  primaryGlow: 'rgba(183,19,26,0.2)',
-  blue: '#1D4ED8',
-  teal: '#0F766E',
-  white: '#FFFFFF',
+  bg: P.night,
+  bgCard: P.slate900,
+  bgInput: P.slate900,
+  primary: P.blue700,
+  primaryDark: P.blue800,
+  primaryGlow: 'rgba(29,78,216,0.2)',
+  link: P.sky400,
+  blue: P.blue700,
+  teal: P.green700,
+  white: P.white,
   textWhite: 'rgba(255,255,255,0.95)',
   textDim: 'rgba(255,255,255,0.55)',
   textHint: 'rgba(255,255,255,0.3)',
   border: 'rgba(255,255,255,0.10)',
-  borderFocus: '#B7131A',
-  error: '#FF5252',
+  borderFocus: P.sky400,
+  error: P.red400,
 };
 
 const RescuerLoginScreen = ({ navigation }) => {
   const { signIn } = useAuth();
+  const insets = useSafeAreaInsets();
+  const { isOffline, justReconnected } = useNetworkStatus();
+  // OfflineBanner đã chừa sẵn thanh trạng thái, không chừa thêm lần nữa.
+  const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight || 28) : insets.top;
+  const topInset = isOffline || justReconnected ? 0 : statusBarHeight;
 
   const [loginInput, setLoginInput] = useState('');
   const [password, setPassword] = useState('');
@@ -100,25 +110,20 @@ const RescuerLoginScreen = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={[styles.safe, { paddingTop: topInset }]}>
       <StatusBar barStyle="light-content" backgroundColor={C.bg} />
 
-      <TouchableOpacity onPress={() => navigation.navigate('Password', { mode: 'reset' })} style={{ padding: 16 }}>
-        <Text style={{ color: '#90CAF9', textAlign: 'right' }}>Quên mật khẩu?</Text>
-      </TouchableOpacity>
-      <View style={styles.bgGlow} pointerEvents="none" />
-
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: 40 + insets.bottom }]} keyboardShouldPersistTaps="handled">
 
           {/* Header */}
           <View style={styles.header}>
-            <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-              <Text style={styles.backIcon}>←</Text>
+            <TouchableOpacity style={styles.backBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Quay lại" onPress={() => navigation.goBack()}>
+              <Ico name="arrow-left" size={20} color={C.white} />
             </TouchableOpacity>
             <View style={styles.commandBadge}>
               <View style={styles.commandDot} />
-              <Text style={styles.commandText}>CỔNG ĐỘI CỨU TRỢ</Text>
+              <Text style={styles.commandText}>Cổng đội cứu trợ</Text>
             </View>
           </View>
 
@@ -126,10 +131,10 @@ const RescuerLoginScreen = ({ navigation }) => {
           <View style={styles.heroSection}>
             <View style={styles.shieldOuter}>
               <View style={styles.shieldInner}>
-                <Ionicons name="shield-checkmark" size={32} color="#FFF" />
+                <Ionicons name="shield-checkmark" size={32} color={P.white} />
               </View>
             </View>
-            <Text style={styles.systemLabel}>TRUNG TÂM ĐIỀU PHỐI</Text>
+            <Text style={styles.systemLabel}>Trung tâm điều phối</Text>
             <Text style={styles.pageTitle}>Đăng nhập Cứu hộ</Text>
           </View>
 
@@ -138,9 +143,9 @@ const RescuerLoginScreen = ({ navigation }) => {
 
             {/* Login Input */}
             <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>SỐ ĐIỆN THOẠI / MÃ CỨU HỘ</Text>
+              <Text style={styles.fieldLabel}>Số điện thoại / mã cứu hộ</Text>
               <View style={[styles.inputWrap, focusedField === 'login' && styles.inputWrapFocus]}>
-                <Ionicons name="call-outline" size={18} color="#94A3B8" />
+                <Ionicons name="call-outline" size={18} color={P.slate400} />
                 <TextInput
                   style={styles.input}
                   placeholder="Nhập SĐT hoặc Mã định danh"
@@ -156,9 +161,9 @@ const RescuerLoginScreen = ({ navigation }) => {
 
             {/* Password Input */}
             <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>MẬT KHẨU</Text>
+              <Text style={styles.fieldLabel}>Mật khẩu</Text>
               <View style={[styles.inputWrap, focusedField === 'pass' && styles.inputWrapFocus]}>
-                <Ionicons name="lock-closed-outline" size={18} color="#94A3B8" />
+                <Ionicons name="lock-closed-outline" size={18} color={P.slate400} />
                 <TextInput
                   style={styles.input}
                   placeholder="••••••••"
@@ -171,14 +176,14 @@ const RescuerLoginScreen = ({ navigation }) => {
                   onSubmitEditing={handleLogin}
                 />
                 <TouchableOpacity onPress={() => setShowPass(s => !s)}>
-                  <Text style={{ fontSize: 16 }}>{showPass ? '🙈' : '👁'}</Text>
+                  <Text style={{ fontSize: 16, color: C.textDim }}><Ico name={showPass ? 'eye-off-outline' : 'eye-outline'} size={16} /></Text>
                 </TouchableOpacity>
               </View>
             </View>
 
             {error ? (
               <View style={styles.errorBox}>
-                <Text style={styles.errorIcon}>⚠</Text>
+                <Text style={styles.errorIcon}><Ico name="alert-outline" size={13} /></Text>
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             ) : null}
@@ -190,9 +195,13 @@ const RescuerLoginScreen = ({ navigation }) => {
               activeOpacity={0.85}
             >
               {loading
-                ? <ActivityIndicator color="#FFF" size="small" />
-                : <Text style={styles.loginButtonText}>ĐĂNG NHẬP HỆ THỐNG  →</Text>
+                ? <ActivityIndicator color={P.white} size="small" />
+                : <Text style={styles.loginButtonText}>Đăng nhập hệ thống</Text>
               }
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.forgotRow} hitSlop={10} onPress={() => navigation.navigate('Password', { mode: 'reset' })}>
+              <Text style={styles.forgotText}>Quên mật khẩu?</Text>
             </TouchableOpacity>
 
           </Animated.View>
@@ -203,12 +212,12 @@ const RescuerLoginScreen = ({ navigation }) => {
             onPress={() => navigation.navigate('RescuerRegister')}
           >
             <Text style={styles.registerText}>Chưa có tài khoản? </Text>
-            <Text style={styles.registerLink}>Đăng ký đội cứu hộ →</Text>
+            <Text style={styles.registerLink}>Đăng ký đội cứu hộ</Text>
           </TouchableOpacity>
 
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 };
 
@@ -216,45 +225,45 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: C.bg,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) : 0,
   },
-  scroll: { padding: 20, paddingTop: 12, paddingBottom: 40, gap: 22 },
-  bgGlow: { position: 'absolute', top: -80, right: -80, width: 280, height: 280, borderRadius: 140, backgroundColor: 'rgba(229,57,53,0.07)' },
+  scroll: { padding: 20, paddingTop: 12, gap: 22 },
 
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   backBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border },
-  backIcon: { fontSize: 18, color: C.white, fontWeight: '700' },
-  commandBadge: { flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(229,57,53,0.15)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(229,57,53,0.3)' },
-  commandDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: C.primary },
-  commandText: { fontSize: 11, fontWeight: '800', color: C.primary, letterSpacing: 1 },
+  commandBadge: { flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(56,189,248,0.12)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(56,189,248,0.3)' },
+  commandDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: C.link },
+  commandText: { fontSize: 12, fontWeight: '800', color: C.link },
 
   heroSection: { alignItems: 'center', gap: 10, paddingVertical: 8 },
   shieldOuter: { width: 88, height: 88, borderRadius: 24, backgroundColor: 'rgba(229,57,53,0.12)', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'rgba(229,57,53,0.3)' },
-  shieldInner: { width: 64, height: 64, borderRadius: 16, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', shadowColor: C.primary, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.45, shadowRadius: 12, elevation: 10 },
+  shieldInner: { width: 64, height: 64, borderRadius: 16, backgroundColor: P.red700, alignItems: 'center', justifyContent: 'center', shadowColor: P.black, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6, elevation: 3 },
   shieldText: { fontSize: 32 },
-  systemLabel: { fontSize: 11, fontWeight: '800', color: C.textDim, letterSpacing: 4 },
+  systemLabel: { fontSize: 12, fontWeight: '800', color: C.textDim },
   pageTitle: { fontSize: 28, fontWeight: '900', color: C.white, textAlign: 'center' },
 
   formCard: { backgroundColor: C.bgCard, borderRadius: 20, padding: 20, gap: 16, borderWidth: 1, borderColor: C.border },
 
   fieldGroup: { gap: 6 },
-  fieldLabel: { fontSize: 10, fontWeight: '800', color: C.textDim, letterSpacing: 1.2 },
+  fieldLabel: { fontSize: 12, fontWeight: '800', color: C.textDim },
   inputWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.bgInput, borderRadius: 12, borderWidth: 1.5, borderColor: C.border, paddingHorizontal: 14, gap: 8, height: 52 },
   inputWrapFocus: { borderColor: C.borderFocus },
   inputPfx: { fontSize: 16 },
   input: { flex: 1, fontSize: 15, color: C.textWhite, height: '100%' },
 
+  forgotRow: { alignSelf: 'center' },
+  forgotText: { fontSize: 13, color: C.link, fontWeight: '600' },
+
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: 'rgba(255,82,82,0.1)', padding: 12, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(255,82,82,0.25)' },
-  errorIcon: { fontSize: 13, marginTop: 1 },
+  errorIcon: { fontSize: 13, color: C.error, marginTop: 1 },
   errorText: { flex: 1, fontSize: 12, color: C.error, fontWeight: '600', lineHeight: 18 },
 
-  loginButton: { backgroundColor: C.primary, borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', shadowColor: C.primary, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 8 },
+  loginButton: { backgroundColor: C.primary, borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', shadowColor: P.black, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6, elevation: 3 },
   loginButtonLoading: { backgroundColor: C.primaryDark },
-  loginButtonText: { color: '#FFF', fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+  loginButtonText: { color: P.white, fontSize: 14, fontWeight: '900' },
 
   registerRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
   registerText: { fontSize: 14, color: C.textDim },
-  registerLink: { fontSize: 14, color: C.primary, fontWeight: '700' },
+  registerLink: { fontSize: 14, color: C.link, fontWeight: '700' },
 });
 
 export default RescuerLoginScreen;

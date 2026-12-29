@@ -1,4 +1,5 @@
 from unittest.mock import patch
+from django.core.cache import cache
 from django.test import TestCase
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -10,6 +11,7 @@ from reporting.models import Mission, Resource, SupportRequest
 
 class RescueFlowTests(TestCase):
     def setUp(self):
+        cache.clear()  # giới hạn 20 SOS/giờ không được cộng dồn giữa các test
         self.client = APIClient()
         self.admin = User.objects.create_user(username='admin', phone='100', role='ADMIN')
         self.team = User.objects.create_user(username='team', phone='101', role='RESCUER')
@@ -45,6 +47,23 @@ class RescueFlowTests(TestCase):
 
     def action(self, mid, action, **kwargs):
         return self.client.post(f'/reporting/missions/{mid}/', {'action': action, **kwargs}, format='json')
+
+    def test_team_position_is_shared_only_while_mission_is_running(self):
+        from accounts.models import RescuerProfile
+        RescuerProfile.objects.update_or_create(user=self.team, defaults={'current_lat': '16.05', 'current_lng': '108.02'})
+        mission = Mission.objects.create(rescuer=self.team, zone=self.zone, status='ACCEPTED')
+        sos = SOSSignal.objects.create(citizen=self.citizen, zone=self.zone, assigned_mission=mission,
+            location_lat=16, location_lng=108)
+        self.client.force_authenticate(self.citizen)
+        url = f'/rescue_operations/sos/{sos.pk}/'
+        for state, visible in [('ACCEPTED', False), ('ON_MY_WAY', True), ('ACTIVE', True),
+                               ('NEEDS_HELP', True), ('COMPLETED', False)]:
+            Mission.objects.filter(pk=mission.pk).update(status=state)
+            team = self.client.get(url).data['assigned_rescuer']
+            self.assertEqual(team['id'], self.team.pk)
+            self.assertEqual('lat' in team, visible, state)
+        Mission.objects.filter(pk=mission.pk).update(status='ACTIVE')
+        self.assertAlmostEqual(self.client.get(url).data['assigned_rescuer']['lat'], 16.05)
 
     def test_guest_retry_and_private_tracking(self):
         sid, key = self.submit()
@@ -361,6 +380,15 @@ class RescueFlowTests(TestCase):
             response = self.client.post('/rescue_operations/sos/create/', {**self.payload, **override}, format='json', HTTP_X_SOS_KEY=key)
             self.assertEqual(response.status_code, 400)
 
+    def test_note_is_required_but_name_and_address_are_optional(self):
+        self.payload.update(phone='0912345678', contact_name='', address='', location_source='GPS')
+        for note, expected in [('', 400), ('cứu', 400), ('Nước ngập 1m, có người già', 201)]:
+            key = self.client.get('/rescue_operations/sos/draft/').data['tracking_key']
+            with patch('ai.clustering.run_clustering'):
+                response = self.client.post('/rescue_operations/sos/create/', {**self.payload, 'note': note},
+                    format='json', HTTP_X_SOS_KEY=key)
+            self.assertEqual(response.status_code, expected, response.data)
+
     def test_still_need_help_reopens_and_preserves_history(self):
         mid = self.new_mission()
         self.action(mid, 'next'); self.action(mid, 'next')
@@ -501,6 +529,22 @@ class RescueFlowTests(TestCase):
         self.assertIsNone(response.data['zone'])
         single.refresh_from_db()
         self.assertEqual(str(single.assigned_mission_id), str(response.data['id']))
+
+    def test_team_accepts_single_sos_only_once(self):
+        single = SOSSignal.objects.create(citizen=self.citizen, location_lat=16, location_lng=108)
+        payload = {'sos_ids': [str(single.pk)], 'role': 'Đội Cứu hộ'}
+        self.client.force_authenticate(self.team)
+        blocked = self.client.post('/reporting/missions/create/', payload, format='json')
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn('nguồn lực', str(blocked.data))
+        self.resources(self.team)
+        response = self.client.post('/reporting/missions/create/', payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['status'], 'ACCEPTED')
+        self.resources(self.other)
+        late = self.client.post('/reporting/missions/create/', payload, format='json')
+        self.assertEqual(late.status_code, 400)
+        self.assertIn('đã có đội nhận', str(late.data))
 
     def test_admin_can_move_and_detach_unassigned_sos(self):
         single = SOSSignal.objects.create(citizen=self.citizen, location_lat=16, location_lng=108)

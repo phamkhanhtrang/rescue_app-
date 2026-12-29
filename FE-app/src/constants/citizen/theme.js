@@ -6,56 +6,59 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { P } from '../palette';
+
 // ─── Màu sắc ─────────────────────────────────────────────────────────────────
 
 export const COLORS = {
   // Thương hiệu
-  primary:      '#B7131A',   // Đỏ SOS — dùng cho nút SOS, badge active, đường viền khẩn
-  primaryDark:  '#8B0E13',   // Đỏ đậm — pressed state, bóng đổ
-  primaryLight: '#FDEAEA',   // Đỏ nhạt — background badge nhẹ
+  primary:      P.red700,   // Đỏ SOS — dùng cho nút SOS, badge active, đường viền khẩn
+  primaryDark:  P.red900,   // Đỏ đậm — pressed state, bóng đổ
+  primaryLight: P.red50,   // Đỏ nhạt — background badge nhẹ
+  action:       P.blue700,   // Nút, liên kết, mục đang chọn (không phải khẩn cấp)
 
   // Nền tảng
-  bgLight:      '#F8F9FA',   // Nền ứng dụng chính
-  bgWhite:      '#FFFFFF',   // Card, input, header
-  bgDark:       '#0F172A',   // Header tối, bản đồ tối, màn hình offline
-  bgNavy:       '#1E293B',   // Card tối thứ cấp
-  bgTeal:       '#1E293B',   // Card tối phụ trợ
-  bgTealDark:   '#0F172A',   // Pressed state cho card tối
+  bgLight:      P.slate50,   // Nền ứng dụng chính
+  bgWhite:      P.white,   // Card, input, header
+  bgDark:       P.slate900,   // Header tối, bản đồ tối, màn hình offline
+  bgNavy:       P.slate800,   // Card tối thứ cấp
+  bgTeal:       P.slate800,   // Card tối phụ trợ
+  bgTealDark:   P.slate900,   // Pressed state cho card tối
 
   // Văn bản
-  textPrimary:  '#0F172A',   // Text chính (Slate-900)
-  textSecondary:'#64748B',   // Text phụ (Slate-500)
-  textHint:     '#94A3B8',   // Placeholder, text nhạt (Slate-400)
-  textWhite:    '#FFFFFF',   // Text trên nền tối/đỏ
-  textTeal:     '#1D4ED8',   // Text accent xanh lam
+  textPrimary:  P.slate900,   // Text chính (Slate-900)
+  textSecondary:P.slate500,   // Text phụ (Slate-500)
+  textHint:     P.slate400,   // Placeholder, text nhạt (Slate-400)
+  textWhite:    P.white,   // Text trên nền tối/đỏ
+  textTeal:     P.blue700,   // Text accent xanh lam
 
   // Trạng thái
-  statusGreen:  '#16A34A',   // An toàn, verified, resolved
-  statusOrange: '#EA580C',   // Cảnh báo, warning
-  statusRed:    '#B7131A',   // Nguy hiểm, active threat
-  statusBlue:   '#1D4ED8',   // Thông tin, rescue info
+  statusGreen:  P.green600,   // An toàn, verified, resolved
+  statusOrange: P.orange600,   // Cảnh báo, warning
+  statusRed:    P.red700,   // Nguy hiểm, active threat
+  statusBlue:   P.blue700,   // Thông tin, rescue info
 
   // UI
-  border:       '#E2E8F0',   // Đường viền card, input
-  borderFocus:  '#B7131A',   // Đường viền khi focus input
+  border:       P.slate200,   // Đường viền card, input
+  borderFocus:  P.blue700,   // Đường viền khi focus input
   shadow:       'rgba(0,0,0,0.08)',
   shadowRed:    'rgba(183,19,26,0.35)', // Bóng đổ nút SOS
   overlay:      'rgba(15,23,42,0.6)',   // Overlay tối trên bản đồ
 
   // Đặc biệt
-  accent:       '#1D4ED8',   // Màu accent
-  verified:     '#16A34A',   // Màu đã xác thực
-  blockchain:   '#1D4ED8',   // Backward-compatibility token
-  mapDark:      '#1E293B',   // Nền map placeholder tối
-  liveBadge:    '#B7131A',   // Badge "LIVE ALERT"
+  accent:       P.blue700,   // Màu accent
+  verified:     P.green600,   // Màu đã xác thực
+  blockchain:   P.blue700,   // Backward-compatibility token
+  mapDark:      P.slate800,   // Nền map placeholder tối
+  liveBadge:    P.red700,   // Badge "LIVE ALERT"
 };
 
 // ─── Typography ──────────────────────────────────────────────────────────────
 
 export const FONTS = {
   // Kích thước
-  xs:   10,
-  sm:   12,
+  xs:   12,
+  sm:   13,
   base: 14,
   md:   16,
   lg:   18,
@@ -103,21 +106,21 @@ export const RADIUS = {
 
 export const SHADOWS = {
   card: {
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 3,
   },
   sos: {
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowColor: P.black,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    elevation: 4,
   },
   tab: {
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.06,
     shadowRadius: 8,

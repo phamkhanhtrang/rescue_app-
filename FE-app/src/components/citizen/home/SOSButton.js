@@ -6,7 +6,7 @@
  *
  * Props:
  *   onPress       - Callback khi nhấn
- *   countdownSec  - Đếm ngược trước khi gửi (default: 3)
+ *   countdownSec  - Số giây cần giữ trước khi mở phiếu SOS (default: 2)
  *   disabled      - Vô hiệu hóa nút
  * ─────────────────────────────────────────────────────────────────────────────
  */
@@ -17,6 +17,7 @@ import {
   Animated,
 } from 'react-native';
 import { COLORS, FONTS, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
+import { P } from '../../../constants/palette';
 
 const SOSButton = ({ onPress, countdownSec = 2, disabled = false }) => {
   const scale  = useRef(new Animated.Value(1)).current;
@@ -111,7 +112,7 @@ const SOSButton = ({ onPress, countdownSec = 2, disabled = false }) => {
           onLongPress={!disabled ? handleLongPress : undefined}
           delayLongPress={countdownSec * 1000}
           accessible
-          accessibilityLabel="Nút SOS khẩn cấp. Giữ để gửi tín hiệu cứu hộ"
+          accessibilityLabel="Nút SOS khẩn cấp. Giữ để mở phiếu gửi yêu cầu cứu hộ"
           accessibilityRole="button"
         >
           {/* Text SOS */}
@@ -160,14 +161,13 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
-    backgroundColor: '#999',
+    backgroundColor: P.slate400,
   },
 
   sosText: {
     color: COLORS.textWhite,
     fontSize: FONTS.hero,
     fontWeight: FONTS.black,
-    letterSpacing: 4,
     lineHeight: FONTS.hero + 4,
   },
   countdownText: {
@@ -179,7 +179,6 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.75)',
     fontSize: FONTS.xs,
     fontWeight: FONTS.semiBold,
-    letterSpacing: 1,
     marginTop: 2,
   },
 
@@ -188,7 +187,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: FONTS.xs,
     fontWeight: FONTS.semiBold,
-    letterSpacing: 1.5,
   },
 });
 

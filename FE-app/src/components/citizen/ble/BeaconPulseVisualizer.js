@@ -8,11 +8,13 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Animated, TouchableOpacity } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { BEACON_SEVERITY_LABEL, beaconName } from '../../../utils/beaconDisplay';
+import { P } from '../../../constants/palette';
 
 const SEVERITY_META = {
-  1: { label: 'Cần hỗ trợ', color: '#38BDF8' },
-  2: { label: 'Ngập sâu / Thiếu đồ', color: '#F59E0B' },
-  3: { label: 'Nguy kịch', color: '#EF4444' },
+  1: { label: BEACON_SEVERITY_LABEL[1], color: P.sky300 },
+  2: { label: BEACON_SEVERITY_LABEL[2], color: P.amber400 },
+  3: { label: BEACON_SEVERITY_LABEL[3], color: P.red300 },
 };
 
 const BeaconPulseVisualizer = ({
@@ -24,6 +26,8 @@ const BeaconPulseVisualizer = ({
   hasInjury,
   severity,
   isSimulated,
+  hasFault = false,
+  sharedPhone = '',
   isMuted,
   onToggleMute,
 }) => {
@@ -32,6 +36,7 @@ const BeaconPulseVisualizer = ({
   const ring3 = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (hasFault) return undefined; // không phát được thì không vẽ sóng lan tỏa
     const createLoop = (val, delay) =>
       Animated.loop(
         Animated.sequence([
@@ -50,8 +55,9 @@ const BeaconPulseVisualizer = ({
       a1.stop();
       a2.stop();
       a3.stop();
+      [ring1, ring2, ring3].forEach((ring) => ring.setValue(0));
     };
-  }, []);
+  }, [hasFault]);
 
   const ringStyle = (anim) => ({
     transform: [
@@ -74,75 +80,59 @@ const BeaconPulseVisualizer = ({
     <View style={styles.card}>
       {/* Vùng sóng sonar */}
       <View style={styles.sonarStage}>
-        <Animated.View style={[styles.pulseRing, ringStyle(ring1)]} />
-        <Animated.View style={[styles.pulseRing, ringStyle(ring2)]} />
-        <Animated.View style={[styles.pulseRing, ringStyle(ring3)]} />
-        <View style={styles.centerCore}>
-          <MaterialCommunityIcons name="broadcast" size={34} color="#FFF" />
+        {!hasFault && [ring1, ring2, ring3].map((ring, i) => (
+          <Animated.View key={i} style={[styles.pulseRing, ringStyle(ring)]} />
+        ))}
+        <View style={[styles.centerCore, hasFault && styles.centerCoreFault]}>
+          <MaterialCommunityIcons name={hasFault ? 'broadcast-off' : 'broadcast'} size={34} color={P.white} />
         </View>
       </View>
 
       {/* Trạng thái & Đồng hồ */}
       <View style={styles.liveRow}>
-        <View style={styles.liveDot} />
-        <Text style={styles.liveText}>
-          {isSimulated ? 'ĐANG PHÁT TÍN HIỆU (MÔ PHỎNG)' : 'PHAO CỨU SINH ĐANG PHÁT SÓNG'}
+        <View style={[styles.liveDot, hasFault && { backgroundColor: P.amber400 }]} />
+        <Text style={[styles.liveText, hasFault && { color: P.amber400 }]}>
+          {hasFault ? 'Đang chờ phát lại' : isSimulated ? 'Đang phát tín hiệu (mô phỏng)' : 'Phao đang phát tín hiệu'}
         </Text>
       </View>
 
       <Text style={styles.timerText}>{elapsedText}</Text>
-      <Text style={styles.beaconIdText}>Mã phao: GP-#{beaconId || '----'}</Text>
+      <Text style={styles.beaconIdText}>{beaconName(beaconId)}</Text>
 
       {/* Tóm tắt thông tin đang phát */}
-      <View style={styles.summaryRow}>
-        <View style={styles.summaryChip}>
-          <MaterialCommunityIcons name="account-group" size={13} color="#38BDF8" />
-          <Text style={styles.summaryChipText}>{peopleCount} người</Text>
-        </View>
-        {hasElderly && (
-          <View style={styles.summaryChip}>
-            <Text style={styles.summaryChipText}>Người cao tuổi</Text>
-          </View>
-        )}
-        {hasChildren && (
-          <View style={styles.summaryChip}>
-            <Text style={styles.summaryChipText}>Trẻ nhỏ</Text>
-          </View>
-        )}
-        {hasInjury && (
-          <View style={styles.summaryChip}>
-            <Text style={styles.summaryChipText}>Chấn thương</Text>
-          </View>
-        )}
-        <View style={[styles.summaryChip, { borderColor: sev.color, backgroundColor: `${sev.color}22` }]}>
-          <View style={[styles.sevDot, { backgroundColor: sev.color }]} />
-          <Text style={[styles.summaryChipText, { color: '#FFF', fontWeight: '700' }]}>
-            {sev.label}
-          </Text>
-        </View>
+      <View style={styles.summary}>
+        <Text style={[styles.severityText, { color: sev.color }]}>{sev.label}</Text>
+        <Text style={styles.summaryText}>
+          {[
+            `${peopleCount} người`,
+            hasElderly && 'có người cao tuổi',
+            hasChildren && 'có trẻ nhỏ',
+            hasInjury && 'có người bị thương',
+          ].filter(Boolean).join(', ')}
+        </Text>
+        {!!sharedPhone && <Text style={styles.summaryText}>Đội thấy được số {sharedPhone}</Text>}
       </View>
 
       {/* Lưu ý giữ màn hình + Nút tắt tiếng còi */}
       <View style={styles.footerControls}>
-        <View style={styles.keepAwakeNote}>
-          <MaterialCommunityIcons name="cellphone-lock" size={14} color="#94A3B8" />
-          <Text style={styles.keepAwakeText}>
-            Giữ ứng dụng mở để tín hiệu phát ổn định trong tầm 10–30m
-          </Text>
-        </View>
+        <Text style={styles.keepAwakeText}>
+          Giữ ứng dụng mở. Đội dò thấy bạn trong khoảng 10–30 m.
+        </Text>
 
         <TouchableOpacity
-          style={[styles.muteBtn, isMuted && styles.muteBtnActive]}
+          style={styles.muteBtn}
           onPress={onToggleMute}
           activeOpacity={0.8}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: !isMuted }}
         >
           <MaterialCommunityIcons
             name={isMuted ? 'volume-off' : 'volume-high'}
-            size={16}
-            color={isMuted ? '#FCA5A5' : '#38BDF8'}
+            size={20}
+            color={isMuted ? P.amber400 : P.white}
           />
           <Text style={[styles.muteText, isMuted && styles.muteTextActive]}>
-            {isMuted ? 'Đang tắt âm còi PING' : 'Âm còi PING: Bật'}
+            {isMuted ? 'Đã tắt tiếng còi (vẫn báo trên màn hình)' : 'Tiếng còi khi cứu hộ gọi: Bật'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -151,15 +141,7 @@ const BeaconPulseVisualizer = ({
 };
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#0B1324',
-    borderRadius: 20,
-    padding: 18,
-    borderWidth: 1.5,
-    borderColor: 'rgba(34, 197, 94, 0.5)',
-    alignItems: 'center',
-    gap: 8,
-  },
+  card: { backgroundColor: P.slate800, borderRadius: 14, padding: 16, alignItems: 'center', gap: 8 },
   sonarStage: {
     width: 136,
     height: 136,
@@ -172,24 +154,17 @@ const styles = StyleSheet.create({
     width: 112,
     height: 112,
     borderRadius: 56,
-    borderWidth: 2,
-    borderColor: '#22C55E',
-    backgroundColor: 'rgba(34, 197, 94, 0.12)',
+    backgroundColor: 'rgba(34, 197, 94, 0.3)',
   },
   centerCore: {
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: '#16A34A',
+    backgroundColor: P.green700,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#86EFAC',
-    shadowColor: '#22C55E',
-    shadowOpacity: 0.6,
-    shadowRadius: 14,
-    elevation: 8,
   },
+  centerCoreFault: { backgroundColor: P.slate600 },
   liveRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -199,95 +174,29 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#22C55E',
+    backgroundColor: P.green600,
   },
-  liveText: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: '#4ADE80',
-    letterSpacing: 0.8,
-  },
-  timerText: {
-    fontSize: 34,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: 2,
-  },
-  beaconIdText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#7DD3FC',
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: 4,
-  },
-  summaryChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 99,
-  },
-  summaryChipText: {
-    fontSize: 11,
-    color: '#E2E8F0',
-    fontWeight: '600',
-  },
-  sevDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  footerControls: {
-    width: '100%',
-    marginTop: 8,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
-    gap: 8,
-    alignItems: 'center',
-  },
-  keepAwakeNote: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  keepAwakeText: {
-    fontSize: 11,
-    color: '#94A3B8',
-    textAlign: 'center',
-  },
+  liveText: { fontSize: 15, fontWeight: '700', color: P.green400 },
+  timerText: { fontSize: 32, fontWeight: '800', color: P.white },
+  beaconIdText: { fontSize: 14, color: P.slate300 },
+  footerControls: { width: '100%', marginTop: 8, gap: 10 },
+  keepAwakeText: { fontSize: 14, lineHeight: 20, color: P.slate300, textAlign: 'center' },
   muteBtn: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 8,
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
+    borderRadius: 12,
+    backgroundColor: P.slate700,
   },
-  muteBtnActive: {
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-    borderColor: 'rgba(239, 68, 68, 0.35)',
-  },
-  muteText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#7DD3FC',
-  },
-  muteTextActive: {
-    color: '#FCA5A5',
-  },
+  muteText: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: P.white },
+  muteTextActive: { color: P.amber400 },
+  summary: { alignItems: 'center', gap: 2, marginTop: 4 },
+  severityText: { fontSize: 16, fontWeight: '700' },
+  summaryText: { fontSize: 15, lineHeight: 21, color: P.white, textAlign: 'center' },
 });
 
 export default BeaconPulseVisualizer;

@@ -11,6 +11,7 @@ import {
   Modal, View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { P } from '../../constants/palette';
 
 const OfflinePromptModal = ({
   visible,
@@ -30,14 +31,14 @@ const OfflinePromptModal = ({
       <View style={styles.overlay}>
         <ScrollView style={styles.card} contentContainerStyle={styles.cardContent}>
           <View style={styles.iconCircle}>
-            <MaterialCommunityIcons name="wifi-off" size={32} color="#0284C7" />
+            <MaterialCommunityIcons name="wifi-off" size={32} color={P.blue700} />
           </View>
 
           <Text style={styles.title}>Mất kết nối Internet</Text>
           <Text style={styles.desc}>
             {isRescuer
               ? 'Không có sóng 4G/Wi-Fi. Bạn vẫn có thể bật Radar Bluetooth để quét tín hiệu SOS của nạn nhân trong phạm vi 10–30m.'
-              : 'Không có sóng 4G/Wi-Fi. Bạn vẫn có thể bật Phao cứu sinh Bluetooth để phát tín hiệu cầu cứu tới đội cứu hộ trong 10–30m.'}
+              : 'Không có sóng 4G/Wi-Fi. Bạn vẫn có thể bật Phao Bluetooth để phát tín hiệu cầu cứu tới đội cứu hộ trong 10–30m.'}
           </Text>
 
           <TouchableOpacity
@@ -45,9 +46,9 @@ const OfflinePromptModal = ({
             onPress={onSwitchToOfflineMode}
             activeOpacity={0.88}
           >
-            <MaterialCommunityIcons name="bluetooth-audio" size={20} color="#FFFFFF" />
+            <MaterialCommunityIcons name="bluetooth-audio" size={20} color={P.white} />
             <Text style={styles.primaryBtnText}>
-              {isRescuer ? 'Mở Radar Bluetooth (Offline)' : 'Chuyển sang Phao Bluetooth'}
+              {isRescuer ? 'Mở Radar Bluetooth' : 'Mở Phao Bluetooth'}
             </Text>
           </TouchableOpacity>
 
@@ -58,9 +59,9 @@ const OfflinePromptModal = ({
             activeOpacity={0.8}
           >
             {isChecking ? (
-              <ActivityIndicator size="small" color="#0F172A" />
+              <ActivityIndicator size="small" color={P.slate900} />
             ) : (
-              <MaterialCommunityIcons name="refresh" size={18} color="#0F172A" />
+              <MaterialCommunityIcons name="refresh" size={18} color={P.slate900} />
             )}
             <Text style={styles.retryBtnText}>
               {isChecking ? 'Đang kiểm tra mạng...' : 'Thử kết nối lại'}
@@ -93,9 +94,9 @@ const styles = StyleSheet.create({
     maxWidth: 360,
     maxHeight: '100%',
     flexGrow: 0,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 22,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.25,
     shadowRadius: 20,
@@ -106,7 +107,7 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: '#E0F2FE',
+    backgroundColor: P.blue50,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
@@ -114,20 +115,20 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
     marginBottom: 8,
     textAlign: 'center',
   },
   desc: {
     fontSize: 13.5,
-    color: '#475569',
+    color: P.slate600,
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 20,
   },
   primaryBtn: {
     width: '100%',
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
     borderRadius: 14,
     paddingVertical: 14,
     paddingHorizontal: 16,
@@ -138,13 +139,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   primaryBtnText: {
-    color: '#FFFFFF',
+    color: P.white,
     fontSize: 14.5,
     fontWeight: '800',
   },
   retryBtn: {
     width: '100%',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 16,
@@ -153,10 +154,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   retryBtnText: {
-    color: '#0F172A',
+    color: P.slate900,
     fontSize: 14,
     fontWeight: '700',
   },
@@ -166,7 +167,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   dismissText: {
-    color: '#64748B',
+    color: P.slate500,
     fontSize: 13,
     fontWeight: '600',
   },

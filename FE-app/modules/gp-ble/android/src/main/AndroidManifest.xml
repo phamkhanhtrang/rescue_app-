@@ -8,5 +8,19 @@
     <!-- Quét BLE cần quyền vị trí để nhận được kết quả -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
+    <!-- Giữ phao chạy khi tắt màn hình -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
+    <application>
+        <service
+            android:name="expo.modules.gpble.BeaconService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|location" />
+    </application>
 </manifest>

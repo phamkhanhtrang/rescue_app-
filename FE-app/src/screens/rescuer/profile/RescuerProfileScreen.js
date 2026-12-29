@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { readableContent } from '../../../constants/layout';
+import { APP_VERSION } from '../../../constants/app';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import API from '../../../services/api';
@@ -23,6 +24,7 @@ import { useAuth } from '../../../context/AuthContext';
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
 import { RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS } from '../../../constants/rescuer/theme';
+import { P } from '../../../constants/palette';
 
 const RescuerProfileScreen = ({ navigation }) => {
   const { signOut, userInfo, updateUserInfo } = useAuth();
@@ -71,7 +73,7 @@ const RescuerProfileScreen = ({ navigation }) => {
       visible: true,
       type: 'confirm',
       title: 'Xác nhận đăng xuất',
-      message: 'Bạn có chắc chắn muốn đăng xuất khỏi hệ thống điều phối cứu nạn?',
+      message: 'Bạn có chắc chắn muốn đăng xuất khỏi Cứu trợ 24/7 không?',
       confirmText: 'Đăng xuất',
       cancelText: 'Hủy',
       onConfirm: async () => {
@@ -109,7 +111,7 @@ const RescuerProfileScreen = ({ navigation }) => {
         visible: true,
         type: 'error',
         title: 'Lỗi cập nhật trạng thái',
-        message: error?.message || 'Không thể thay đổi trạng thái trực chiến. Vui lòng thử lại.',
+        message: error?.message || 'Không thể thay đổi trạng thái trực. Vui lòng thử lại.',
         confirmText: 'Đóng',
         cancelText: '',
         onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false })),
@@ -121,19 +123,19 @@ const RescuerProfileScreen = ({ navigation }) => {
 
   const PROFILE_STATS = [
     {
-      label: 'TRẠNG THÁI',
-      value: isOnDuty ? 'SẴN SÀNG' : 'TẠM NGHỈ',
+      label: 'Trạng thái',
+      value: isOnDuty ? 'Sẵn sàng' : 'Tạm nghỉ',
       icon: isOnDuty ? 'shield-check-outline' : 'shield-off-outline',
-      color: isOnDuty ? '#16A34A' : '#64748B',
-      bg: isOnDuty ? '#F0FDF4' : '#F1F5F9',
+      color: isOnDuty ? P.green600 : P.slate500,
+      bg: isOnDuty ? P.green50 : P.slate100,
     },
-    { label: 'CHUYÊN MÔN', value: specialty ? specialty.slice(0, 10) : 'CỨU NẠN', icon: 'account-star-outline', color: '#1D4ED8', bg: '#EFF6FF' },
-    { label: 'ĐỊNH DANH', value: 'XÁC THỰC', icon: 'check-decagram-outline', color: '#D97706', bg: '#FFFBEB' },
+    { label: 'Chuyên môn', value: specialty ? specialty.slice(0, 10) : 'Chưa khai', icon: 'account-star-outline', color: P.blue700, bg: P.blue50 },
+    { label: 'Số CCCD', value: idNumber ? 'Đã khai' : 'Chưa khai', icon: 'card-account-details-outline', color: P.amber600, bg: P.amber50 },
   ];
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <RescuerHeader showBack onBack={() => navigation.goBack()} showAvatar={false} />
+      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Hồ sơ đội cứu hộ" showAvatar={false} />
 
       <ScrollView contentContainerStyle={[styles.content, readableContent]} showsVerticalScrollIndicator={false}>
         {/* ── 1. Profile Header ─────────────────────────────────────────── */}
@@ -149,12 +151,12 @@ const RescuerProfileScreen = ({ navigation }) => {
               onPress={() => navigation.navigate('RescuerProfileEdit')}
               activeOpacity={0.85}
             >
-              <MaterialCommunityIcons name="pencil" size={16} color="#FFF" />
+              <MaterialCommunityIcons name="pencil" size={16} color={P.white} />
             </TouchableOpacity>
           </View>
 
           <Text style={styles.userName}>{userInfo?.full_name || userInfo?.name || 'Cứu hộ viên'}</Text>
-          <Text style={styles.userRole}>Tên đội: {unitName || 'Đội Cứu Nạn Khẩn Cấp'}</Text>
+          <Text style={styles.userRole}>Tên đội: {unitName || 'Chưa cập nhật'}</Text>
         </View>
 
         {/* ── 2. Stats Grid ─────────────────────────────────────────────── */}
@@ -171,11 +173,11 @@ const RescuerProfileScreen = ({ navigation }) => {
         {/* ── 2b. Toggle Trạng thái Đội cứu hộ (On / Off) ────────────────── */}
         <View style={[styles.dutyCard, isOnDuty ? styles.dutyCardOn : styles.dutyCardOff]}>
           <View style={styles.dutyLeft}>
-            <View style={[styles.dutyIconWrap, { backgroundColor: isOnDuty ? '#DCFCE7' : '#E2E8F0' }]}>
+            <View style={[styles.dutyIconWrap, { backgroundColor: isOnDuty ? P.green100 : P.slate200 }]}>
               <MaterialCommunityIcons
                 name={isOnDuty ? 'radio-tower' : 'power-standby'}
                 size={22}
-                color={isOnDuty ? '#16A34A' : '#64748B'}
+                color={isOnDuty ? P.green600 : P.slate500}
               />
             </View>
             <View style={{ flex: 1 }}>
@@ -184,31 +186,31 @@ const RescuerProfileScreen = ({ navigation }) => {
               </Text>
               <Text style={styles.dutySub}>
                 {isOnDuty
-                  ? 'Đang trực chiến & sẵn sàng nhận điều phối'
+                  ? 'Đang trực, sẵn sàng nhận điều phối'
                   : 'Đang tạm nghỉ — không nhận điều phối mới'}
               </Text>
             </View>
           </View>
           <View style={styles.dutyRight}>
-            {updatingDuty && <ActivityIndicator size="small" color="#16A34A" style={{ marginRight: 6 }} />}
+            {updatingDuty && <ActivityIndicator size="small" color={P.green600} style={{ marginRight: 6 }} />}
             <Switch
               value={isOnDuty}
               onValueChange={handleToggleOnDuty}
               disabled={updatingDuty}
-              trackColor={{ false: '#CBD5E1', true: '#86EFAC' }}
-              thumbColor={isOnDuty ? '#16A34A' : '#F8FAFC'}
+              trackColor={{ false: P.slate300, true: P.green200 }}
+              thumbColor={isOnDuty ? P.green600 : P.slate50}
             />
           </View>
         </View>
 
-        {/* ── 3. Hotline Cứu Nạn Khẩn Cấp (Offline / Khi mất 4G) ───────────── */}
+        {/* ── 3. Gọi 114 khi mất Internet ───────────── */}
         <View style={styles.hotlineCard}>
           <View style={styles.hotlineHeader}>
             <MaterialCommunityIcons name="phone-alert" size={22} color={RCOLORS.primary} />
-            <Text style={styles.hotlineTitle}>HOTLINE ĐIỀU PHỐI KHẨN CẤP</Text>
+            <Text style={styles.hotlineTitle}>Gọi cứu nạn khẩn cấp</Text>
           </View>
           <Text style={styles.hotlineDesc}>
-            Khi mất kết nối 4G/Internet hoặc cần tiếp ứng khẩn cấp, gọi trực tiếp Ban Chỉ Huy qua mạng viễn thông:
+            Khi mất Internet hoặc cần tiếp ứng gấp, gọi 114 qua sóng điện thoại:
           </Text>
           <View style={styles.hotlineBtnRow}>
             <TouchableOpacity
@@ -216,37 +218,28 @@ const RescuerProfileScreen = ({ navigation }) => {
               onPress={() => Linking.openURL('tel:114')}
               activeOpacity={0.85}
             >
-              <MaterialCommunityIcons name="phone" size={18} color="#FFF" />
+              <MaterialCommunityIcons name="phone" size={18} color={P.white} />
               <Text style={styles.hotlineBtnText}>Gọi 114 (Cứu nạn)</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.hotlineBtnBCH}
-              onPress={() => Linking.openURL('tel:19001144')}
-              activeOpacity={0.85}
-            >
-              <MaterialCommunityIcons name="radio-handheld" size={18} color="#FFF" />
-              <Text style={styles.hotlineBtnText}>Trực ban BCH</Text>
             </TouchableOpacity>
           </View>
         </View>
 
         {/* ── 4. Rescuer Detailed Info ───────────────────────────────────── */}
         <View style={styles.infoSection}>
-          <Text style={styles.sectionTitle}>THÔNG TIN ĐỘI VIÊN</Text>
+          <Text style={styles.sectionTitle}>Thông tin đội viên</Text>
 
           <View style={styles.infoCard}>
-            <InfoRow label="HỌ VÀ TÊN" value={userInfo?.full_name || userInfo?.name || '---'} />
-            <InfoRow label="SỐ CCCD" value={idNumber || 'Chưa cập nhật'} />
-            <InfoRow label="TỔ CHỨC" value={unitName || 'Đội Cứu Nạn Khẩn Cấp'} />
-            <InfoRow label="CẤP BẬC" value={rank || 'Thành viên'} />
-            <InfoRow label="CHUYÊN MÔN" value={specialty || 'Cứu hộ tổng hợp'} />
+            <InfoRow label="Họ và tên" value={userInfo?.full_name || userInfo?.name || '---'} />
+            <InfoRow label="Số CCCD" value={idNumber || 'Chưa cập nhật'} />
+            <InfoRow label="Tổ chức" value={unitName || 'Chưa cập nhật'} />
+            <InfoRow label="Cấp bậc" value={rank || 'Chưa cập nhật'} />
+            <InfoRow label="Chuyên môn" value={specialty || 'Chưa cập nhật'} />
           </View>
         </View>
 
         {/* ── 5. Settings & Actions Menu ─────────────────────────────────── */}
         <View style={styles.menuSection}>
-          <Text style={styles.sectionTitle}>HỆ THỐNG & TÁC CHIẾN</Text>
+          <Text style={styles.sectionTitle}>Hệ thống & nhiệm vụ</Text>
 
           <MenuButton
             icon="account-circle-outline"
@@ -261,8 +254,14 @@ const RescuerProfileScreen = ({ navigation }) => {
           />
 
           <MenuButton
-            icon="cloud-off-outline"
-            label="Chế độ ngoại tuyến (Offline Ops)"
+            icon="history"
+            label="Lịch sử nhiệm vụ"
+            onPress={() => navigation.navigate('MissionHistoryScreen')}
+          />
+
+          <MenuButton
+            icon="radar"
+            label="Radar Bluetooth"
             onPress={() => navigation.navigate('RescuerOfflineScreen')}
           />
 
@@ -276,11 +275,11 @@ const RescuerProfileScreen = ({ navigation }) => {
         {/* ── 6. Logout Button ─────────────────────────────────────────── */}
         <TouchableOpacity style={styles.logoutButton} onPress={handleLogout} activeOpacity={0.85}>
           <MaterialCommunityIcons name="logout" size={20} color={RCOLORS.primary} />
-          <Text style={styles.logoutText}>ĐĂNG XUẤT HỆ THỐNG</Text>
+          <Text style={styles.logoutText}>Đăng xuất hệ thống</Text>
         </TouchableOpacity>
 
         <View style={styles.footer}>
-          <Text style={styles.versionText}>HỆ THỐNG ĐIỀU PHỐI CỨU NẠN · v2.4.0</Text>
+          <Text style={styles.versionText}>Cứu trợ 24/7 · Phiên bản {APP_VERSION}</Text>
         </View>
       </ScrollView>
 
@@ -310,7 +309,7 @@ const MenuButton = ({ icon, label, value, onPress }) => (
     </View>
     <View style={styles.menuRight}>
       {value && <Text style={styles.menuValue}>{value}</Text>}
-      <MaterialCommunityIcons name="chevron-right" size={20} color="#94A3B8" />
+      <MaterialCommunityIcons name="chevron-right" size={20} color={P.slate400} />
     </View>
   </TouchableOpacity>
 );
@@ -323,7 +322,7 @@ const InfoRow = ({ label, value }) => (
 );
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F8FAFC' },
+  safe: { flex: 1, backgroundColor: P.slate50 },
   content: { padding: RSPACING.base, paddingBottom: 40, gap: RSPACING.lg },
 
   profileHeader: { alignItems: 'center', gap: RSPACING.sm, paddingVertical: RSPACING.md },
@@ -331,75 +330,75 @@ const styles = StyleSheet.create({
   avatarLarge: {
     width: 86, height: 86,
     borderRadius: 43,
-    backgroundColor: '#FDEAEA',
+    backgroundColor: P.blue50,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
-    borderColor: RCOLORS.primary,
+    borderColor: RCOLORS.action,
   },
-  avatarTextLarge: { fontSize: 34, fontWeight: '900', color: RCOLORS.primary },
+  avatarTextLarge: { fontSize: 34, fontWeight: '900', color: RCOLORS.action },
   editBadge: {
     position: 'absolute', bottom: 0, right: 0,
     width: 28, height: 28, borderRadius: 14,
-    backgroundColor: RCOLORS.primary,
+    backgroundColor: RCOLORS.action,
     alignItems: 'center', justifyContent: 'center',
-    borderWidth: 2, borderColor: '#FFFFFF',
+    borderWidth: 2, borderColor: P.white,
   },
-  userName: { fontSize: RFONTS.xl, fontWeight: '800', color: '#0F172A', marginTop: 4 },
-  userRole: { fontSize: RFONTS.xs, fontWeight: '500', color: RCOLORS.primary, letterSpacing: 0.5 },
+  userName: { fontSize: RFONTS.xl, fontWeight: '800', color: P.slate900, marginTop: 4 },
+  userRole: { fontSize: RFONTS.xs, fontWeight: '500', color: RCOLORS.action },
 
   statsGrid: { flexDirection: 'row', gap: 10 },
   statCard: {
     flex: 1,
     padding: 12, borderRadius: RRADIUS.md,
-    alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#E2E8F0',
+    alignItems: 'center', gap: 4, borderWidth: 1, borderColor: P.slate200,
   },
   statValue: { fontSize: 12, fontWeight: '800' },
-  statLabel: { fontSize: 9, fontWeight: '700', color: '#64748B', letterSpacing: 0.5 },
+  statLabel: { fontSize: 12, fontWeight: '700', color: P.slate500 },
 
   // Duty Toggle Card
   dutyCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RRADIUS.md,
     padding: 14,
     borderWidth: 1.5,
     elevation: 2,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOpacity: 0.04,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
   },
-  dutyCardOn: { borderColor: '#86EFAC', backgroundColor: '#F0FDF4' },
-  dutyCardOff: { borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+  dutyCardOn: { borderColor: P.green200, backgroundColor: P.green50 },
+  dutyCardOff: { borderColor: P.slate200, backgroundColor: P.white },
   dutyLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, paddingRight: 10 },
   dutyIconWrap: {
     width: 40, height: 40, borderRadius: 20,
     alignItems: 'center', justifyContent: 'center',
   },
-  dutyTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
-  dutySub: { fontSize: 11, color: '#475569', marginTop: 2 },
+  dutyTitle: { fontSize: 13, fontWeight: '800', color: P.slate900 },
+  dutySub: { fontSize: 12, color: P.slate600, marginTop: 2 },
   dutyRight: { flexDirection: 'row', alignItems: 'center' },
 
   // Hotline Card
   hotlineCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RRADIUS.md,
     padding: 16,
     gap: 10,
     borderWidth: 1.5,
-    borderColor: '#FECACA',
+    borderColor: P.red200,
     elevation: 2,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOpacity: 0.05,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
   },
   hotlineHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  hotlineTitle: { color: RCOLORS.primary, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
-  hotlineDesc: { color: '#475569', fontSize: 12, lineHeight: 18 },
+  hotlineTitle: { color: RCOLORS.primary, fontSize: 12, fontWeight: '800' },
+  hotlineDesc: { color: P.slate600, fontSize: 12, lineHeight: 18 },
   hotlineBtnRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
   hotlineBtn114: {
     flex: 1, height: 44,
@@ -407,26 +406,20 @@ const styles = StyleSheet.create({
     borderRadius: RRADIUS.sm,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
   },
-  hotlineBtnBCH: {
-    flex: 1, height: 44,
-    backgroundColor: '#1D4ED8',
-    borderRadius: RRADIUS.sm,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-  },
-  hotlineBtnText: { color: '#FFF', fontSize: 13, fontWeight: '700' },
+  hotlineBtnText: { color: P.white, fontSize: 13, fontWeight: '700' },
 
   // Info Section
   infoSection: { gap: RSPACING.xs },
-  sectionTitle: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 1, marginBottom: 4 },
+  sectionTitle: { fontSize: 12, fontWeight: '800', color: P.slate500, marginBottom: 4 },
   infoCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RRADIUS.md,
     padding: RSPACING.base,
     gap: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     elevation: 2,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOpacity: 0.04,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
@@ -436,39 +429,39 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: P.slate100,
     paddingBottom: 10,
   },
-  infoRowLabel: { fontSize: 11, fontWeight: '700', color: '#64748B' },
-  infoRowValue: { fontSize: 13, fontWeight: '700', color: '#0F172A', flex: 1, textAlign: 'right', marginLeft: 20 },
+  infoRowLabel: { fontSize: 12, fontWeight: '700', color: P.slate500 },
+  infoRowValue: { fontSize: 13, fontWeight: '700', color: P.slate900, flex: 1, textAlign: 'right', marginLeft: 20 },
 
   menuSection: { gap: 8 },
   menuItem: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF', padding: 14, borderRadius: RRADIUS.md,
-    borderWidth: 1, borderColor: '#E2E8F0',
+    backgroundColor: P.white, padding: 14, borderRadius: RRADIUS.md,
+    borderWidth: 1, borderColor: P.slate200,
     elevation: 1,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOpacity: 0.03,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
   },
   menuLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  menuLabel: { fontSize: 13, fontWeight: '600', color: '#0F172A' },
+  menuLabel: { fontSize: 13, fontWeight: '600', color: P.slate900 },
   menuRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  menuValue: { fontSize: 12, color: '#64748B' },
+  menuValue: { fontSize: 12, color: P.slate500 },
 
   logoutButton: {
     marginTop: 8,
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1.5, borderColor: '#FCA5A5',
+    backgroundColor: P.red50,
+    borderWidth: 1.5, borderColor: P.red300,
     borderRadius: RRADIUS.md, height: 48,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
-  logoutText: { color: RCOLORS.primary, fontSize: 13, fontWeight: '800', letterSpacing: 0.5 },
+  logoutText: { color: RCOLORS.primary, fontSize: 13, fontWeight: '800' },
 
   footer: { alignItems: 'center', marginTop: 10 },
-  versionText: { fontSize: 11, color: '#94A3B8', fontWeight: '600' },
+  versionText: { fontSize: 12, color: P.slate400, fontWeight: '600' },
 });
 
 export default RescuerProfileScreen;

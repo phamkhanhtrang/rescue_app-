@@ -127,6 +127,7 @@ test('bleGridService blocks citizen from rescuer actions and rejects unverified 
         }),
       },
       './bleProtocol': protocol,
+      '../utils/safeRemove': { safeRemove: sub => sub?.remove() },
       '../../assets/sounds/sonar_beep.wav': 1,
       '../../assets/sounds/alarm_siren.wav': 2,
     },

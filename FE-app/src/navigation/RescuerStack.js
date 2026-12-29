@@ -14,13 +14,13 @@ import PasswordScreen from '../screens/auth/PasswordScreen';
  *   │   │   ├── ZoneDetailScreen                  (Chi tiết Vùng 07)
  *   │   │   ├── JoinConfirmScreen                 (Xác nhận Tham gia)
  *   │   │   ├── ActiveMissionScreen               (Đang thực hiện)
- *   │   │   ├── StatusUpdateScreen                (Cập nhật Trạng thái)
- *   │   │   └── MissionHistoryScreen              (Lịch sử)
+ *   │   │   └── StatusUpdateScreen                (Cập nhật Trạng thái)
  *   │   ├── MapTab         → MapNavigator          (NativeStack)
  *   │   │   ├── RescuerMapScreen                  (Bản đồ Cứu hộ)
  *   │   │   └── MissionNavScreen                  (Điều hướng Nhiệm vụ)
  *   │   └── AlertsTab      → RescuerAlertsScreen   (Thông báo Đội ngũ)
  *   │
+ *   ├── MissionHistoryScreen    (Lịch sử nhiệm vụ)
  *   ├── ResourceDeclareScreen   [modal, slide-from-bottom]
  *   └── RescuerOfflineScreen    [modal, slide-from-bottom]
  *
@@ -68,6 +68,7 @@ import FieldReportScreen from '../screens/citizen/alerts/FieldReportScreen';
 
 // ── Theme ─────────────────────────────────────────────────────────────────
 import { RCOLORS } from '../constants/rescuer/theme';
+import { P } from '../constants/palette';
 
 // ─── Navigator Factories ──────────────────────────────────────────────────────
 
@@ -77,7 +78,7 @@ const MissionsStack = createNativeStackNavigator();
 const MapStack = createNativeStackNavigator();
 
 // ─── MissionsNavigator ────────────────────────────────────────────────────────
-// Sub-stack cho tab NHIỆM VỤ: ZoneList → ZoneDetail → JoinConfirm → ActiveMission → StatusUpdate → History
+// Sub-stack cho tab NHIỆM VỤ: ZoneList → ZoneDetail → JoinConfirm → ActiveMission → StatusUpdate
 
 const MissionsNavigator = () => (
   <MissionsStack.Navigator screenOptions={{ headerShown: false }}>
@@ -101,11 +102,6 @@ const MissionsNavigator = () => (
       name="StatusUpdateScreen"
       component={StatusUpdateScreen}
       options={{ animation: 'slide_from_bottom', presentation: 'modal' }}
-    />
-    <MissionsStack.Screen
-      name="MissionHistoryScreen"
-      component={MissionHistoryScreen}
-      options={{ animation: 'slide_from_right' }}
     />
   </MissionsStack.Navigator>
 );
@@ -132,7 +128,7 @@ const TabIcon = ({ iconName, label, focused, badgeCount = 0 }) => (
       <MaterialCommunityIcons
         name={iconName}
         size={24}
-        color={focused ? RCOLORS.primary : RCOLORS.textHint}
+        color={focused ? RCOLORS.action : RCOLORS.textHint}
       />
       {badgeCount > 0 && (
         <View style={tabIconStyles.badge}>
@@ -143,7 +139,7 @@ const TabIcon = ({ iconName, label, focused, badgeCount = 0 }) => (
     <Text
       style={[
         tabIconStyles.label,
-        { color: focused ? RCOLORS.primary : RCOLORS.textSecondary, fontWeight: focused ? '700' : '500' }
+        { color: focused ? RCOLORS.action : RCOLORS.textSecondary, fontWeight: focused ? '700' : '500' }
       ]}
       numberOfLines={1}
       ellipsizeMode="tail"
@@ -166,8 +162,7 @@ const tabIconStyles = StyleSheet.create({
   },
   iconWrap: { position: 'relative' },
   label: {
-    fontSize: 10,
-    letterSpacing: 0.2,
+    fontSize: 12,
     textAlign: 'center',
     includeFontPadding: false,
   },
@@ -183,9 +178,9 @@ const tabIconStyles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: RCOLORS.primary,
     borderWidth: 1.5,
-    borderColor: '#FFF',
+    borderColor: P.white,
   },
-  badgeText: { color: '#FFF', fontSize: 9, fontWeight: '800', includeFontPadding: false },
+  badgeText: { color: P.white, fontSize: 11, fontWeight: '800', includeFontPadding: false },
 });
 
 // ─── RescuerTabs ─────────────────────────────────────────────────────────────
@@ -214,9 +209,9 @@ const RescuerTabNavigator = ({ userId }) => {
       component={DashboardScreen}
       options={{
         tabBarIcon: ({ focused }) => (
-          <TabIcon iconName="shield-alert-outline" label="Tác chiến" focused={focused} />
+          <TabIcon iconName="shield-alert-outline" label="Nhiệm vụ" focused={focused} />
         ),
-        tabBarAccessibilityLabel: 'Tác chiến',
+        tabBarAccessibilityLabel: 'Nhiệm vụ',
       }}
     />
 
@@ -273,8 +268,8 @@ const tabBarStyles = StyleSheet.create({
   bar: {
     backgroundColor: RCOLORS.bgWhite,
     borderTopWidth: 1,
-    borderTopColor: '#E8ECEF',
-    shadowColor: '#000',
+    borderTopColor: P.slate200,
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: -3 },
     shadowOpacity: 0.08,
     shadowRadius: 10,
@@ -321,6 +316,11 @@ const RescuerStack = () => (
       options={{
         animation: 'slide_from_right',
       }}
+    />
+    <RootStack.Screen
+      name="MissionHistoryScreen"
+      component={MissionHistoryScreen}
+      options={{ animation: 'slide_from_right' }}
     />
     <RootStack.Screen
       name="RescuerProfileEdit"

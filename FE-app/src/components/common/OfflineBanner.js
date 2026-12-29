@@ -10,8 +10,9 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { P } from '../../constants/palette';
 
-const OfflineBanner = ({ isOffline, justReconnected, onOpenOfflineMode }) => {
+const OfflineBanner = ({ isOffline, justReconnected, isRescuer = false, onOpenOfflineMode }) => {
   const insets = useSafeAreaInsets();
 
   if (!isOffline && !justReconnected) return null;
@@ -21,7 +22,7 @@ const OfflineBanner = ({ isOffline, justReconnected, onOpenOfflineMode }) => {
   if (justReconnected && !isOffline) {
     return (
       <View style={[styles.banner, styles.onlineBanner, { paddingTop: topPad }]}>
-        <MaterialCommunityIcons name="wifi-check" size={16} color="#FFFFFF" />
+        <MaterialCommunityIcons name="wifi-check" size={16} color={P.white} />
         <Text style={styles.onlineText}>Đã kết nối lại Internet</Text>
       </View>
     );
@@ -30,9 +31,9 @@ const OfflineBanner = ({ isOffline, justReconnected, onOpenOfflineMode }) => {
   return (
     <View style={[styles.banner, styles.offlineBanner, { paddingTop: topPad }]}>
       <View style={styles.leftRow}>
-        <MaterialCommunityIcons name="wifi-off" size={16} color="#38BDF8" />
+        <MaterialCommunityIcons name="wifi-off" size={16} color={P.sky400} />
         <Text style={styles.offlineText} numberOfLines={1}>
-          Mất kết nối Internet · Ngoại tuyến
+          Mất kết nối Internet
         </Text>
       </View>
 
@@ -42,8 +43,8 @@ const OfflineBanner = ({ isOffline, justReconnected, onOpenOfflineMode }) => {
           onPress={onOpenOfflineMode}
           activeOpacity={0.8}
         >
-          <MaterialCommunityIcons name="bluetooth-audio" size={13} color="#0F172A" />
-          <Text style={styles.blePillText}>Phao BLE ›</Text>
+          <MaterialCommunityIcons name="bluetooth-audio" size={13} color={P.slate900} />
+          <Text style={styles.blePillText}>{isRescuer ? 'Mở Radar Bluetooth' : 'Mở Phao Bluetooth'}</Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -61,13 +62,13 @@ const styles = StyleSheet.create({
     zIndex: 9999,
   },
   offlineBanner: {
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(56,189,248,0.35)',
     justifyContent: 'space-between',
   },
   onlineBanner: {
-    backgroundColor: '#15803D',
+    backgroundColor: P.green700,
   },
   leftRow: {
     flexDirection: 'row',
@@ -77,12 +78,12 @@ const styles = StyleSheet.create({
   },
   offlineText: {
     flexShrink: 1,
-    color: '#E2E8F0',
+    color: P.slate200,
     fontSize: 12,
     fontWeight: '600',
   },
   onlineText: {
-    color: '#FFFFFF',
+    color: P.white,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -90,14 +91,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#38BDF8',
+    backgroundColor: P.sky400,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 99,
   },
   blePillText: {
-    color: '#0F172A',
-    fontSize: 11,
+    color: P.slate900,
+    fontSize: 12,
     fontWeight: '800',
   },
 });

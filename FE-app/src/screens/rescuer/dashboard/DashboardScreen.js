@@ -15,7 +15,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import {
   View, Text, StyleSheet, ScrollView,
   TouchableOpacity, ActivityIndicator,
-  RefreshControl,
+  RefreshControl, Linking,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { readableContent } from '../../../constants/layout';
@@ -30,6 +30,7 @@ import {
 } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import useLiveRefresh from '../../../hooks/useLiveRefresh';
+import usePendingAction from '../../../hooks/usePendingAction';
 import { getOfflineQueueCount, subscribeToQueueChange } from '../../../services/bleGridService';
 import {
   checkPermissionsBatch,
@@ -42,22 +43,21 @@ import {
   formatTimeAgo,
   getEmergencyTypeLabel,
   getSosVerificationMeta,
+  getMissionStatusText,
 } from '../../../utils/rescuerFormatters';
-
-const MISSION_STATUS_LABEL = {
-  PENDING_ACCEPTANCE: 'Chờ tiếp nhận',
-  ACCEPTED: 'Đã tiếp nhận',
-  ON_MY_WAY: 'Đang di chuyển',
-  ACTIVE: 'Đang thực hiện',
-  COMPLETED: 'Đã hoàn thành',
-  CANCELLED: 'Đã hủy',
-  NEEDS_HELP: 'Cần chi viện',
-};
-const getMissionStatusText = (status) => MISSION_STATUS_LABEL[status] || status || 'Đang xử lý';
+import Ico from '../../../components/common/Ico';
+import SosInfo from '../../../components/rescuer/common/SosInfo';
+import { P } from '../../../constants/palette';
 
 const formatDisplayName = (name, desc, id) => formatZoneDisplayName(name, desc, id);
 
+// Máy chủ chỉ nhận báo động khi đội đang di chuyển hoặc đã ở hiện trường.
+const PANIC_STATUSES = ['ON_MY_WAY', 'ACTIVE'];
+const QUICK_PANIC_MESSAGE = 'Đội cần chi viện gấp. Báo nhanh từ màn hình chính, chưa có mô tả chi tiết.';
+
 const OPEN_SOS_STATUSES = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'];
+const MAX_HOME_SOS = 4;
+
 const DashboardScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
   const dataRequest = useRef(0);
@@ -70,6 +70,8 @@ const DashboardScreen = ({ navigation }) => {
   const [news, setNews] = useState([]);
   const [showNews, setShowNews] = useState(false);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const { busy: sendingPanic, run: runPanic } = usePendingAction();
+  const { busy: accepting, run: runAccept } = usePendingAction();
   const [permModal, setPermModal] = useState({ visible: false, list: [] });
 
   useEffect(() => {
@@ -158,12 +160,13 @@ const DashboardScreen = ({ navigation }) => {
       const totalStaff = resourcesData?.resource?.number_staff || 1;
       setExtraStats({ completed: completedCount, staff: totalStaff });
 
-      const unassigned = openSos.filter(sos => !sos.assigned_mission).slice(0, 4);
-      setPendingSos(unassigned);
+      // Trang chính chỉ hiện SOS đơn lẻ; SOS thuộc vùng xem ở tab Khu vực.
+      setPendingSos(openSos.filter(sos =>
+        !sos.assigned_mission && !sos.zone && sos.verification_status !== 'INCORRECT'));
 
     } catch (err) {
       if (requestId === dataRequest.current) {
-        setError(err.message || 'Không thể tải dữ liệu điều hành tác chiến.');
+        setError(err.message || 'Không thể tải dữ liệu nhiệm vụ.');
       }
     } finally {
       if (requestId === dataRequest.current) {
@@ -183,32 +186,102 @@ const DashboardScreen = ({ navigation }) => {
     fetchData();
   };
 
-  // Kích hoạt báo động chi viện khẩn cấp (có xác nhận chống bấm nhầm)
-  const handlePanicHelp = () => {
-    const activeM = zones[0]?._mission;
+  // Báo động chi viện: chỉ báo thành công khi máy chủ đã nhận.
+  const closeModal = () => setModalConfig(prev => ({ ...prev, visible: false }));
+
+  const openMission = (mission) => navigation.navigate('MissionsTab', {
+    screen: 'ActiveMissionScreen',
+    params: { missionId: mission.id },
+  });
+
+  const sendPanic = (mission) => runPanic(async () => {
+    try {
+      await API.missions.action(mission.id, 'needs_help', { message: QUICK_PANIC_MESSAGE });
+      setModalConfig({
+        visible: true,
+        type: 'success',
+        title: 'Đã gửi báo động',
+        message: 'Ban Chỉ Huy đã nhận yêu cầu chi viện của đội. Hãy giữ an toàn và giữ liên lạc.',
+        confirmText: 'Đóng',
+        onConfirm: closeModal,
+      });
+    } catch (err) {
+      setModalConfig({
+        visible: true,
+        type: 'danger',
+        title: 'Chưa gửi được báo động',
+        message: `${err.status ? err.message : 'Không kết nối được máy chủ, chưa chắc Ban Chỉ Huy đã nhận.'}\n\nNếu nguy hiểm, hãy gọi 114 ngay.`,
+        confirmText: 'Gọi 114',
+        cancelText: 'Đóng',
+        onConfirm: () => {
+          closeModal();
+          Linking.openURL('tel:114').catch(() => {});
+        },
+      });
+    }
+    await fetchData();
+  });
+
+  const handlePanicHelp = (zone) => {
     setModalConfig({
       visible: true,
-      type: 'warning',
-      title: '🚨 XÁC NHẬN PHÁT TÍN HIỆU CHI VIỆN',
-      message: 'Bạn có chắc chắn muốn phát tín hiệu báo động khẩn cấp về Ban Chỉ Huy & các đội lân cận?',
-      confirmText: 'Phát báo động ngay',
-      cancelText: 'Hủy bỏ',
+      type: 'danger',
+      title: 'Báo động cần chi viện?',
+      message: `Gửi ngay yêu cầu chi viện khẩn cấp về Ban Chỉ Huy cho nhiệm vụ "${formatDisplayName(zone.name, zone.description, zone.id)}".`,
+      confirmText: 'Gửi báo động',
+      cancelText: 'Hủy',
       onConfirm: () => {
-        setModalConfig(prev => ({ ...prev, visible: false }));
-        if (activeM) {
-          navigation.navigate('MissionsTab', {
-            screen: 'ActiveMissionScreen',
-            params: { missionId: activeM.id, autoPanic: true },
-          });
-        } else {
-          navigation.navigate('MapTab');
-        }
+        closeModal();
+        sendPanic(zone._mission);
       },
     });
   };
 
+  // Nhận một SOS đơn lẻ: máy chủ tạo nhiệm vụ mới và kiểm tra đội còn rảnh, đã khai báo nguồn lực.
+  const acceptSos = (sos) => runAccept(async () => {
+    try {
+      const mission = await API.missions.create({ sos_ids: [sos.id], role: 'Đội Cứu hộ' });
+      openMission(mission);
+    } catch (err) {
+      const needsResources = /nguồn lực/i.test(err.message || '');
+      setModalConfig({
+        visible: true,
+        type: needsResources ? 'confirm' : 'error',
+        title: 'Chưa nhận được SOS',
+        message: err.message || 'Không kết nối được máy chủ. Vui lòng thử lại.',
+        confirmText: needsResources ? 'Khai báo' : 'Đã hiểu',
+        cancelText: 'Để sau',
+        onConfirm: () => {
+          closeModal();
+          if (needsResources) navigation.navigate('ResourceDeclareScreen');
+        },
+      });
+      await fetchData();
+    }
+  });
+
+  const confirmAcceptSos = (sos, address) => {
+    setModalConfig({
+      visible: true,
+      type: 'confirm',
+      title: 'Tiếp nhận SOS này?',
+      message: `${getEmergencyTypeLabel(sos.emergency_type)}, ${sos.people_count || 1} người.\n${address}\n\nNgười gửi sẽ được báo là đội của bạn đã nhận.`,
+      confirmText: 'Tiếp nhận',
+      cancelText: 'Để sau',
+      onConfirm: () => {
+        closeModal();
+        acceptSos(sos);
+      },
+    });
+  };
+
+  const panicZone = zones.find(zone => PANIC_STATUSES.includes(zone._mission?.status));
+  const waitingHelpZone = zones.find(zone => zone._mission?.status === 'NEEDS_HELP');
   const topActiveMission = zones[0];
-  const visibleSos = topActiveMission ? zones.flatMap(zone => zone._openSos) : pendingSos;
+  const standaloneSos = topActiveMission
+    ? zones.filter(zone => zone._isDirect).flatMap(zone => zone._openSos)
+    : pendingSos;
+  const visibleSos = standaloneSos.slice(0, MAX_HOME_SOS);
 
   return (
     <ScreenSafeArea style={styles.safe}>
@@ -219,13 +292,13 @@ const DashboardScreen = ({ navigation }) => {
         contentContainerStyle={[styles.content, readableContent]}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} color={RCOLORS.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} color={RCOLORS.action} />
         }
       >
         {loading && !refreshing ? (
           <View style={styles.centerLoading}>
-            <ActivityIndicator size="large" color={RCOLORS.primary} />
-            <Text style={styles.loadingText}>Đang cập nhật tình hình tác chiến...</Text>
+            <ActivityIndicator size="large" color={RCOLORS.action} />
+            <Text style={styles.loadingText}>Đang cập nhật tình hình...</Text>
           </View>
         ) : (
           <>
@@ -236,11 +309,11 @@ const DashboardScreen = ({ navigation }) => {
                   <View style={styles.heroBadge}>
                     <View style={styles.pulseDot} />
                     <Text style={styles.heroBadgeText}>
-                      {getMissionStatusText(topActiveMission._mission?.status).toUpperCase()}
+                      {getMissionStatusText(topActiveMission._mission?.status)}
                     </Text>
                   </View>
                   <View style={styles.heroMetaRight}>
-                    <MaterialCommunityIcons name="alert-circle-outline" size={14} color="#64748B" />
+                    <MaterialCommunityIcons name="alert-circle-outline" size={14} color={P.slate500} />
                     <Text style={styles.heroTimeLabel}>
                       {topActiveMission._openSos.length} SOS còn mở
                     </Text>
@@ -251,7 +324,7 @@ const DashboardScreen = ({ navigation }) => {
                   {formatDisplayName(topActiveMission.name, topActiveMission.description, topActiveMission.id)}
                 </Text>
                 <View style={styles.heroDescRow}>
-                  <MaterialCommunityIcons name="map-marker-outline" size={16} color={RCOLORS.primary} />
+                  <MaterialCommunityIcons name="map-marker-outline" size={16} color={RCOLORS.textSecondary} />
                   <Text style={styles.heroDesc} numberOfLines={2}>
                     {topActiveMission.description}
                   </Text>
@@ -273,8 +346,8 @@ const DashboardScreen = ({ navigation }) => {
                     })}
                     activeOpacity={0.85}
                   >
-                    <MaterialCommunityIcons name="shield-check" size={20} color="#FFF" />
-                    <Text style={styles.heroBtnPrimaryText}>VÀO TÁC CHIẾN</Text>
+                    <MaterialCommunityIcons name="shield-check" size={20} color={P.white} />
+                    <Text style={styles.heroBtnPrimaryText}>Vào nhiệm vụ</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -282,15 +355,16 @@ const DashboardScreen = ({ navigation }) => {
                     onPress={() => navigation.navigate('MapTab', {
                       screen: 'MissionNavScreen',
                       params: {
-                        targetLat: topActiveMission.location_lat,
-                        targetLng: topActiveMission.location_lng,
+                        // Nhiệm vụ SOS trực tiếp không có tọa độ vùng nên dẫn tới điểm SOS đầu tiên.
+                        targetLat: topActiveMission.location_lat ?? topActiveMission._openSos[0]?.location_lat,
+                        targetLng: topActiveMission.location_lng ?? topActiveMission._openSos[0]?.location_lng,
                         zoneName: topActiveMission.name,
                       }
                     })}
                     activeOpacity={0.85}
                   >
-                    <MaterialCommunityIcons name="navigation-variant" size={20} color={RCOLORS.primary} />
-                    <Text style={styles.heroBtnSecondaryText}>DẪN ĐƯỜNG</Text>
+                    <MaterialCommunityIcons name="navigation-variant" size={20} color={RCOLORS.action} />
+                    <Text style={styles.heroBtnSecondaryText}>Dẫn đường</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -298,10 +372,10 @@ const DashboardScreen = ({ navigation }) => {
               <View style={styles.standbyCard}>
                 <View style={styles.standbyHeader}>
                   <View style={styles.standbyDot} />
-                  <Text style={styles.standbyTitle}>ĐANG TRỰC CHIẾN · SẴN SÀNG NHẬN LỆNH</Text>
+                  <Text style={styles.standbyTitle}>Đang trực · Sẵn sàng nhận lệnh</Text>
                 </View>
                 <Text style={styles.standbyDesc}>
-                  Bạn chưa được chỉ định nhiệm vụ mới. Vui lòng theo dõi các ca SOS khẩn cấp bên dưới hoặc di chuyển theo hướng dẫn trên bản đồ.
+                  Bạn chưa được chỉ định nhiệm vụ mới. SOS đơn lẻ hiện ngay bên dưới, SOS theo vùng xem ở tab Khu vực.
                 </Text>
               </View>
             )}
@@ -323,7 +397,7 @@ const DashboardScreen = ({ navigation }) => {
                       <Text style={styles.compactMissionTitle}>{zone.name}</Text>
                       <Text style={styles.compactMissionSub}>{getMissionStatusText(zone._mission?.status)}</Text>
                     </View>
-                    <MaterialCommunityIcons name="chevron-right" size={22} color="#64748B" />
+                    <MaterialCommunityIcons name="chevron-right" size={22} color={P.slate500} />
                   </TouchableOpacity>
                 ))}
               </View>
@@ -336,25 +410,22 @@ const DashboardScreen = ({ navigation }) => {
               activeOpacity={0.88}
             >
               <View style={styles.bleTacticalIconWrap}>
-                <MaterialCommunityIcons name="radar" size={28} color="#38BDF8" />
+                <MaterialCommunityIcons name="radar" size={28} color={P.sky400} />
               </View>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <Text style={styles.bleTacticalTitle}>RADAR CỨU NẠN NGOẠI TUYẾN</Text>
-                  <View style={styles.bleLiveBadge}>
-                    <Text style={styles.bleLiveText}>BLE</Text>
-                  </View>
+                  <Text style={styles.bleTacticalTitle}>Radar Bluetooth</Text>
                   {offlineQueueCount > 0 && (
-                    <View style={[styles.bleLiveBadge, { backgroundColor: '#F59E0B' }]}>
-                      <Text style={styles.bleLiveText}>{offlineQueueCount} CHỜ ĐỒNG BỘ</Text>
+                    <View style={[styles.bleLiveBadge, { backgroundColor: P.amber600 }]}>
+                      <Text style={styles.bleLiveText}>{offlineQueueCount} chờ gửi</Text>
                     </View>
                   )}
                 </View>
                 <Text style={styles.bleTacticalSub}>
-                  Dò tìm phao cứu sinh mất mạng, đo cự ly hướng & phát còi định vị.
+                  Tìm người đang bật phao ở gần khi không có mạng.
                 </Text>
               </View>
-              <MaterialCommunityIcons name="chevron-right" size={22} color="#38BDF8" />
+              <MaterialCommunityIcons name="chevron-right" size={22} color={P.sky400} />
             </TouchableOpacity>
 
             {/* ─── 2. DANH SÁCH SOS CÒN MỞ ─── */}
@@ -362,166 +433,150 @@ const DashboardScreen = ({ navigation }) => {
               <View style={styles.sectionContainer}>
                 <View style={styles.sectionHeaderRow}>
                   <Text style={styles.sectionTitle}>
-                    {topActiveMission ? 'SOS đang phụ trách' : 'Tín hiệu SOS cần ứng cứu'}
+                    {topActiveMission ? 'SOS đơn lẻ đang phụ trách' : 'SOS đơn lẻ đang chờ'}
                   </Text>
-                  <View style={styles.urgentCountBadge}>
-                    <Text style={styles.urgentCountText}>
-                      {visibleSos.length} {topActiveMission ? 'ca còn mở' : 'ca chờ'}
-                    </Text>
-                  </View>
+                  <Text style={styles.sosCount}>{standaloneSos.length} ca</Text>
                 </View>
 
                 {visibleSos.map(sos => {
                   const parsed = parseSosDetails(sos);
-                  const timeAgo = formatTimeAgo(sos.created_at);
-                  const verification = getSosVerificationMeta(sos.verification_status);
                   return (
                     <View key={sos.id} style={styles.sosCard}>
-                      <View style={styles.sosHeader}>
-                        <View style={styles.sosTypeBadge}>
-                          <Text style={styles.sosTypeText}>{getEmergencyTypeLabel(sos.emergency_type)}</Text>
-                        </View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                          {timeAgo ? <Text style={styles.sosTimeText}>{timeAgo}</Text> : null}
-                          <Text style={styles.sosPeopleText}>👥 {sos.people_count || 1} người</Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.sosVerificationRow}>
-                        <Text style={[styles.sosVerificationBadge, {
-                          color: verification.color,
-                          backgroundColor: verification.backgroundColor,
-                        }]}>
-                          {verification.label}
-                        </Text>
-                        <Text style={styles.sosZoneText}>
-                          {sos.zone ? (sos.zone_name || 'SOS trong khu vực') : 'SOS đơn lẻ'}
-                        </Text>
-                      </View>
-
-                      <Text style={styles.sosAddress} numberOfLines={2}>
-                        📍 {parsed.address}
-                      </Text>
-                      {parsed.cleanNote ? (
-                        <Text style={styles.sosNotePreview} numberOfLines={1}>
-                          “{parsed.cleanNote}”
-                        </Text>
-                      ) : null}
-
-                      {!!sos.fake_sos_warning && (
-                        <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5' }}>
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
-                            ⚠️ {sos.fake_sos_warning}
-                          </Text>
-                        </View>
-                      )}
+                      <SosInfo
+                        title={getEmergencyTypeLabel(sos.emergency_type)}
+                        people={sos.people_count}
+                        meta={[formatTimeAgo(sos.created_at), getSosVerificationMeta(sos.verification_status).label]}
+                        address={parsed.address}
+                        note={parsed.cleanNote}
+                        noteLines={2}
+                        warning={sos.fake_sos_warning}
+                      />
 
                       <View style={styles.sosActionRow}>
+                        {!!sos.location_lat && !!sos.location_lng && (
+                          <TouchableOpacity
+                            style={styles.sosQuickBtn}
+                            onPress={() => navigation.navigate('MapTab', {
+                              screen: 'MissionNavScreen',
+                              params: {
+                                targetLat: parseFloat(sos.location_lat),
+                                targetLng: parseFloat(sos.location_lng),
+                                zoneName: parsed.address,
+                              },
+                            })}
+                            activeOpacity={0.8}
+                          >
+                            <MaterialCommunityIcons name="navigation-variant" size={18} color={P.slate900} />
+                            <Text style={styles.sosQuickText}>Dẫn đường</Text>
+                          </TouchableOpacity>
+                        )}
                         <TouchableOpacity
-                          style={styles.sosAcceptBtn}
-                          onPress={() => {
-                            if (sos.assigned_mission) {
-                              navigation.navigate('MissionsTab', {
-                                screen: 'ActiveMissionScreen',
-                                params: { missionId: sos.assigned_mission },
-                              });
-                            } else if (sos.zone) {
-                              navigation.navigate('MissionsTab', {
-                                screen: 'ZoneDetailScreen',
-                                params: { zoneId: sos.zone }
-                              });
-                            } else {
-                              navigation.navigate('MapTab');
-                            }
-                          }}
+                          style={[styles.sosAcceptBtn, accepting && { opacity: 0.6 }]}
+                          disabled={accepting}
+                          onPress={() => (sos.assigned_mission
+                            ? openMission({ id: sos.assigned_mission })
+                            : confirmAcceptSos(sos, parsed.address))}
                         >
                           <Text style={styles.sosAcceptText}>
-                            {sos.assigned_mission ? 'XEM NHIỆM VỤ' : 'XEM & TIẾP NHẬN'}
+                            {sos.assigned_mission ? 'Xem nhiệm vụ' : 'Tiếp nhận'}
                           </Text>
                         </TouchableOpacity>
                       </View>
                     </View>
                   );
                 })}
+                {standaloneSos.length > visibleSos.length && (
+                  <TouchableOpacity
+                    style={styles.sosMore}
+                    onPress={() => navigation.navigate('MapTab', { screen: 'RescuerMapScreen' })}
+                  >
+                    <Text style={styles.sosMoreText}>
+                      Còn {standaloneSos.length - visibleSos.length} ca khác, xem trên bản đồ
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
 
             {/* ─── 3. THỐNG KÊ & CHỈ SỐ NHANH ─── */}
             <View style={styles.statsRow}>
-              <View style={[styles.statCard, styles.statCardLeft]}>
+              <TouchableOpacity
+                style={[styles.statCard, styles.statCardLeft]}
+                onPress={() => navigation.navigate('MissionHistoryScreen')}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Xem lịch sử nhiệm vụ"
+              >
                 <View style={styles.statTopRow}>
-                  <Text style={styles.statLabel}>CA ĐÃ HOÀN THÀNH</Text>
-                  <View style={[styles.statIconPill, { backgroundColor: '#DCFCE7' }]}>
-                    <MaterialCommunityIcons name="check-decagram" size={16} color="#16A34A" />
+                  <Text style={styles.statLabel}>Ca đã hoàn thành</Text>
+                  <View style={[styles.statIconPill, { backgroundColor: P.green100 }]}>
+                    <MaterialCommunityIcons name="check-decagram" size={16} color={P.green600} />
                   </View>
                 </View>
                 <Text style={styles.statValue}>{extraStats.completed}</Text>
-                <Text style={styles.statSub}>Đã cứu nạn thành công</Text>
-              </View>
+                <Text style={[styles.statSub, { color: RCOLORS.action }]}>Xem lịch sử ›</Text>
+              </TouchableOpacity>
 
               <View style={[styles.statCard, styles.statCardRight]}>
                 <View style={styles.statTopRow}>
-                  <Text style={styles.statLabel}>QUÂN SỐ NHÓM</Text>
-                  <View style={[styles.statIconPill, { backgroundColor: '#DBEAFE' }]}>
-                    <MaterialCommunityIcons name="account-group" size={16} color="#1D4ED8" />
+                  <Text style={styles.statLabel}>Quân số nhóm</Text>
+                  <View style={[styles.statIconPill, { backgroundColor: P.blue50 }]}>
+                    <MaterialCommunityIcons name="account-group" size={16} color={P.blue700} />
                   </View>
                 </View>
                 <Text style={styles.statValue}>{extraStats.staff}</Text>
-                <Text style={styles.statSub}>Chiến sĩ trực chiến</Text>
+                <Text style={styles.statSub}>Thành viên đang trực</Text>
               </View>
             </View>
 
-            {/* ─── 4. LỐI TẮT TÁC CHIẾN ─── */}
-            <View style={styles.quickGrid}>
-              <TouchableOpacity
-                style={styles.quickTile}
-                onPress={() => navigation.navigate('MapTab')}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.quickIconWrap, { backgroundColor: '#EFF6FF' }]}>
-                  <MaterialCommunityIcons name="map-marker-radius" size={26} color="#1D4ED8" />
-                </View>
-                <Text style={styles.quickTileLabel}>Bản đồ Hiện trường</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.quickTile}
-                onPress={() => navigation.navigate('MissionsTab', { screen: 'ZoneListScreen' })}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.quickIconWrap, { backgroundColor: '#FDEAEA' }]}>
-                  <MaterialCommunityIcons name="format-list-bulleted-square" size={26} color={RCOLORS.primary} />
-                </View>
-                <Text style={styles.quickTileLabel}>Danh sách Khu vực</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.quickTile}
-                onPress={() => navigation.navigate('ResourceDeclareScreen')}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.quickIconWrap, { backgroundColor: '#ECFDF5' }]}>
-                  <MaterialCommunityIcons name="package-variant-closed" size={26} color="#059669" />
-                </View>
-                <Text style={styles.quickTileLabel}>Khai báo Nguồn lực</Text>
-              </TouchableOpacity>
-            </View>
+            {/* ─── 4. KHAI BÁO NGUỒN LỰC ─── */}
+            <TouchableOpacity
+              style={styles.resourceRow}
+              onPress={() => navigation.navigate('ResourceDeclareScreen')}
+              activeOpacity={0.8}
+            >
+              <View style={styles.resourceIcon}>
+                <MaterialCommunityIcons name="package-variant-closed" size={24} color={P.green600} />
+              </View>
+              <Text style={styles.resourceLabel}>Khai báo nguồn lực</Text>
+              <MaterialCommunityIcons name="chevron-right" size={22} color={P.slate500} />
+            </TouchableOpacity>
 
             {/* ─── 5. NÚT BÁO ĐỘNG KHẨN CẤP (FIELD PANIC BUTTON) ─── */}
-            {zones.length > 0 && (
+            {waitingHelpZone && (
               <TouchableOpacity
-                style={styles.panicButton}
-                onPress={handlePanicHelp}
+                style={styles.panicSentCard}
+                onPress={() => openMission(waitingHelpZone._mission)}
+                activeOpacity={0.85}
+              >
+                <MaterialCommunityIcons name="alert-octagon" size={24} color={RCOLORS.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.panicSentTitle}>Đã báo động, đang chờ chi viện</Text>
+                  <Text style={styles.panicSentSub}>Chạm để mở nhiệm vụ</Text>
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={22} color={RCOLORS.primary} />
+              </TouchableOpacity>
+            )}
+
+            {panicZone && (
+              <TouchableOpacity
+                style={[styles.panicButton, sendingPanic && { opacity: 0.7 }]}
+                onPress={() => handlePanicHelp(panicZone)}
+                disabled={sendingPanic}
                 activeOpacity={0.85}
               >
                 <View style={styles.panicIconBox}>
-                  <MaterialCommunityIcons name="alert-octagon" size={28} color="#FFF" />
+                  <MaterialCommunityIcons name="alert-octagon" size={28} color={P.white} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.panicTitle}>BÁO ĐỘNG CẦN CHI VIỆN KHẨN CẤP</Text>
-                  <Text style={styles.panicSub}>Phát tín hiệu nguy cấp về Ban Chỉ Huy & Đội lân cận</Text>
+                  <Text style={styles.panicTitle}>
+                    {sendingPanic ? 'Đang gửi báo động...' : 'Báo động cần chi viện khẩn cấp'}
+                  </Text>
+                  <Text style={styles.panicSub}>Gửi yêu cầu chi viện về Ban Chỉ Huy</Text>
                 </View>
-                <MaterialCommunityIcons name="chevron-right" size={24} color="rgba(255,255,255,0.7)" />
+                {sendingPanic
+                  ? <ActivityIndicator color={P.white} />
+                  : <MaterialCommunityIcons name="chevron-right" size={24} color="rgba(255,255,255,0.7)" />}
               </TouchableOpacity>
             )}
 
@@ -534,21 +589,19 @@ const DashboardScreen = ({ navigation }) => {
                   activeOpacity={0.8}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <MaterialCommunityIcons name="newspaper-variant-outline" size={20} color="#64748B" />
+                    <MaterialCommunityIcons name="newspaper-variant-outline" size={20} color={P.slate500} />
                     <Text style={styles.newsCollapseTitle}>Bản tin thiên tai tham khảo ({news.length})</Text>
                   </View>
                   <MaterialCommunityIcons
                     name={showNews ? "chevron-up" : "chevron-down"}
                     size={22}
-                    color="#64748B"
+                    color={P.slate500}
                   />
                 </TouchableOpacity>
 
                 {showNews && (
                   <View style={styles.newsList}>
-                    {news
-                      .filter(item => item.title && !item.title.includes('1112122323') && !item.title.includes('OANTOAN'))
-                      .map(item => (
+                    {news.map(item => (
                         <TouchableOpacity
                           key={item.id}
                           onPress={() => navigation.navigate('NewsDetail', { newsId: item.id })}
@@ -557,9 +610,9 @@ const DashboardScreen = ({ navigation }) => {
                         >
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                             <View style={styles.newsBadge}>
-                              <Text style={styles.newsBadgeText}>{item.source_platform || 'TIN TỨC'}</Text>
+                              <Text style={styles.newsBadgeText}>{item.source_platform || 'Tin tức'}</Text>
                             </View>
-                            <Text style={styles.newsLocationText}>📍 {item.location || 'Toàn quốc'}</Text>
+                            <Text style={styles.newsLocationText}><Ico name="map-marker-outline" /> {item.location || 'Toàn quốc'}</Text>
                           </View>
                           <Text style={styles.newsItemTitle} numberOfLines={2}>{item.title}</Text>
                         </TouchableOpacity>
@@ -572,7 +625,7 @@ const DashboardScreen = ({ navigation }) => {
             {!!error && (
               <TouchableOpacity style={styles.errorCard} onPress={fetchData}>
                 <Text style={styles.errorText}>{error}</Text>
-                <Text style={styles.retryText}>CHẠM ĐỂ THỬ LẠI</Text>
+                <Text style={styles.retryText}>Chạm để thử lại</Text>
               </TouchableOpacity>
             )}
           </>
@@ -593,7 +646,7 @@ const DashboardScreen = ({ navigation }) => {
       <PermissionPromptModal
         visible={permModal.visible}
         theme="light"
-        title="Sẵn sàng tác chiến cứu hộ"
+        title="Sẵn sàng nhận nhiệm vụ"
         subtitle="Cấp quyền Vị trí và Thông báo để nhận điều phối nhiệm vụ mới và dẫn đường GPS:"
         permissions={permModal.list}
         onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
@@ -613,7 +666,7 @@ const styles = StyleSheet.create({
 
   // Hero Active Mission
   heroMissionCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 16,
     padding: 18,
     borderLeftWidth: 5,
@@ -643,13 +696,12 @@ const styles = StyleSheet.create({
   },
   heroBadgeText: {
     color: RCOLORS.primary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
   heroTimeLabel: {
     fontSize: 12,
-    color: '#64748B',
+    color: P.slate500,
     fontWeight: '600',
   },
   heroMetaRight: {
@@ -676,7 +728,7 @@ const styles = StyleSheet.create({
   },
   heroDivider: {
     height: 1,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
     marginVertical: 4,
   },
   heroActionsRow: {
@@ -688,7 +740,7 @@ const styles = StyleSheet.create({
   heroBtnPrimary: {
     flexGrow: 1,
     flexBasis: 132,
-    backgroundColor: RCOLORS.primary,
+    backgroundColor: RCOLORS.action,
     borderRadius: 10,
     minHeight: 48,
     padding: 8,
@@ -699,17 +751,16 @@ const styles = StyleSheet.create({
   },
   heroBtnPrimaryText: {
     flexShrink: 1,
-    color: '#FFFFFF',
+    color: P.white,
     fontWeight: '700',
     fontSize: 14,
-    letterSpacing: 0.3,
   },
   heroBtnSecondary: {
     flexGrow: 1,
     flexBasis: 132,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
+    borderColor: P.blue200,
     borderRadius: 10,
     minHeight: 48,
     padding: 8,
@@ -720,18 +771,18 @@ const styles = StyleSheet.create({
   },
   heroBtnSecondaryText: {
     flexShrink: 1,
-    color: RCOLORS.primary,
+    color: RCOLORS.action,
     fontWeight: '700',
     fontSize: 14,
   },
 
   // Standby Ready Card
   standbyCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 16,
     padding: 18,
     borderLeftWidth: 5,
-    borderLeftColor: '#16A34A',
+    borderLeftColor: P.green600,
     ...RSHADOWS.card,
     gap: 8,
   },
@@ -744,13 +795,12 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#16A34A',
+    backgroundColor: P.green600,
   },
   standbyTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#16A34A',
-    letterSpacing: 0.5,
+    color: P.green600,
   },
   standbyDesc: {
     fontSize: 13,
@@ -760,7 +810,7 @@ const styles = StyleSheet.create({
 
   // Additional Missions
   additionalMissionsBox: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 14,
     padding: 14,
     gap: 8,
@@ -769,7 +819,7 @@ const styles = StyleSheet.create({
   subSectionTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#334155',
+    color: P.slate700,
     marginBottom: 4,
   },
   compactMissionRow: {
@@ -777,7 +827,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: P.slate100,
   },
   compactMissionTitle: {
     fontSize: 14,
@@ -786,7 +836,7 @@ const styles = StyleSheet.create({
   },
   compactMissionSub: {
     fontSize: 12,
-    color: '#64748B',
+    color: P.slate500,
     marginTop: 2,
   },
 
@@ -804,91 +854,47 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: RCOLORS.textPrimary,
   },
-  urgentCountBadge: {
-    backgroundColor: '#FDEAEA',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  urgentCountText: {
-    color: RCOLORS.primary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
   sosCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 12,
     padding: 14,
-    gap: 8,
-    ...RSHADOWS.card,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: P.slate200,
   },
-  sosHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  sosTypeBadge: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
-  },
-  sosTypeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#D97706',
-  },
-  sosVerificationRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 8,
-  },
-  sosVerificationBadge: {
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  sosZoneText: {
-    flexShrink: 1,
-    color: RCOLORS.textSecondary,
-    fontSize: 12,
-  },
-  sosPeopleText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  sosTimeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#94A3B8',
-  },
-  sosNotePreview: {
-    fontSize: 12,
-    fontStyle: 'italic',
-    color: '#64748B',
-  },
-  sosAddress: {
-    fontSize: 13,
-    color: '#334155',
-    lineHeight: 18,
-  },
+  sosCount: { fontSize: 13, color: P.slate500 },
+  sosMore: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  sosMoreText: { fontSize: 13, fontWeight: '600', color: RCOLORS.action },
   sosActionRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 4,
   },
+  sosQuickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: P.slate300,
+    backgroundColor: P.white,
+  },
+  sosQuickText: { fontSize: 13, fontWeight: '700', color: P.slate900 },
   sosAcceptBtn: {
-    backgroundColor: '#0F172A',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    flexGrow: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: RCOLORS.action,
+    paddingHorizontal: 12,
     borderRadius: 8,
   },
   sosAcceptText: {
-    color: '#FFF',
+    color: P.white,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -900,12 +906,12 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 14,
     padding: 16,
     gap: 4,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   statTopRow: {
     flexDirection: 'row',
@@ -922,17 +928,16 @@ const styles = StyleSheet.create({
   },
   statCardLeft: {
     borderTopWidth: 3,
-    borderTopColor: RCOLORS.primary,
+    borderTopColor: RCOLORS.statusGreen,
   },
   statCardRight: {
     borderTopWidth: 3,
-    borderTopColor: '#1D4ED8',
+    borderTopColor: P.blue700,
   },
   statLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#64748B',
-    letterSpacing: 0.5,
+    color: P.slate500,
   },
   statValue: {
     fontSize: 28,
@@ -940,39 +945,29 @@ const styles = StyleSheet.create({
     color: RCOLORS.textPrimary,
   },
   statSub: {
-    fontSize: 11,
-    color: '#16A34A',
+    fontSize: 12,
+    color: P.green600,
     fontWeight: '600',
   },
 
-  // Quick Grid
-  quickGrid: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  quickTile: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
+  resourceRow: {
+    backgroundColor: P.white,
     borderRadius: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 8,
+    padding: 12,
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 12,
     ...RSHADOWS.card,
   },
-  quickIconWrap: {
+  resourceIcon: {
     width: 44,
     height: 44,
     borderRadius: 12,
+    backgroundColor: P.green50,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  quickTileLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: RCOLORS.textPrimary,
-    textAlign: 'center',
-  },
+  resourceLabel: { flex: 1, fontSize: 14, fontWeight: '700', color: RCOLORS.textPrimary },
 
   // Panic Button
   panicButton: {
@@ -982,12 +977,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    shadowColor: RCOLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 6,
+    shadowColor: P.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 3,
   },
+  panicSentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: P.red300,
+    backgroundColor: P.red50,
+  },
+  panicSentTitle: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.primary },
+  panicSentSub: { fontSize: RFONTS.xs, color: P.red900, marginTop: 2 },
   panicIconBox: {
     width: 44,
     height: 44,
@@ -999,18 +1006,17 @@ const styles = StyleSheet.create({
   panicTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.3,
+    color: P.white,
   },
   panicSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: 'rgba(255,255,255,0.85)',
     marginTop: 2,
   },
 
   // Collapsible News
   newsCollapseBox: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 14,
     padding: 14,
     ...RSHADOWS.card,
@@ -1023,34 +1029,34 @@ const styles = StyleSheet.create({
   newsCollapseTitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#64748B',
+    color: P.slate500,
   },
   newsList: {
     marginTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: P.slate100,
     paddingTop: 8,
     gap: 8,
   },
   newsItem: {
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: P.slate100,
   },
   newsBadge: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 4,
   },
   newsBadgeText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#1D4ED8',
+    color: P.blue700,
   },
   newsLocationText: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: P.slate500,
   },
   newsItemTitle: {
     fontSize: 13,
@@ -1059,35 +1065,35 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   newsItemMeta: {
-    fontSize: 11,
-    color: '#94A3B8',
+    fontSize: 12,
+    color: P.slate400,
     marginTop: 2,
   },
 
   errorCard: {
-    backgroundColor: '#FFF3F3',
+    backgroundColor: P.red50,
     borderRadius: 10,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#FFCDD2',
+    borderColor: P.red200,
   },
   errorText: { color: RCOLORS.primary, fontSize: 13 },
-  retryText: { color: RCOLORS.primary, fontSize: 11, fontWeight: '800', marginTop: 4 },
+  retryText: { color: RCOLORS.action, fontSize: 12, fontWeight: '800', marginTop: 4 },
 
   bleTacticalCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderRadius: 14,
     padding: 14,
     borderWidth: 1.5,
-    borderColor: '#0284C7',
+    borderColor: P.blue700,
     marginVertical: 4,
-    shadowColor: '#0284C7',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
+    shadowColor: P.black,
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 3,
   },
   bleTacticalIconWrap: {
     width: 44,
@@ -1102,23 +1108,22 @@ const styles = StyleSheet.create({
   bleTacticalTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFF',
-    letterSpacing: 0.5,
+    color: P.white,
   },
   bleLiveBadge: {
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 4,
   },
   bleLiveText: {
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '900',
-    color: '#FFF',
+    color: P.white,
   },
   bleTacticalSub: {
-    fontSize: 11,
-    color: '#94A3B8',
+    fontSize: 12,
+    color: P.slate400,
     marginTop: 3,
     lineHeight: 15,
   },

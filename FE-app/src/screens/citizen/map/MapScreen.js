@@ -25,6 +25,7 @@ import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import MapView, { Marker, PROVIDER_GOOGLE, Circle, Callout, Polyline } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 import { useAuth } from '../../../context/AuthContext';
+import useUserLocation from '../../../hooks/useUserLocation';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import CustomModal from '../../../components/common/CustomModal';
@@ -32,8 +33,11 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOWS } from '../../../constants/citi
 import API from '../../../services/api';
 import { layoutPoints, zoomFromRegion } from '../../../utils/mapLayout';
 import { getReportRoad, isMapPointValid, reportToPoint, teamToPoint, zoneToPoint } from '../../../utils/mapPoints';
-import { ACTIVE_MISSION_STATUSES, getHazardIcon, getSeverity, TEAM, ZONE } from '../../../constants/symbols';
+import { ACTIVE_MISSION_STATUSES, getHazardIcon, getSeverity } from '../../../constants/symbols';
 import { MapClusters, MapLegendRows, RoundPin, TeamPin, ZoneArea, ZonePin } from '../../../components/common/MapSymbols';
+import Ico from '../../../components/common/Ico';
+import { TEAM_ICON_NAME, ZONE_ICON_NAME } from '../../../constants/icons';
+import { P } from '../../../constants/palette';
 
 
 // ─── Mission statuses tính là "có đội" ───────────────────────────────────────
@@ -87,23 +91,60 @@ const BlinkingDot = ({ color }) => {
 
   return (
     <Animated.View style={{ opacity: anim }}>
-      <View style={[styles.markerDot, { backgroundColor: color, borderColor: '#FFF' }]} />
+      <View style={[styles.markerDot, { backgroundColor: color, borderColor: P.white }]} />
     </Animated.View>
   );
 };
 
 const INITIAL_DELTA = 0.05;
+// Dùng khi chưa biết vị trí người dùng (trung tâm Đà Nẵng, giống các màn hình khác)
+const DEFAULT_CENTER = { latitude: 16.0544, longitude: 108.2022 };
+
+const LOCATION_HINT = {
+  checking: 'Đang xác định vị trí...',
+  searching: 'Đang xác định vị trí...',
+  ready: 'Vị trí hiện tại của bạn',
+  denied: 'Chưa bật vị trí · Chạm để bật',
+  unavailable: 'Không lấy được vị trí · Chạm để thử lại',
+};
+
+const OPEN_SOS_STATUSES = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'];
+
+/** SOS đang mở của chính người dùng, ưu tiên yêu cầu đã có đội nhận. */
+const pickMyRescue = (sosRows, missions) => {
+  const open = sosRows.filter(sos =>
+    OPEN_SOS_STATUSES.includes(sos.status) && sos.verification_status !== 'INCORRECT');
+  const sos = open.find(row => row.assigned_mission) || open[0];
+  if (!sos) return null;
+  return { sos, mission: missions.find(m => m.id === sos.assigned_mission) || null };
+};
+
+/** Câu mô tả theo đúng trạng thái thật của đội, không nói "đang đến" khi đội chưa đi. */
+const getMyRescueText = ({ sos, mission }) => {
+  if (!sos.assigned_mission) {
+    return { title: 'Yêu cầu SOS đang chờ phân đội', desc: 'Chưa có đội nhận. Chạm để theo dõi hoặc bổ sung thông tin.' };
+  }
+  const team = mission?.rescuer_unit || mission?.rescuer_name || sos.assigned_rescuer_name || 'Đội cứu hộ';
+  switch (mission?.status || sos.assigned_mission_status) {
+    case 'PENDING_ACCEPTANCE': return { title: `Đang chờ ${team} xác nhận` };
+    case 'ON_MY_WAY':          return { title: `${team} đang đến` };
+    case 'ACTIVE':             return { title: `${team} đã tới hiện trường` };
+    case 'NEEDS_HELP':         return { title: `${team} đang chờ thêm chi viện` };
+    default:                   return { title: `${team} đã nhận yêu cầu của bạn` };
+  }
+};
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 const MapScreen = ({ navigation, route }) => {
   const { userInfo, userToken } = useAuth();
-  const [location, setLocation]               = useState(null);
-  const [addressName, setAddressName]         = useState('Đang xác định vị trí...');
+  const { location, status: locationStatus, enable: enableLocation } = useUserLocation();
+  const [addressName, setAddressName]         = useState('');
   const [zonesList, setZonesList]             = useState([]);
   const [alertsList, setAlertsList]           = useState([]);
   const [fieldReportsList, setFieldReportsList] = useState([]);
   const [activeMissionZoneIds, setActiveMissionZoneIds] = useState(new Set());
   const [activeMissionsList, setActiveMissionsList] = useState([]);
+  const [myRescue, setMyRescue]               = useState(null);
   const [rescuersList, setRescuersList]       = useState([]);
   const [loadingData, setLoadingData]         = useState(false);
   const [showTeamModal, setShowTeamModal]     = useState(false);
@@ -185,58 +226,38 @@ const MapScreen = ({ navigation, route }) => {
   const [mapZoom, setMapZoom]                 = useState(() => zoomFromRegion(INITIAL_DELTA, screenWidth));
   const [isBottomCollapsed, setIsBottomCollapsed] = useState(false);
 
-  // ─── Lấy GPS (Tức thì qua cache + cập nhật ngầm độ chính xác cao) ────────
+  // ─── Có vị trí mới: đưa bản đồ về đó và tra tên địa điểm ─────────────────
   useEffect(() => {
-    (async () => {
-      let { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') return;
-
-      // 1. Tức thì: Lấy ngay tọa độ lưu gần nhất từ cache máy (0.05s) để hiện map lập tức
-      const lastLoc = await Location.getLastKnownPositionAsync();
-      if (lastLoc) {
-        setLocation(lastLoc.coords);
-      }
-
-      // 2. Chạy ngầm: Lấy tọa độ GPS tươi mới và Geocode không làm treo giao diện
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
-        .then(async (loc) => {
-          if (loc) {
-            setLocation(loc.coords);
-            mapRef.current?.animateToRegion({
-              latitude: loc.coords.latitude,
-              longitude: loc.coords.longitude,
-              latitudeDelta: INITIAL_DELTA,
-              longitudeDelta: INITIAL_DELTA,
-            }, 500);
-            try {
-              let reverse = await Location.reverseGeocodeAsync({
-                latitude: loc.coords.latitude,
-                longitude: loc.coords.longitude,
-              });
-              if (reverse && reverse.length > 0) {
-                const r = reverse[0];
-                const streetPart = [r.streetNumber, r.street || r.subregion].filter(Boolean).join(' ').trim();
-                const areaPart = [r.district, r.city].filter(Boolean).join(', ').trim();
-                const formatted = [streetPart, areaPart].filter(Boolean).join(', ');
-                if (formatted) setAddressName(formatted);
-              }
-            } catch (err) {}
-          }
-        })
-        .catch(() => {});
-    })();
-  }, []);
+    if (!location) return undefined;
+    let cancelled = false;
+    mapRef.current?.animateToRegion({
+      ...location,
+      latitudeDelta: INITIAL_DELTA,
+      longitudeDelta: INITIAL_DELTA,
+    }, 500);
+    Location.reverseGeocodeAsync(location)
+      .then((reverse) => {
+        const r = reverse?.[0];
+        if (!r || cancelled) return;
+        const streetPart = [r.streetNumber, r.street || r.subregion].filter(Boolean).join(' ').trim();
+        const areaPart = [r.district, r.city].filter(Boolean).join(', ').trim();
+        setAddressName([streetPart, areaPart].filter(Boolean).join(', '));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [location]);
 
   // ─── Fetch Data ─────────────────────────────────────────────────────────────
   const fetchMapData = useCallback(async () => {
     try {
       setLoadingData(true);
-      const [zonesRes, missionsRes, alertsRes, rescuersRes, fieldReportsRes] = await Promise.all([
+      const [zonesRes, missionsRes, alertsRes, rescuersRes, fieldReportsRes, mySosRes] = await Promise.all([
         API.zones.getAll(),
         API.missions.getAll(),
         API.alerts.getAll({ is_active: 'true', tab: 'all' }),
         API.rescuers.getAll(),
         API.fieldReports.getAll({ active_only: 'true' }).catch(() => ({ results: [] })),
+        userInfo?.id ? API.sos.getAll({ citizen: userInfo.id }).catch(() => null) : { results: [] },
       ]);
 
       // Zones list
@@ -260,6 +281,11 @@ const MapScreen = ({ navigation, route }) => {
       const activeMissions = rawMissions.filter(m => ACTIVE_MISSION_STATUSES.includes(m.status) && m.zone);
       setActiveMissionsList(activeMissions);
       setActiveMissionZoneIds(new Set(activeMissions.map(m => m.zone)));
+
+      // Chỉ nói về đội cứu hộ của chính người dùng. Tải lỗi thì giữ nguyên thông tin đang có.
+      if (mySosRes) {
+        setMyRescue(pickMyRescue(Array.isArray(mySosRes) ? mySosRes : mySosRes.results || [], rawMissions));
+      }
 
       // Alerts list
       const rawAlerts = Array.isArray(alertsRes)
@@ -293,7 +319,7 @@ const MapScreen = ({ navigation, route }) => {
     } finally {
       setLoadingData(false);
     }
-  }, []);
+  }, [userInfo?.id]);
 
   useEffect(() => {
     fetchMapData();
@@ -307,7 +333,8 @@ const MapScreen = ({ navigation, route }) => {
 
   const mapRef = useRef(null);
 
-  const activeRescueMission = activeMissionsList[0] || null;
+  const myMission = myRescue?.mission || null;
+  const myRescueText = myRescue ? getMyRescueText(myRescue) : null;
 
   const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'NO_TEAM' | 'HAS_TEAM' | 'ALERTS'
 
@@ -340,56 +367,55 @@ const MapScreen = ({ navigation, route }) => {
             style={[styles.filterChip, filterType === 'ALL' && styles.filterChipActive]}
             onPress={() => setFilterType('ALL')}
           >
-            <Text style={[styles.filterText, filterType === 'ALL' && styles.filterTextActive]}>🌐 Tất cả ({zonesList.length})</Text>
+            <Text style={[styles.filterText, filterType === 'ALL' && styles.filterTextActive]}><Ico name="earth" /> Tất cả ({zonesList.length})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.filterChip, filterType === 'NO_TEAM' && styles.filterChipActiveRed]}
             onPress={() => setFilterType('NO_TEAM')}
           >
-            <Text style={[styles.filterText, filterType === 'NO_TEAM' && styles.filterTextActiveRed]}>{ZONE.icon} Chưa có đội ({zonesList.length - zonesWithTeamCount})</Text>
+            <Text style={[styles.filterText, filterType === 'NO_TEAM' && styles.filterTextActiveRed]}><Ico name={ZONE_ICON_NAME} /> Chưa có đội ({zonesList.length - zonesWithTeamCount})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.filterChip, filterType === 'HAS_TEAM' && styles.filterChipActiveYellow]}
             onPress={() => setFilterType('HAS_TEAM')}
           >
-            <Text style={[styles.filterText, filterType === 'HAS_TEAM' && styles.filterTextActiveYellow]}>{TEAM.icon} Đã có đội ({zonesWithTeamCount})</Text>
+            <Text style={[styles.filterText, filterType === 'HAS_TEAM' && styles.filterTextActiveYellow]}><Ico name={TEAM_ICON_NAME} /> Đã có đội ({zonesWithTeamCount})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.filterChip, filterType === 'ALERTS' && styles.filterChipActiveBlue]}
             onPress={() => setFilterType('ALERTS')}
           >
-            <Text style={[styles.filterText, filterType === 'ALERTS' && styles.filterTextActiveBlue]}>⚠️ Vùng nguy hiểm ({alertsList.length + fieldReportsList.length})</Text>
+            <Text style={[styles.filterText, filterType === 'ALERTS' && styles.filterTextActiveBlue]}><Ico name="alert-outline" /> Vùng nguy hiểm ({alertsList.length + fieldReportsList.length})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.filterChip, { backgroundColor: '#EA580C', borderColor: '#EA580C' }]}
+            style={[styles.filterChip, { backgroundColor: P.orange600, borderColor: P.orange600 }]}
             onPress={() => navigation.navigate('FieldReportScreen')}
           >
-            <Text style={[styles.filterText, { color: '#FFF', fontWeight: '800' }]}>
-              📢 Báo đường ngập / sự cố
+            <Text style={[styles.filterText, { color: P.white, fontWeight: '800' }]}>
+              <Ico name="bullhorn-outline" /> Báo đường ngập / sự cố
             </Text>
           </TouchableOpacity>
         </ScrollView>
       </View>
 
       <View style={styles.mapContainer}>
-        {location ? (
+        {locationStatus !== 'checking' ? (
           <MapView
             ref={mapRef}
             provider={PROVIDER_GOOGLE}
             style={styles.map}
             mapType={mapType}
             initialRegion={{
-              latitude:      location.latitude,
-              longitude:     location.longitude,
+              ...(location || DEFAULT_CENTER),
               latitudeDelta:  INITIAL_DELTA,
               longitudeDelta: INITIAL_DELTA,
             }}
             onRegionChangeComplete={(reg) => setMapZoom(zoomFromRegion(reg.longitudeDelta, screenWidth))}
-            showsUserLocation={true}
+            showsUserLocation={Boolean(location)}
             showsMyLocationButton={false}
             zoomEnabled={true}
             scrollEnabled={true}
@@ -421,7 +447,7 @@ const MapScreen = ({ navigation, route }) => {
               const isCleared = rep.status === 'CLEARED';
               const isVer = rep.status === 'VERIFIED' || rep.is_verified;
               const isReceding = rep.status === 'RECEDING';
-              const strokeCol = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
+              const strokeCol = isCleared ? P.green600 : isReceding ? P.amber600 : isVer ? P.red600 : P.orange600;
               const roadCoords = getReportRoad(rep);
               const hasSegment = roadCoords.length >= 2;
               const markerPt = hasSegment
@@ -438,7 +464,7 @@ const MapScreen = ({ navigation, route }) => {
                     <>
                       <Polyline
                         coordinates={roadCoords}
-                        strokeColor="#FFFFFF"
+                        strokeColor={P.white}
                         strokeWidth={9}
                       />
                       <Polyline
@@ -464,7 +490,7 @@ const MapScreen = ({ navigation, route }) => {
                           color={strokeCol}
                           icon={getHazardIcon(rep.hazard_type)}
                           size={26}
-                          borderColor={isReceding ? '#FEF08A' : '#FFFFFF'}
+                          borderColor={isReceding ? P.amber200 : P.white}
                         />
                       </View>
                       <View collapsable={false} style={styles.voteCountBadge}>
@@ -504,18 +530,18 @@ const MapScreen = ({ navigation, route }) => {
 
                     <Callout tooltip>
                       <View style={styles.calloutBox}>
-                        <Text style={styles.calloutTitle}>{ZONE.icon} {zone.name}</Text>
+                        <Text style={styles.calloutTitle}>{zone.name}</Text>
                         <Text style={[styles.calloutStatus, { color: severity.color }]}>
                           {severity.label} · {hasTeam ? 'Đã có đội' : 'Chưa có đội'}
                         </Text>
                         {zone.incident_type ? (
-                          <Text style={styles.calloutMeta}>⚠️ {zone.incident_type}</Text>
+                          <Text style={styles.calloutMeta}><Ico name="alert-outline" /> {zone.incident_type}</Text>
                         ) : null}
                         {zone.people_affected > 0 && (
-                          <Text style={styles.calloutMeta}>👥 {zone.people_affected} người ảnh hưởng</Text>
+                          <Text style={styles.calloutMeta}><Ico name="account-group-outline" /> {zone.people_affected} người ảnh hưởng</Text>
                         )}
                         {zone.rescuers_needed > 0 && (
-                          <Text style={styles.calloutMeta}>🦺 Cần {zone.rescuers_needed} lực lượng cứu hộ</Text>
+                          <Text style={styles.calloutMeta}><Ico name="account-hard-hat" /> Cần {zone.rescuers_needed} lực lượng cứu hộ</Text>
                         )}
                         {zone.description ? (
                           <Text style={styles.calloutNote} numberOfLines={2}>{zone.description}</Text>
@@ -545,18 +571,18 @@ const MapScreen = ({ navigation, route }) => {
 
                   <Callout tooltip>
                     <View style={styles.calloutBox}>
-                      <Text style={styles.calloutTitle}>ĐỘI CỨU HỘ ĐANG SẴN SÀNG</Text>
-                      <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#111' }}>
+                      <Text style={styles.calloutTitle}>Đội cứu hộ đang sẵn sàng</Text>
+                      <Text style={{ fontSize: 13, fontWeight: 'bold', color: P.slate900 }}>
                         {unitName}
                       </Text>
-                      <Text style={{ fontSize: 11, color: '#444', marginTop: 4 }}>
+                      <Text style={{ fontSize: 12, color: P.slate600, marginTop: 4 }}>
                         Trưởng nhóm: {rescuer.full_name}
                       </Text>
-                      <Text style={{ fontSize: 11, color: '#444' }}>
+                      <Text style={{ fontSize: 12, color: P.slate600 }}>
                         SĐT: {rescuer.phone}
                       </Text>
-                      <Text style={{ fontSize: 11, color: '#43A047', marginTop: 4, fontWeight: 'bold' }}>
-                        ● ĐANG HOẠT ĐỘNG
+                      <Text style={{ fontSize: 12, color: P.green600, marginTop: 4, fontWeight: 'bold' }}>
+                        Đang hoạt động
                       </Text>
                     </View>
                   </Callout>
@@ -567,26 +593,33 @@ const MapScreen = ({ navigation, route }) => {
           </MapView>
         ) : (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={COLORS.primary} />
+            <ActivityIndicator size="large" color={COLORS.action} />
             <Text style={styles.loadingText}>Đang tải dữ liệu vị trí bản đồ...</Text>
           </View>
         )}
 
         {/* ── Area Info Header Overlay ────────────────────────────────────── */}
-        <View style={styles.topInfoBar}>
-          <Ionicons name="location" size={16} color={COLORS.primary} />
+        <TouchableOpacity
+          style={styles.topInfoBar}
+          onPress={enableLocation}
+          disabled={!['denied', 'unavailable'].includes(locationStatus)}
+          activeOpacity={0.8}
+        >
+          <Ionicons name={location ? 'location' : 'location-outline'} size={16} color={COLORS.action} />
           <Text style={styles.areaNameText} numberOfLines={1}>
-            {addressName}
+            {addressName || LOCATION_HINT[locationStatus]}
           </Text>
-          {loadingData && <ActivityIndicator size="small" color={COLORS.primary} style={{ marginLeft: 6 }} />}
-        </View>
+          {loadingData && <ActivityIndicator size="small" color={COLORS.action} style={{ marginLeft: 6 }} />}
+        </TouchableOpacity>
 
         {/* ── Cụm Nút Điều Khiển Phải ────────────────────────────────────── */}
         <View style={styles.rightControlGroup}>
           <TouchableOpacity
             style={styles.controlFab}
             onPress={() => {
-              if (location && mapRef.current) {
+              if (!location) {
+                enableLocation();
+              } else if (mapRef.current) {
                 mapRef.current.animateToRegion({
                   latitude: location.latitude,
                   longitude: location.longitude,
@@ -598,7 +631,7 @@ const MapScreen = ({ navigation, route }) => {
             activeOpacity={0.8}
             accessibilityLabel="Định vị vị trí của tôi"
           >
-            <Ionicons name="locate" size={19} color="#1E293B" />
+            <Ionicons name="locate" size={19} color={P.slate800} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -607,7 +640,7 @@ const MapScreen = ({ navigation, route }) => {
             activeOpacity={0.8}
             accessibilityLabel="Đổi kiểu bản đồ"
           >
-            <Ionicons name="layers-outline" size={19} color={mapType === 'satellite' ? '#FFF' : '#1E293B'} />
+            <Ionicons name="layers-outline" size={19} color={mapType === 'satellite' ? P.white : P.slate800} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -616,7 +649,7 @@ const MapScreen = ({ navigation, route }) => {
             activeOpacity={0.8}
             accessibilityLabel="Bật tắt chú giải bản đồ"
           >
-            <Ionicons name="information-circle-outline" size={20} color={showLegend ? '#FFF' : '#1E293B'} />
+            <Ionicons name="information-circle-outline" size={20} color={showLegend ? P.white : P.slate800} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -626,7 +659,7 @@ const MapScreen = ({ navigation, route }) => {
             activeOpacity={0.8}
             accessibilityLabel="Làm mới dữ liệu bản đồ"
           >
-            <Ionicons name="refresh" size={19} color="#1E293B" />
+            <Ionicons name="refresh" size={19} color={P.slate800} />
           </TouchableOpacity>
         </View>
 
@@ -634,105 +667,86 @@ const MapScreen = ({ navigation, route }) => {
         {showLegend && (
           <View style={styles.legendPanel}>
             <View style={styles.legendHeader}>
-              <Text style={styles.legendTitle}>CHÚ GIẢI BẢN ĐỒ</Text>
+              <Text style={styles.legendTitle}>Chú giải bản đồ</Text>
               <TouchableOpacity onPress={() => setShowLegend(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Ionicons name="close" size={16} color="#64748B" />
+                <Ionicons name="close" size={16} color={P.slate500} />
               </TouchableOpacity>
             </View>
             <MapLegendRows showAlerts />
           </View>
         )}
 
-        {/* ── Thẻ Trạng Thái Cứu Hộ Phía Dưới ────────────────────────────── */}
-        <View style={styles.rescueAlertContainer}>
-          {isBottomCollapsed ? (
-            <TouchableOpacity
-              style={styles.collapsedAlertBar}
-              onPress={() => setIsBottomCollapsed(false)}
-              activeOpacity={0.85}
-            >
-              <View style={styles.collapsedLeftRow}>
-                <Text style={{ fontSize: 16 }}>{activeRescueMission ? TEAM.icon : '⏳'}</Text>
-                <Text style={styles.collapsedAlertText} numberOfLines={1}>
-                  {activeRescueMission
-                    ? `${activeRescueMission.rescuer_unit || activeRescueMission.rescuer_name || 'Đội cứu hộ'} đang đến`
-                    : 'Đang điều phối đội cứu hộ gần nhất'}
-                </Text>
-              </View>
-              <Ionicons name="chevron-up" size={18} color="#475569" />
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.bottomSheetCard}>
+        {/* ── Thẻ đội cứu hộ: chỉ hiện khi người dùng có yêu cầu SOS đang mở ── */}
+        {myRescue && (
+          <View style={styles.rescueAlertContainer}>
+            {isBottomCollapsed ? (
               <TouchableOpacity
-                style={styles.grabberTouch}
-                onPress={() => setIsBottomCollapsed(true)}
-                activeOpacity={0.7}
-                accessibilityLabel="Thu gọn thẻ thông tin"
+                style={styles.collapsedAlertBar}
+                onPress={() => setIsBottomCollapsed(false)}
+                activeOpacity={0.85}
               >
-                <View style={styles.grabberBar} />
+                <View style={styles.collapsedLeftRow}>
+                  <Ico name={myRescue.sos.assigned_mission ? TEAM_ICON_NAME : 'clock-outline'} size={18} color={P.blue700} />
+                  <Text style={styles.collapsedAlertText} numberOfLines={1}>{myRescueText.title}</Text>
+                </View>
+                <Ionicons name="chevron-up" size={18} color={P.slate600} />
               </TouchableOpacity>
+            ) : (
+              <View style={styles.bottomSheetCard}>
+                <TouchableOpacity
+                  style={styles.grabberTouch}
+                  onPress={() => setIsBottomCollapsed(true)}
+                  activeOpacity={0.7}
+                  accessibilityLabel="Thu gọn thẻ thông tin"
+                >
+                  <View style={styles.grabberBar} />
+                </TouchableOpacity>
 
-              {activeRescueMission ? (() => {
-                const distLabel = formatDistanceLabel(
-                  location?.latitude,
-                  location?.longitude,
-                  activeRescueMission.rescuer_lat,
-                  activeRescueMission.rescuer_lng
-                );
-                const zoneLabel = formatZoneDisplayName(activeRescueMission.zone_name);
-                return (
-                  <TouchableOpacity
-                    style={styles.rescueAlertRow}
-                    onPress={() => {
-                      const zone = zonesList.find(z => z.id === activeRescueMission.zone);
-                      const lat = activeRescueMission.rescuer_lat || (zone ? parseFloat(zone.location_lat) : null);
-                      const lng = activeRescueMission.rescuer_lng || (zone ? parseFloat(zone.location_lng) : null);
-                      if (lat && lng && mapRef.current) {
-                        mapRef.current.animateToRegion({
-                          latitude: lat,
-                          longitude: lng,
-                          latitudeDelta: 0.012,
-                          longitudeDelta: 0.012,
-                        }, 900);
-                      }
-                      setSelectedMission(activeRescueMission);
-                      setShowTeamModal(true);
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <View style={styles.rescueIconBadge}>
-                      <Text style={{ fontSize: 22 }}>{TEAM.icon}</Text>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.rescueAlertTitle}>
-                        {activeRescueMission.rescuer_unit || activeRescueMission.rescuer_name || 'Đội cứu hộ'} đang đến
-                      </Text>
-                      <Text style={styles.rescueAlertDesc} numberOfLines={1}>
-                        {[zoneLabel, distLabel].filter(Boolean).join(' · ')}
-                      </Text>
-                    </View>
-                    <View style={styles.detailPill}>
-                      <Text style={styles.detailPillText}>Chi tiết</Text>
-                      <Ionicons name="chevron-forward" size={14} color="#15803D" />
-                    </View>
-                  </TouchableOpacity>
-                );
-              })() : (
-                <View style={styles.rescueAlertRow}>
-                  <View style={[styles.rescueIconBadge, { backgroundColor: '#F1F5F9' }]}>
-                    <Text style={{ fontSize: 20 }}>⏳</Text>
+                <TouchableOpacity
+                  style={styles.rescueAlertRow}
+                  onPress={() => {
+                    if (!myMission) {
+                      navigation.navigate('SOSTrackingScreen', { sosId: myRescue.sos.id });
+                      return;
+                    }
+                    const lat = Number(myMission.rescuer_lat || myRescue.sos.location_lat);
+                    const lng = Number(myMission.rescuer_lng || myRescue.sos.location_lng);
+                    if (lat && lng && mapRef.current) {
+                      mapRef.current.animateToRegion({
+                        latitude: lat,
+                        longitude: lng,
+                        latitudeDelta: 0.012,
+                        longitudeDelta: 0.012,
+                      }, 900);
+                    }
+                    setSelectedMission(myMission);
+                    setShowTeamModal(true);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <View style={[styles.rescueIconBadge, !myRescue.sos.assigned_mission && { backgroundColor: P.slate100 }]}>
+                    <Ico name={myRescue.sos.assigned_mission ? TEAM_ICON_NAME : 'clock-outline'} size={24} color={P.blue700} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.rescueAlertTitle, { color: '#334155' }]}>Đang tìm đội cứu hộ phù hợp</Text>
-                    <Text style={styles.rescueAlertDesc} numberOfLines={1}>
-                      Hệ thống đang điều phối lực lượng gần khu vực của bạn.
+                    <Text style={[styles.rescueAlertTitle, !myRescue.sos.assigned_mission && { color: P.slate700 }]}>
+                      {myRescueText.title}
+                    </Text>
+                    <Text style={styles.rescueAlertDesc} numberOfLines={2}>
+                      {myRescueText.desc || [
+                        myMission?.zone_name && formatZoneDisplayName(myMission.zone_name),
+                        formatDistanceLabel(location?.latitude, location?.longitude, myMission?.rescuer_lat, myMission?.rescuer_lng),
+                      ].filter(Boolean).join(' · ') || 'Chạm để xem chi tiết'}
                     </Text>
                   </View>
-                </View>
-              )}
-            </View>
-          )}
-        </View>
+                  <View style={styles.detailPill}>
+                    <Text style={styles.detailPillText}>Chi tiết</Text>
+                    <Ionicons name="chevron-forward" size={14} color={P.green700} />
+                  </View>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
 
         {/* ── Modal chi tiết Đội cứu hộ ────────────────────────────────────── */}
         <Modal
@@ -758,7 +772,7 @@ const MapScreen = ({ navigation, route }) => {
                   style={styles.modalCloseBtn}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
-                  <Ionicons name="close" size={18} color="#64748B" />
+                  <Ionicons name="close" size={18} color={P.slate500} />
                 </TouchableOpacity>
               </View>
 
@@ -776,40 +790,42 @@ const MapScreen = ({ navigation, route }) => {
                   <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
                     <View style={styles.modalStatusRow}>
                       <View style={[styles.modalStatusBadge,
-                        { backgroundColor: m.status === 'ACTIVE' ? '#DCFCE7' : '#FEF3C7' }]}>
+                        { backgroundColor: m.status === 'ACTIVE' ? P.green100 : P.amber100 }]}>
                         <View style={[styles.modalStatusDot,
-                          { backgroundColor: m.status === 'ACTIVE' ? '#16A34A' : '#D97706' }]} />
+                          { backgroundColor: m.status === 'ACTIVE' ? P.green600 : P.amber600 }]} />
                         <Text style={[styles.modalStatusText,
-                          { color: m.status === 'ACTIVE' ? '#15803D' : '#B45309' }]}>
+                          { color: m.status === 'ACTIVE' ? P.green700 : P.amber700 }]}>
                           {m.status === 'ACTIVE' ? 'Đang hoạt động'
                             : m.status === 'ON_MY_WAY' ? 'Đang trên đường'
                             : m.status === 'NEEDS_HELP' ? 'Cần hỗ trợ'
-                            : m.status}
+                            : m.status === 'PENDING_ACCEPTANCE' ? 'Chờ đội xác nhận'
+                            : m.status === 'ACCEPTED' ? 'Đã nhận nhiệm vụ'
+                            : 'Đang xử lý'}
                         </Text>
                       </View>
                       {m.rescuer_on_duty && (
                         <View style={styles.onDutyBadge}>
-                          <Text style={styles.onDutyText}>● Trực chiến</Text>
+                          <Text style={styles.onDutyText}>Đang trực</Text>
                         </View>
                       )}
                     </View>
 
                     <View style={styles.modalCard}>
-                      <InfoRow icon="🏢" label="Đơn vị / Tổ chức"
+                      <InfoRow icon="office-building-outline" label="Đơn vị / Tổ chức"
                         value={m.rescuer_unit || 'Đội Cứu hộ'} />
-                      <InfoRow icon="👤" label="Chỉ huy đội"
+                      <InfoRow icon="account-outline" label="Chỉ huy đội"
                         value={leaderLabel} />
-                      <InfoRow icon="📞" label="Liên hệ khẩn cấp"
+                      <InfoRow icon="phone" label="Liên hệ khẩn cấp"
                         value={m.rescuer_phone || 'Chưa có số'}
                         onPress={m.rescuer_phone ? () => Linking.openURL(`tel:${m.rescuer_phone}`) : undefined}
                         actionLabel={m.rescuer_phone ? 'Gọi ngay' : undefined}
                       />
-                      <InfoRow icon="⚕️" label="Chuyên môn"
+                      <InfoRow icon="medical-bag" label="Chuyên môn"
                         value={m.rescuer_specialty || 'Tìm kiếm & Cứu nạn'} />
-                      <InfoRow icon="📍" label="Khu vực nhiệm vụ"
-                        value={formatZoneDisplayName(m.zone_name)} />
-                      <InfoRow icon="👥" label="Lực lượng trong vùng"
-                        value={`${zoneMissions.length} nhiệm vụ đang hoạt động`}
+                      <InfoRow icon="map-marker-outline" label="Khu vực nhiệm vụ"
+                        value={m.zone_name ? formatZoneDisplayName(m.zone_name) : 'Điểm SOS của bạn'} />
+                      <InfoRow icon="account-group-outline" label="Lực lượng trong vùng"
+                        value={m.zone ? `${zoneMissions.length} nhiệm vụ đang hoạt động` : '1 đội phụ trách'}
                         isLast
                       />
                     </View>
@@ -817,7 +833,7 @@ const MapScreen = ({ navigation, route }) => {
                     {m.rescuer_lat ? (
                       <View style={styles.gpsCard}>
                         <View style={styles.gpsHeaderRow}>
-                          <Text style={styles.gpsLabel}>VỊ TRÍ ĐỘI CỨU HỘ</Text>
+                          <Text style={styles.gpsLabel}>Vị trí đội cứu hộ</Text>
                           {distLabel ? (
                             <Text style={styles.gpsDistanceText}>{distLabel}</Text>
                           ) : null}
@@ -840,14 +856,14 @@ const MapScreen = ({ navigation, route }) => {
                           }}
                           activeOpacity={0.85}
                         >
-                          <Ionicons name="locate" size={16} color="#FFF" />
+                          <Ionicons name="locate" size={16} color={P.white} />
                           <Text style={styles.zoomBtnText}>Xem vị trí trên bản đồ</Text>
                         </TouchableOpacity>
                       </View>
                     ) : (
-                      <View style={[styles.gpsCard, { borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }]}>
-                        <Text style={[styles.gpsLabel, { color: '#64748B' }]}>VỊ TRÍ ĐỘI CỨU HỘ</Text>
-                        <Text style={[styles.gpsCoords, { color: '#94A3B8' }]}>
+                      <View style={[styles.gpsCard, { borderColor: P.slate200, backgroundColor: P.slate50 }]}>
+                        <Text style={[styles.gpsLabel, { color: P.slate500 }]}>Vị trí đội cứu hộ</Text>
+                        <Text style={[styles.gpsCoords, { color: P.slate400 }]}>
                           Đội chưa bật chia sẻ vị trí thời gian thực.
                         </Text>
                       </View>
@@ -872,14 +888,14 @@ const MapScreen = ({ navigation, route }) => {
               activeOpacity={1}
               onPress={() => setSelectedReport(null)}
             />
-            <SafeAreaView style={{ maxHeight: '78%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden', paddingTop: 8 }}>
-              <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 4 }} />
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
-                <Text style={{ fontSize: 16, fontWeight: '800', color: '#0F172A' }}>
+            <SafeAreaView style={{ maxHeight: '78%', backgroundColor: P.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden', paddingTop: 8 }}>
+              <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: P.slate300, alignSelf: 'center', marginBottom: 4 }} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: P.slate200 }}>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: P.slate900 }}>
                   Chi tiết trên bản đồ
                 </Text>
                 <TouchableOpacity style={{ padding: 4 }} onPress={() => setSelectedReport(null)}>
-                  <MaterialCommunityIcons name="close" size={24} color="#64748B" />
+                  <MaterialCommunityIcons name="close" size={24} color={P.slate500} />
                 </TouchableOpacity>
               </View>
               {selectedReport && (() => {
@@ -887,7 +903,7 @@ const MapScreen = ({ navigation, route }) => {
                 const isCleared = rep.status === 'CLEARED';
                 const isReceding = rep.status === 'RECEDING';
                 const isVer = rep.status === 'VERIFIED' || rep.is_verified;
-                const statusColor = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
+                const statusColor = isCleared ? P.green600 : isReceding ? P.amber600 : isVer ? P.red600 : P.orange600;
                 const voteCount = rep.total_votes || rep.report_count || 1;
                 const myVote = rep.my_active_vote;
                 const passMap = {
@@ -939,7 +955,7 @@ const MapScreen = ({ navigation, route }) => {
                     setModalConfig({
                       visible: true,
                       type: 'success',
-                      title: '✓ Đã cập nhật hiện trường',
+                      title: 'Đã cập nhật hiện trường',
                       message: updated.updated_vote
                         ? `Đã cập nhật phiếu sang "${labelMap[verdict] || verdict}".`
                         : `Đã ghi nhận "${labelMap[verdict] || verdict}" (${updated.status_display || updated.status}).`,
@@ -968,71 +984,71 @@ const MapScreen = ({ navigation, route }) => {
                   <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 18, paddingBottom: 30, gap: 14 }}>
                     {/* Header đối tượng giống đội cứu hộ */}
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFF7ED', alignItems: 'center', justifyContent: 'center' }}>
-                        <MaterialCommunityIcons name="waves" size={24} color="#EA580C" />
+                      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: P.amber50, alignItems: 'center', justifyContent: 'center' }}>
+                        <MaterialCommunityIcons name="waves" size={24} color={P.orange600} />
                       </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 16, fontWeight: '800', color: '#0F172A' }}>{reportTitle}</Text>
-                        <Text style={{ fontSize: 12, color: '#64748B', marginTop: 2 }}>
+                        <Text style={{ fontSize: 16, fontWeight: '800', color: P.slate900 }}>{reportTitle}</Text>
+                        <Text style={{ fontSize: 12, color: P.slate500, marginTop: 2 }}>
                           {rep.status_display || rep.status} ({voteCount} xác nhận){distLabel ? ` · Cách ${distLabel}` : ''}
                         </Text>
                       </View>
                       {distLabel ? (
-                        <View style={{ backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 }}>
-                          <Text style={{ fontSize: 11, fontWeight: '800', color: '#1D4ED8' }}>{distLabel}</Text>
+                        <View style={{ backgroundColor: P.blue50, borderWidth: 1, borderColor: P.blue200, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 }}>
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: P.blue700 }}>{distLabel}</Text>
                         </View>
                       ) : null}
                     </View>
 
-                    <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12, gap: 8, borderWidth: 1, borderColor: '#E2E8F0' }}>
-                      <Text style={{ fontSize: 13, color: '#0F172A', lineHeight: 20 }}>
-                        📍 Vị trí: {rep.address || `${Number(rep.location_lat).toFixed(5)}, ${Number(rep.location_lng).toFixed(5)}`}
+                    <View style={{ backgroundColor: P.slate50, borderRadius: 12, padding: 12, gap: 8, borderWidth: 1, borderColor: P.slate200 }}>
+                      <Text style={{ fontSize: 13, color: P.slate900, lineHeight: 20 }}>
+                        <Ico name="map-marker-outline" /> Vị trí: {rep.address || `${Number(rep.location_lat).toFixed(5)}, ${Number(rep.location_lng).toFixed(5)}`}
                       </Text>
                       {!!rep.passability && (
-                        <Text style={{ fontSize: 13, color: '#0F172A', lineHeight: 20 }}>
-                          🚗 Lưu thông: {passMap[rep.passability] || rep.passability}
+                        <Text style={{ fontSize: 13, color: P.slate900, lineHeight: 20 }}>
+                          <Ico name="car" /> Lưu thông: {passMap[rep.passability] || rep.passability}
                         </Text>
                       )}
                       {!!rep.description && (
-                        <Text style={{ fontSize: 13, color: '#0F172A', lineHeight: 20 }}>
-                          📝 Mô tả: {rep.description}
+                        <Text style={{ fontSize: 13, color: P.slate900, lineHeight: 20 }}>
+                          <Ico name="text" /> Mô tả: {rep.description}
                         </Text>
                       )}
 
                       {/* Tổng hợp xác nhận cộng đồng */}
-                      <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#E2E8F0', gap: 5 }}>
+                      <View style={{ backgroundColor: P.slate50, borderRadius: 8, padding: 8, borderWidth: 1, borderColor: P.slate200, gap: 5 }}>
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <Text style={{ fontSize: 11, fontWeight: '800', color: '#0F172A' }}>
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: P.slate900 }}>
                             Tổng hợp xác nhận ({voteCount} lượt)
                           </Text>
                           {!!myVote && (
-                            <Text style={{ fontSize: 10, fontWeight: '700', color: '#0369A1' }}>
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: P.blue700 }}>
                               Bạn đã chọn: {myVote === 'FALSE_REPORT' ? 'Báo sai' : myVote === 'CLEARED' ? 'Đã thông' : myVote === 'RECEDING' ? 'Nước rút' : 'Đang ngập'}
                             </Text>
                           )}
                         </View>
-                        <View style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: '#E2E8F0' }}>
+                        <View style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: P.slate200 }}>
                           {(summary.confirm_count || 0) > 0 && (
-                            <View style={{ flex: summary.confirm_count / sumTotal, backgroundColor: '#DC2626' }} />
+                            <View style={{ flex: summary.confirm_count / sumTotal, backgroundColor: P.red600 }} />
                           )}
                           {(summary.receding_count || 0) > 0 && (
-                            <View style={{ flex: summary.receding_count / sumTotal, backgroundColor: '#D97706' }} />
+                            <View style={{ flex: summary.receding_count / sumTotal, backgroundColor: P.amber600 }} />
                           )}
                           {(summary.cleared_count || 0) > 0 && (
-                            <View style={{ flex: summary.cleared_count / sumTotal, backgroundColor: '#16A34A' }} />
+                            <View style={{ flex: summary.cleared_count / sumTotal, backgroundColor: P.green600 }} />
                           )}
                           {(summary.false_count || 0) > 0 && (
-                            <View style={{ flex: summary.false_count / sumTotal, backgroundColor: '#64748B' }} />
+                            <View style={{ flex: summary.false_count / sumTotal, backgroundColor: P.slate500 }} />
                           )}
                         </View>
-                        <Text style={{ fontSize: 11, color: '#475569' }}>
+                        <Text style={{ fontSize: 12, color: P.slate600 }}>
                           Ngập/Chặn: {summary.confirm_count || 0} · Nước rút: {summary.receding_count || 0} · Đã thông: {summary.cleared_count || 0} · Báo sai: {summary.false_count || 0}
                         </Text>
                       </View>
 
                       {votesList.length > 0 && votesList[0].note ? (
-                        <Text style={{ fontSize: 12, color: '#334155' }}>
-                          💬 Ghi chú mới nhất ({votesList[0].voter_name || 'Người dân'}): "{votesList[0].note}"
+                        <Text style={{ fontSize: 12, color: P.slate700 }}>
+                          <Ico name="message-text-outline" /> Ghi chú mới nhất ({votesList[0].voter_name || 'Người dân'}): "{votesList[0].note}"
                         </Text>
                       ) : null}
 
@@ -1046,51 +1062,51 @@ const MapScreen = ({ navigation, route }) => {
                           disabled={quickVoting}
                           style={{
                             flex: 1,
-                            backgroundColor: '#DC2626',
+                            backgroundColor: P.red600,
                             paddingVertical: 10,
                             borderRadius: 8,
                             alignItems: 'center',
                             borderWidth: myVote === 'CONFIRM_DANGER' ? 2 : 0,
-                            borderColor: '#0F172A',
+                            borderColor: P.slate900,
                           }}
                           onPress={() => handleMapVote('CONFIRM_DANGER')}
                         >
-                          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
-                            {myVote === 'CONFIRM_DANGER' ? '✓ ' : ''}🔴 Đang ngập/Chặn
+                          <Text style={{ color: P.white, fontSize: 12, fontWeight: '800' }}>
+                            {myVote === 'CONFIRM_DANGER' && <Ico name="check" />} Đang ngập/Chặn
                           </Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           disabled={quickVoting}
                           style={{
                             flex: 1,
-                            backgroundColor: '#D97706',
+                            backgroundColor: P.amber600,
                             paddingVertical: 10,
                             borderRadius: 8,
                             alignItems: 'center',
                             borderWidth: myVote === 'RECEDING' ? 2 : 0,
-                            borderColor: '#0F172A',
+                            borderColor: P.slate900,
                           }}
                           onPress={() => handleMapVote('RECEDING')}
                         >
-                          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
-                            {myVote === 'RECEDING' ? '✓ ' : ''}🟡 Nước đang rút
+                          <Text style={{ color: P.white, fontSize: 12, fontWeight: '800' }}>
+                            {myVote === 'RECEDING' && <Ico name="check" />} Nước đang rút
                           </Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           disabled={quickVoting}
                           style={{
                             flex: 1,
-                            backgroundColor: '#16A34A',
+                            backgroundColor: P.green600,
                             paddingVertical: 10,
                             borderRadius: 8,
                             alignItems: 'center',
                             borderWidth: myVote === 'CLEARED' ? 2 : 0,
-                            borderColor: '#0F172A',
+                            borderColor: P.slate900,
                           }}
                           onPress={() => handleMapVote('CLEARED')}
                         >
-                          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
-                            {myVote === 'CLEARED' ? '✓ ' : ''}🟢 Đường đã thông
+                          <Text style={{ color: P.white, fontSize: 12, fontWeight: '800' }}>
+                            {myVote === 'CLEARED' && <Ico name="check" />} Đường đã thông
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -1106,9 +1122,9 @@ const MapScreen = ({ navigation, route }) => {
                             gap: 5,
                             paddingVertical: 9,
                             borderRadius: 8,
-                            backgroundColor: '#EFF6FF',
+                            backgroundColor: P.blue50,
                             borderWidth: 1,
-                            borderColor: '#BFDBFE',
+                            borderColor: P.blue200,
                           }}
                           onPress={() => {
                             const reportId = rep.id;
@@ -1116,8 +1132,8 @@ const MapScreen = ({ navigation, route }) => {
                             navigation.navigate('CommunityVerifyScreen', { reportId });
                           }}
                         >
-                          <Ionicons name="images-outline" size={14} color="#1D4ED8" />
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#1D4ED8' }}>
+                          <Ionicons name="images-outline" size={14} color={P.blue700} />
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: P.blue700 }}>
                             Chi tiết & Ảnh ({votesList.length})
                           </Text>
                         </TouchableOpacity>
@@ -1132,15 +1148,15 @@ const MapScreen = ({ navigation, route }) => {
                             paddingHorizontal: 12,
                             paddingVertical: 9,
                             borderRadius: 8,
-                            backgroundColor: myVote === 'FALSE_REPORT' ? '#E2E8F0' : '#F1F5F9',
+                            backgroundColor: myVote === 'FALSE_REPORT' ? P.slate200 : P.slate100,
                             borderWidth: myVote === 'FALSE_REPORT' ? 1.5 : 1,
-                            borderColor: myVote === 'FALSE_REPORT' ? '#0F172A' : '#CBD5E1',
+                            borderColor: myVote === 'FALSE_REPORT' ? P.slate900 : P.slate300,
                           }}
                           onPress={() => handleMapVote('FALSE_REPORT')}
                         >
-                          <Ionicons name="close-circle-outline" size={14} color="#475569" />
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#475569' }}>
-                            {myVote === 'FALSE_REPORT' ? '✓ Báo sai' : 'Báo sai'}
+                          <Ionicons name="close-circle-outline" size={14} color={P.slate600} />
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: P.slate600 }}>
+                            {myVote === 'FALSE_REPORT' && <Ico name="check" />} Báo sai
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -1173,14 +1189,14 @@ const InfoRow = ({ icon, label, value, actionLabel, isLast, onPress }) => (
     activeOpacity={onPress ? 0.65 : 1}
     disabled={!onPress}
   >
-    <Text style={infoRowStyle.icon}>{icon}</Text>
+    <Ico name={icon} size={20} color={P.slate500} style={infoRowStyle.icon} />
     <View style={infoRowStyle.body}>
       <Text style={infoRowStyle.label}>{label}</Text>
       <Text style={infoRowStyle.value}>{value}</Text>
     </View>
     {actionLabel ? (
       <View style={infoRowStyle.callBtn}>
-        <Ionicons name="call" size={13} color="#FFF" />
+        <Ionicons name="call" size={13} color={P.white} />
         <Text style={infoRowStyle.callBtnText}>{actionLabel}</Text>
       </View>
     ) : null}
@@ -1188,22 +1204,22 @@ const InfoRow = ({ icon, label, value, actionLabel, isLast, onPress }) => (
 );
 const infoRowStyle = StyleSheet.create({
   row:   { flexDirection: 'row', alignItems: 'center', paddingVertical: 11,
-            borderBottomWidth: 1, borderBottomColor: '#F1F5F9', gap: 12 },
+            borderBottomWidth: 1, borderBottomColor: P.slate100, gap: 12 },
   icon:  { fontSize: 19, width: 26, textAlign: 'center' },
   body:  { flex: 1 },
-  label: { fontSize: 11, color: '#64748B', marginBottom: 2 },
-  value: { fontSize: 14, fontWeight: '600', color: '#0F172A' },
+  label: { fontSize: 12, color: P.slate500, marginBottom: 2 },
+  value: { fontSize: 14, fontWeight: '600', color: P.slate900 },
   callBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#16A34A',
+    backgroundColor: P.green600,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 99,
   },
   callBtnText: {
-    color: '#FFF',
+    color: P.white,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1213,15 +1229,15 @@ const infoRowStyle = StyleSheet.create({
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: '#0D1421',
+    backgroundColor: P.night,
   },
   filterBar: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: P.slate200,
     elevation: 2,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 2,
@@ -1231,48 +1247,48 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   filterChip: {
-    backgroundColor: '#F5F5F5',
+    backgroundColor: P.slate100,
     paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: 99,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: P.slate200,
   },
   filterChipActive: {
-    backgroundColor: '#1565C0',
-    borderColor: '#1565C0',
+    backgroundColor: P.blue700,
+    borderColor: P.blue700,
   },
   filterChipActiveRed: {
-    backgroundColor: '#B7131A',
-    borderColor: '#B7131A',
+    backgroundColor: P.red700,
+    borderColor: P.red700,
   },
   filterChipActiveYellow: {
-    backgroundColor: '#F57F17',
-    borderColor: '#F57F17',
+    backgroundColor: P.amber600,
+    borderColor: P.amber600,
   },
   filterChipActiveBlue: {
-    backgroundColor: '#0288D1',
-    borderColor: '#0288D1',
+    backgroundColor: P.blue700,
+    borderColor: P.blue700,
   },
   filterText: {
     fontSize: 12,
-    color: '#616161',
+    color: P.slate500,
     fontWeight: '600',
   },
   filterTextActive: {
-    color: '#FFF',
+    color: P.white,
     fontWeight: '700',
   },
   filterTextActiveRed: {
-    color: '#FFF',
+    color: P.white,
     fontWeight: '700',
   },
   filterTextActiveYellow: {
-    color: '#FFF',
+    color: P.white,
     fontWeight: '700',
   },
   filterTextActiveBlue: {
-    color: '#FFF',
+    color: P.white,
     fontWeight: '700',
   },
   mapContainer: {
@@ -1284,13 +1300,13 @@ const styles = StyleSheet.create({
   },
   loadingContainer: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     alignItems: 'center',
     justifyContent: 'center',
     gap: SPACING.md,
   },
   loadingText: {
-    color: '#64748B',
+    color: P.slate500,
     fontSize: FONTS.sm,
     fontWeight: '600',
   },
@@ -1301,11 +1317,11 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 18,
     borderWidth: 2.5,
-    borderColor: '#FFFFFF',
+    borderColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 4,
@@ -1316,71 +1332,71 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 2,
-    borderColor: '#FFF',
+    borderColor: P.white,
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 4,
   },
   zonePinText: {
-    color: '#FFF',
-    fontSize: 11,
+    color: P.white,
+    fontSize: 12,
     fontWeight: '800',
     includeFontPadding: false,
   },
 
   rescuerPinBody: {
-    backgroundColor: '#2E7D32',
+    backgroundColor: P.green700,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 2,
-    borderColor: '#FFF',
+    borderColor: P.white,
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 4,
   },
   rescuerPinText: {
-    color: '#FFF',
-    fontSize: 11,
+    color: P.white,
+    fontSize: 12,
     fontWeight: '800',
     includeFontPadding: false,
   },
 
   // ── Callout ───────────────────────────────────────────────────
   calloutBox: {
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
     borderRadius: RADIUS.md,
     padding: 12,
     minWidth: 190,
     maxWidth: 250,
     ...SHADOWS.card,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: P.slate200,
   },
   calloutTitle: {
     fontSize: 13,
     fontWeight: 'bold',
-    color: '#111',
+    color: P.slate900,
     marginBottom: 4,
   },
   calloutStatus: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#B7131A',
+    color: P.red700,
     marginBottom: 4,
   },
   calloutMeta: {
-    fontSize: 11,
-    color: '#555',
+    fontSize: 12,
+    color: P.slate600,
     marginTop: 2,
   },
   calloutNote: {
-    fontSize: 11,
-    color: '#777',
+    fontSize: 12,
+    color: P.slate500,
     marginTop: 4,
     fontStyle: 'italic',
   },
@@ -1396,19 +1412,19 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     elevation: 4,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
   },
   areaNameText: {
     flex: 1,
-    color: '#0F172A',
+    color: P.slate900,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1426,20 +1442,20 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 4,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.14,
     shadowRadius: 4,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   controlFabActive: {
-    backgroundColor: '#1D4ED8',
-    borderColor: '#1E40AF',
+    backgroundColor: P.blue700,
+    borderColor: P.blue800,
   },
 
   // ── Panel Bảng Chú Giải ──────────────────────────────────────
@@ -1451,9 +1467,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.14,
     shadowRadius: 6,
@@ -1469,10 +1485,9 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   legendTitle: {
-    color: '#64748B',
-    fontSize: 10,
+    color: P.slate500,
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 0.8,
   },
 
   // ── Alert Đội cứu hộ Phía Dưới ────────────────────────────────
@@ -1486,17 +1501,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
     borderRadius: 16,
     paddingVertical: 10,
     paddingHorizontal: 14,
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.14,
     shadowRadius: 5,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   collapsedLeftRow: {
     flexDirection: 'row',
@@ -1508,22 +1523,22 @@ const styles = StyleSheet.create({
   collapsedAlertText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: P.slate900,
     flex: 1,
   },
   bottomSheetCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 18,
     paddingHorizontal: 14,
     paddingBottom: 14,
     paddingTop: 6,
     elevation: 8,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.14,
     shadowRadius: 8,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   grabberTouch: {
     alignItems: 'center',
@@ -1534,7 +1549,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#CBD5E1',
+    backgroundColor: P.slate300,
   },
   rescueAlertRow: {
     flexDirection: 'row',
@@ -1545,25 +1560,25 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: P.green100,
     alignItems: 'center',
     justifyContent: 'center',
   },
   rescueAlertTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
   },
   rescueAlertDesc: {
     fontSize: 12,
-    color: '#475569',
+    color: P.slate600,
     marginTop: 2,
   },
   detailPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: P.green100,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 99,
@@ -1571,7 +1586,7 @@ const styles = StyleSheet.create({
   detailPillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#15803D',
+    color: P.green700,
   },
 
   // ── Modal bottom sheet ──────────────────────────────────
@@ -1581,21 +1596,21 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalSheet: {
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     paddingHorizontal: 20,
     paddingBottom: 40,
     maxHeight: '80%',
     elevation: 20,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.2,
     shadowRadius: 10,
   },
   modalHandle: {
     width: 40, height: 4,
-    backgroundColor: '#DDD',
+    backgroundColor: P.slate300,
     borderRadius: 2,
     alignSelf: 'center',
     marginTop: 12, marginBottom: 8,
@@ -1606,19 +1621,19 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#EEE',
+    borderBottomColor: P.slate200,
     marginBottom: 8,
   },
   modalTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
   },
   modalCloseBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1641,40 +1656,38 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   modalStatusText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
   onDutyBadge: {
-    backgroundColor: '#E3F2FD',
+    backgroundColor: P.blue50,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 20,
   },
   onDutyText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#1565C0',
-    letterSpacing: 0.3,
+    color: P.blue700,
   },
   modalCard: {
-    backgroundColor: '#FAFAFA',
+    backgroundColor: P.slate50,
     borderRadius: 14,
     paddingHorizontal: 14,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#EEE',
+    borderColor: P.slate200,
   },
 
   // ── GPS card ──────────────────────────────────────────
   gpsCard: {
     borderWidth: 1,
-    borderColor: '#BBF7D0',
+    borderColor: P.green200,
     borderRadius: 14,
     padding: 14,
     marginBottom: 14,
     gap: 6,
-    backgroundColor: '#F0FDF4',
+    backgroundColor: P.green50,
   },
   gpsHeaderRow: {
     flexDirection: 'row',
@@ -1682,26 +1695,25 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   gpsLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#15803D',
-    letterSpacing: 0.5,
+    color: P.green700,
   },
   gpsDistanceText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#16A34A',
+    color: P.green600,
   },
   gpsCoords: {
     fontSize: 12,
     fontWeight: '500',
-    color: '#475569',
+    color: P.slate600,
     fontVariant: ['tabular-nums'],
   },
   zoomBtn: {
     marginTop: 8,
     marginBottom: 2,
-    backgroundColor: '#16A34A',
+    backgroundColor: P.green600,
     borderRadius: 12,
     paddingVertical: 12,
     flexDirection: 'row',
@@ -1709,16 +1721,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     elevation: 2,
-    shadowColor: '#16A34A',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
     shadowRadius: 4,
   },
   zoomBtnText: {
-    color: '#FFF',
+    color: P.white,
     fontSize: 14,
     fontWeight: '700',
-    letterSpacing: 0.3,
   },
   reportPinWrap: {
     flexDirection: 'row',
@@ -1730,21 +1741,21 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderWidth: 1.5,
-    borderColor: '#FFFFFF',
+    borderColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
   voteCountBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9,
+    color: P.white,
+    fontSize: 12,
     fontWeight: '800',
     includeFontPadding: false,
   },
   quickSheet: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingHorizontal: 18,
@@ -1768,22 +1779,22 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 999,
   },
-  quickStatusText: { fontSize: 11, fontWeight: '800' },
+  quickStatusText: { fontSize: 12, fontWeight: '800' },
   quickVotePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#E0F2FE',
+    backgroundColor: P.blue50,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
   },
-  quickVotePillText: { fontSize: 11, fontWeight: '700', color: '#0369A1' },
-  quickTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
-  quickAddr: { fontSize: 12, color: '#475569', marginTop: 3 },
-  quickThumb: { width: 68, height: 68, borderRadius: 10, backgroundColor: '#E2E8F0' },
-  quickMyVoteNote: { fontSize: 11, color: '#0369A1', fontWeight: '600', marginBottom: 6 },
-  quickFeedbackText: { fontSize: 12, color: '#0F172A', fontWeight: '600', marginBottom: 8 },
+  quickVotePillText: { fontSize: 12, fontWeight: '700', color: P.blue700 },
+  quickTitle: { fontSize: 16, fontWeight: '800', color: P.slate900 },
+  quickAddr: { fontSize: 12, color: P.slate600, marginTop: 3 },
+  quickThumb: { width: 68, height: 68, borderRadius: 10, backgroundColor: P.slate200 },
+  quickMyVoteNote: { fontSize: 12, color: P.blue700, fontWeight: '600', marginBottom: 6 },
+  quickFeedbackText: { fontSize: 12, color: P.slate900, fontWeight: '600', marginBottom: 8 },
   quickVoteRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   quickVoteBtn: {
     flex: 1,
@@ -1791,17 +1802,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#F8FAFC',
+    borderColor: P.slate300,
+    backgroundColor: P.slate50,
     alignItems: 'center',
   },
   quickVoteBtnActive: {
-    borderColor: '#0284C7',
-    backgroundColor: '#EFF6FF',
+    borderColor: P.blue700,
+    backgroundColor: P.blue50,
   },
-  quickVoteBtnText: { fontSize: 11, fontWeight: '700', color: '#334155', textAlign: 'center' },
+  quickVoteBtnText: { fontSize: 12, fontWeight: '700', color: P.slate700, textAlign: 'center' },
   quickDetailBtn: {
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
     borderRadius: 12,
     paddingVertical: 12,
     flexDirection: 'row',
@@ -1809,31 +1820,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  quickDetailBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  quickMetaTime: { marginLeft: 'auto', fontSize: 11, color: '#64748B', fontWeight: '600' },
-  quickPassText: { fontSize: 12, color: '#0369A1', fontWeight: '600', marginTop: 4 },
-  quickReporterText: { fontSize: 11, color: '#64748B', marginTop: 4, marginBottom: 8 },
-  quickFullPhoto: { width: '100%', height: 170, borderRadius: 12, marginBottom: 10, backgroundColor: '#E2E8F0' },
+  quickDetailBtnText: { color: P.white, fontSize: 13, fontWeight: '700' },
+  quickMetaTime: { marginLeft: 'auto', fontSize: 12, color: P.slate500, fontWeight: '600' },
+  quickPassText: { fontSize: 12, color: P.blue700, fontWeight: '600', marginTop: 4 },
+  quickReporterText: { fontSize: 12, color: P.slate500, marginTop: 4, marginBottom: 8 },
+  quickFullPhoto: { width: '100%', height: 170, borderRadius: 12, marginBottom: 10, backgroundColor: P.slate200 },
   quickDescBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     marginBottom: 10,
   },
-  quickDescText: { fontSize: 13, color: '#334155', lineHeight: 18 },
+  quickDescText: { fontSize: 13, color: P.slate700, lineHeight: 18 },
   quickSummaryRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 10,
     marginBottom: 10,
   },
-  quickSumItem: { fontSize: 11, fontWeight: '700', color: '#334155' },
+  quickSumItem: { fontSize: 12, fontWeight: '700', color: P.slate700 },
   truthVoteRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   truthBtn: {
     flex: 1,
@@ -1844,20 +1855,20 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 12,
   },
-  truthBtnReal: { backgroundColor: '#16A34A' },
-  truthBtnFake: { backgroundColor: '#DC2626' },
-  truthBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  truthBtnReal: { backgroundColor: P.green600 },
+  truthBtnFake: { backgroundColor: P.red600 },
+  truthBtnText: { color: P.white, fontSize: 13, fontWeight: '800' },
   quickLogBox: {
     marginTop: 6,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     gap: 4,
   },
-  quickLogTitle: { fontSize: 12, fontWeight: '800', color: '#0F172A', marginBottom: 2 },
-  quickLogItem: { fontSize: 12, color: '#334155', lineHeight: 17 },
+  quickLogTitle: { fontSize: 12, fontWeight: '800', color: P.slate900, marginBottom: 2 },
+  quickLogItem: { fontSize: 12, color: P.slate700, lineHeight: 17 },
   sheetTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1872,13 +1883,13 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sheetTabs: {
     flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     borderRadius: 10,
     padding: 3,
     gap: 4,
@@ -1892,11 +1903,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sheetTabBtnActive: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     elevation: 1,
   },
-  sheetTabText: { fontSize: 12, fontWeight: '700', color: '#64748B' },
-  sheetTabTextActive: { color: '#0F172A' },
+  sheetTabText: { fontSize: 12, fontWeight: '700', color: P.slate500 },
+  sheetTabTextActive: { color: P.slate900 },
   metaChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1907,21 +1918,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 999,
   },
-  metaChipText: { fontSize: 11, fontWeight: '600', color: '#334155' },
+  metaChipText: { fontSize: 12, fontWeight: '600', color: P.slate700 },
   ratioWrap: { marginBottom: 10 },
   ratioBar: {
     height: 7,
     borderRadius: 4,
     overflow: 'hidden',
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
     marginBottom: 6,
   },
   ratioLegend: {
@@ -1930,31 +1941,31 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
-  ratioLegendItem: { fontSize: 11, fontWeight: '600', color: '#475569' },
+  ratioLegendItem: { fontSize: 12, fontWeight: '600', color: P.slate600 },
   myVotePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#F0F9FF',
+    backgroundColor: P.blue50,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
     marginBottom: 8,
   },
   logTimeline: { gap: 8 },
-  emptyLogText: { fontSize: 13, color: '#64748B', textAlign: 'center', paddingVertical: 16 },
+  emptyLogText: { fontSize: 13, color: P.slate500, textAlign: 'center', paddingVertical: 16 },
   logRow: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   logRowHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  logRowName: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
-  logRowVerdict: { fontSize: 11, fontWeight: '700', color: '#0369A1' },
-  logRowTime: { fontSize: 11, color: '#64748B', marginBottom: 4 },
-  logRowNote: { fontSize: 12, color: '#334155', lineHeight: 17 },
+  logRowName: { fontSize: 12, fontWeight: '700', color: P.slate900 },
+  logRowVerdict: { fontSize: 12, fontWeight: '700', color: P.blue700 },
+  logRowTime: { fontSize: 12, color: P.slate500, marginBottom: 4 },
+  logRowNote: { fontSize: 12, color: P.slate700, lineHeight: 17 },
   logRowImg: { width: '100%', height: 120, borderRadius: 8, marginTop: 6 },
 });
 

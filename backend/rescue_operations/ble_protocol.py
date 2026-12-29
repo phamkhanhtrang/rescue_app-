@@ -41,6 +41,14 @@ def request_key_for(sos_id: int) -> uuid.UUID:
     return uuid.uuid5(_BLE_NAMESPACE, f'ble-sos:{sos_id}')
 
 
+def sos_id_from_secret(secret_hex) -> int | None:
+    """ID phao suy ra từ khoá bí mật của chủ phao. Khớp beaconIdFromSecret() ở app."""
+    secret = str(secret_hex or '').strip().upper()
+    if len(secret) != 32 or any(ch not in '0123456789ABCDEF' for ch in secret):
+        return None
+    return struct.unpack('>I', hashlib.sha256(f'gp-beacon:{secret}'.encode()).digest()[:4])[0]
+
+
 def _demographics(byte: int) -> dict:
     return {
         'has_elderly': bool(byte & 0x01),
@@ -51,11 +59,12 @@ def _demographics(byte: int) -> dict:
 
 
 def _coordinates(raw: bytes) -> tuple:
+    """(lat, lng), hoặc (None, None) khi phao chưa có vị trí."""
     lat, lng = struct.unpack('>ff', raw)
     if not (math.isfinite(lat) and math.isfinite(lng)) or abs(lat) > 90 or abs(lng) > 180:
         raise PacketError('Toạ độ GPS trong gói tin không hợp lệ.')
     if lat == 0 and lng == 0:
-        raise PacketError('Gói tin không có toạ độ GPS.')
+        return None, None  # phao chưa bắt được GPS: vẫn là lời cầu cứu hợp lệ
     return round(lat, 6), round(lng, 6)
 
 

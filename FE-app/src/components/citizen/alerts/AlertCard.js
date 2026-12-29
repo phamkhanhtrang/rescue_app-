@@ -22,56 +22,58 @@ import CustomModal from '../../common/CustomModal';
 
 import API from '../../../services/api';
 import { isEmergencyAlert } from '../../../services/alertPolicy';
+import Ico from '../../common/Ico';
+import { P } from '../../../constants/palette';
 
 const SEVERITY_CONFIG = {
   emergency: {
     accent: COLORS.primary,
-    badgeBg: '#FFEBEE',
+    badgeBg: P.red50,
     badgeText: COLORS.primary,
     label: 'Khẩn cấp',
-    icon: '🚨',
+    icon: 'alarm-light-outline',
   },
   critical: { // mapped from crawler
     accent: COLORS.statusBlue,
-    badgeBg: '#E3F2FD',
+    badgeBg: P.blue50,
     badgeText: COLORS.statusBlue,
     label: 'Tin tức',
-    icon: '📰',
+    icon: 'newspaper-variant-outline',
   },
   warning: {
     accent: COLORS.statusOrange,
-    badgeBg: '#FFF3E0',
+    badgeBg: P.amber50,
     badgeText: COLORS.statusOrange,
     label: 'Cảnh báo',
-    icon: '⚠️',
+    icon: 'alert-outline',
   },
   high: { // mapped from crawler
     accent: COLORS.statusBlue,
-    badgeBg: '#E3F2FD',
+    badgeBg: P.blue50,
     badgeText: COLORS.statusBlue,
     label: 'Tin tức',
-    icon: '📰',
+    icon: 'newspaper-variant-outline',
   },
   medium: { // mapped from crawler
     accent: COLORS.statusBlue,
-    badgeBg: '#E3F2FD',
+    badgeBg: P.blue50,
     badgeText: COLORS.statusBlue,
     label: 'Tin tức',
-    icon: '📰',
+    icon: 'newspaper-variant-outline',
   },
   low: { // mapped from crawler
     accent: COLORS.statusBlue,
-    badgeBg: '#E3F2FD',
+    badgeBg: P.blue50,
     badgeText: COLORS.statusBlue,
     label: 'Tin tức',
-    icon: '📰',
+    icon: 'newspaper-variant-outline',
   },
   notification: {
     accent: COLORS.statusBlue,
-    badgeBg: '#E3F2FD',
+    badgeBg: P.blue50,
     badgeText: COLORS.statusBlue,
     label: 'Thông báo',
-    icon: '🔔',
+    icon: 'bell-outline',
   },
 };
 
@@ -102,7 +104,7 @@ const AlertCard = ({
   const isEmergency = isEmergencyAlert(alert);
   const cfg = isEmergency ? SEVERITY_CONFIG.emergency : SEVERITY_CONFIG.notification;
   const isRead = !!alert.is_read;
-  const pastelBg = isEmergency ? '#FEF2F2' : '#EFF6FF';
+  const pastelBg = isEmergency ? P.red50 : P.blue50;
 
   // Format time (simple mockup)
   const timeStr = created_at ? new Date(created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong';
@@ -140,7 +142,7 @@ const AlertCard = ({
     isRead
       ? {
         backgroundColor: COLORS.bgWhite,
-        borderColor: '#CBD5E1',
+        borderColor: P.slate300,
         borderWidth: 1,
       }
       : {
@@ -149,7 +151,7 @@ const AlertCard = ({
         borderWidth: 1.5,
         zIndex: 1,
       },
-    !grouped && { borderLeftWidth: 4, borderLeftColor: isRead ? '#CBD5E1' : cfg.accent },
+    !grouped && { borderLeftWidth: 4, borderLeftColor: isRead ? P.slate300 : cfg.accent },
     style,
   ];
 
@@ -164,7 +166,7 @@ const AlertCard = ({
       <View style={styles.headerRow}>
         <View style={styles.badgeRow}>
           <View style={[styles.badge, { backgroundColor: cfg.badgeBg }]}>
-            <Text style={styles.badgeIcon}>{cfg.icon}</Text>
+            <Ico name={cfg.icon} size={14} color={cfg.badgeText} />
             <Text style={[styles.badgeLabel, { color: cfg.badgeText }]}>
               {cfg.label}
             </Text>
@@ -177,7 +179,7 @@ const AlertCard = ({
       <Text style={styles.title}>{cleanAlertText(title)}</Text>
       {zone_name ? (
         <View style={styles.zoneTag}>
-          <Text style={styles.zoneText}>📍 Khu vực: {cleanAlertText(zone_name)}</Text>
+          <Text style={styles.zoneText}><Ico name="map-marker-outline" /> Khu vực: {cleanAlertText(zone_name)}</Text>
         </View>
       ) : null}
       {description ? (
@@ -195,12 +197,12 @@ const AlertCard = ({
                 style={[styles.routeButton, { backgroundColor: cfg.accent }]}
                 onPress={onRoute}
               >
-                <Text style={styles.routeText}>CHỈ ĐƯỜNG</Text>
+                <Text style={styles.routeText}>Chỉ đường</Text>
               </TouchableOpacity>
             )}
             {verified && (
               <View style={styles.verifiedBadge}>
-                <Text style={styles.verifiedText}>✓ ĐÃ XÁC THỰC</Text>
+                <Text style={styles.verifiedText}><Ico name="check" /> Đã xác thực</Text>
               </View>
             )}
           </>
@@ -212,13 +214,13 @@ const AlertCard = ({
             style={[styles.voteButton, { backgroundColor: COLORS.statusGreen }]}
             onPress={() => handleVote('RESCUED')}
           >
-            <Text style={styles.voteText}>ĐÃ TỚI</Text>
+            <Text style={styles.voteText}>Đã tới</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.voteButton, { backgroundColor: COLORS.primary }]}
             onPress={() => handleVote('STILL_DANGER')}
           >
-            <Text style={styles.voteText}>CÒN NGUY HIỂM</Text>
+            <Text style={styles.voteText}>Còn nguy hiểm</Text>
           </TouchableOpacity>
         </View> */}
       </View>
@@ -277,12 +279,11 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   badgeIcon: {
-    fontSize: 9,
+    fontSize: 12,
   },
   badgeLabel: {
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
-    letterSpacing: 0.5,
   },
   category: {
     fontSize: FONTS.xs,
@@ -319,10 +320,9 @@ const styles = StyleSheet.create({
     color: COLORS.textWhite,
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
-    letterSpacing: 0.5,
   },
   verifiedBadge: {
-    backgroundColor: '#DCFCE7',
+    backgroundColor: P.green100,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.sm,
@@ -339,7 +339,7 @@ const styles = StyleSheet.create({
   },
   voteText: {
     color: COLORS.textWhite,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: FONTS.bold,
   },
   zoneTag: {
@@ -348,8 +348,8 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   zoneText: {
-    fontSize: 11,
-    color: '#0284C7',
+    fontSize: 12,
+    color: P.blue700,
     fontWeight: '600',
   },
 });

@@ -16,13 +16,16 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Audio } from 'expo-av';
+import * as Location from 'expo-location';
 import { apiClient } from './apiClient';
 import { getTransport, getDeviceId } from './bleTransport';
+import { safeRemove } from '../utils/safeRemove';
 import {
   PACKET_TYPE,
   META_KIND,
   SENDER_ROLE,
   BROADCAST_ID,
+  PING_ACK,
   encodeSOSPacket,
   encodePingPacket,
   encodeMessagePacket,
@@ -33,7 +36,7 @@ import {
   bytesToUuid,
   decodePacket,
   isAddressedTo,
-  generateBeaconId,
+  generateBeaconIdentity,
   messageTextForCode,
   calculateDistance,
   smoothRSSI,
@@ -50,6 +53,8 @@ const STORAGE_KEYS = {
 };
 
 const TX_DURATION_MS = 6000; // thời gian phát một lệnh PING / tin nhắn
+const META_TX_DURATION_MS = 2000;
+const META_INTERVAL_MS = 20000; // nhắc lại SĐT / tài khoản để đội vừa mở radar cũng nhận được
 const CHUNK_TX_DURATION_MS = 1200; // thời gian phát mỗi mảnh (phát 2 vòng nếu >1 mảnh)
 const SINGLE_CHUNK_TX_DURATION_MS = 2000;
 const TEXT_ASSEMBLY_TTL_MS = 30000;
@@ -59,6 +64,12 @@ const QUEUE_MAX_AGE_MS = 48 * 3600 * 1000;
 const AUTO_SYNC_INTERVAL_MS = 60000;
 const SYNC_BATCH_SIZE = 200;
 const PING_COOLDOWN_MS = 45000; // chống spam hú còi máy nạn nhân
+const PING_ACK_TX_MS = 3000;
+const BEACON_RETRY_MS = 5000; // phao mất sóng (vd. tắt Bluetooth): thử phát lại sau mỗi 5 giây
+const SCAN_RETRY_MS = 10000;
+const BEACON_RESUME_MAX_MS = 24 * 3600 * 1000;
+const SCAN_RESTART_MS = 20 * 60 * 1000; // Android tự hạ mức các lượt quét kéo dài: định kỳ quét lại từ đầu
+const RESCUE_CLAIM_MUTE_MS = 10 * 60 * 1000; // nạn nhân đã trả lời "chưa được cứu": tạm bỏ qua lệnh báo đã cứu
 const RELAY_LOCATION_UPDATE_METERS = 15; // ngưỡng dịch chuyển GPS để sync lại SOS đã PENDING
 const CHAT_MAX_TOTAL = 100;
 
@@ -76,31 +87,76 @@ let bleAuthContext = {
 };
 
 let lastPingAt = 0;
+let rescueClaimMutedUntil = 0;
 let citizenPingMuted = false;
 let bleTestBypass = false;
-let citizenContactPhoneCache = null;
+let citizenMetaCache = null; // { phone: SĐT khách tự nhập, sharePhone: { [userId]: true } }
 
 export function setBleTestBypass(enabled) {
   bleTestBypass = Boolean(enabled);
 }
 
+async function loadCitizenMeta() {
+  if (citizenMetaCache) return citizenMetaCache;
+  let saved = null;
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEYS.CITIZEN_META);
+    saved = raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    // Dữ liệu hỏng: coi như chưa lưu gì.
+  }
+  citizenMetaCache = citizenMetaCache || { phone: saved?.phone || '', sharePhone: saved?.sharePhone || {} };
+  return citizenMetaCache;
+}
+
+async function saveCitizenMeta(changes) {
+  await loadCitizenMeta();
+  citizenMetaCache = { ...citizenMetaCache, ...changes };
+  await AsyncStorage.setItem(STORAGE_KEYS.CITIZEN_META, JSON.stringify(citizenMetaCache)).catch(() => {});
+}
+
 export async function setCitizenContactPhone(phone) {
   const clean = String(phone || '').replace(/[^0-9]/g, '').slice(0, 11);
-  citizenContactPhoneCache = clean;
-  await AsyncStorage.setItem(STORAGE_KEYS.CITIZEN_META, JSON.stringify({ phone: clean })).catch(() => {});
+  await saveCitizenMeta({ phone: clean });
   return clean;
 }
 
 export async function getCitizenContactPhone() {
-  if (citizenContactPhoneCache !== null) return citizenContactPhoneCache;
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEYS.CITIZEN_META);
-    const parsed = raw ? JSON.parse(raw) : null;
-    citizenContactPhoneCache = parsed?.phone || '';
-  } catch (e) {
-    citizenContactPhoneCache = '';
-  }
-  return citizenContactPhoneCache;
+  return (await loadCitizenMeta()).phone;
+}
+
+/** SĐT tài khoản ở dạng gọi được trong nước (+84 901… → 0901…); rỗng nếu không dùng được. */
+function accountPhone() {
+  const digits = String(bleAuthContext.userPhone || '').replace(/[^0-9]/g, '').replace(/^84(?=\d{9}$)/, '0');
+  return digits.length >= 7 && digits.length <= 11 ? digits : '';
+}
+
+/**
+ * SĐT được phép phát qua sóng. Máy nào ở gần cũng đọc được, nên số của người đã đăng nhập
+ * chỉ phát khi họ tự chọn; khách tự nhập số tức là đã đồng ý.
+ */
+function phoneToBroadcast() {
+  const { userId } = bleAuthContext;
+  if (!userId) return citizenMetaCache?.phone || '';
+  return citizenMetaCache?.sharePhone?.[userId] ? accountPhone() : '';
+}
+
+/** Lựa chọn chia sẻ SĐT của tài khoản đang đăng nhập. `phone` rỗng: không có số để chia sẻ. */
+export async function getCitizenPhoneSharing() {
+  const { sharePhone } = await loadCitizenMeta();
+  const { userId } = bleAuthContext;
+  return { phone: userId ? accountPhone() : '', enabled: Boolean(userId && sharePhone[userId]) };
+}
+
+export async function setCitizenPhoneSharing(enabled) {
+  const { userId } = bleAuthContext;
+  if (!userId) return;
+  const sharePhone = { ...(await loadCitizenMeta()).sharePhone };
+  if (Boolean(sharePhone[userId]) === Boolean(enabled)) return;
+  if (enabled) sharePhone[userId] = true;
+  else delete sharePhone[userId];
+  await saveCitizenMeta({ sharePhone });
+  if (enabled && citizen.active && !citizen.fault) sendCitizenMeta();
 }
 
 export function setBleAuthContext(next = {}) {
@@ -144,12 +200,28 @@ const listeners = {
   onDiscovered: new Set(),
   onPing: new Set(),
   onResolved: new Set(),
+  onPingAck: new Set(),
+  onBeaconChange: new Set(),
   onChatMessage: new Set(),
   onQueueChange: new Set(),
 };
 
+/** Báo cho nạn nhân khi app không mở trên màn hình; app đang mở thì tầng truyền tải tự bỏ qua. */
+function alertCitizen(tag, title, text) {
+  Promise.resolve(getTransport().showAlert?.(tag, title, text)).catch(() => {});
+}
+
 const emit = (set, payload) => set.forEach((fn) => { try { fn(payload); } catch (e) {} });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Bluetooth có dùng được ngay lúc này không: { ok, reason }. */
+export function getTransportStatus() {
+  try {
+    return getTransport().getStatus?.() || { ok: true };
+  } catch (e) {
+    return { ok: false, reason: 'Không đọc được trạng thái Bluetooth.' };
+  }
+}
 
 export function getTransportInfo() {
   const transport = getTransport();
@@ -238,10 +310,24 @@ export async function stopAlarmSiren() {
 // TRẠNG THÁI DÙNG CHUNG: QUÉT, PHÁT TẠM, CHỐNG TRÙNG
 // ─────────────────────────────────────────────────────────────────────────────
 
-const citizen = { active: false, sosId: null, startedAt: 0, config: null, hex: '', pulseTimer: null };
+const citizen = {
+  active: false, sosId: null, secret: null, startedAt: 0, config: null, hex: '', pulseTimer: null,
+  session: 0, // tăng mỗi lần dừng phao, để việc bất đồng bộ của phao cũ tự bỏ
+  fault: null, // lý do phao đang KHÔNG phát được, null = đang phát bình thường
+  retryAt: 0,
+  retrying: false,
+  ping: null, // lệnh gọi còi chưa được người dùng xác nhận
+  rescueClaim: null, // đội báo đã cứu, đang chờ chính nạn nhân xác nhận
+  background: false, // phao vẫn chạy khi tắt màn hình / chuyển app
+  locationSub: null,
+  metaAt: 0,
+};
 const rescuer = { active: false, position: null, signals: new Map(), emitTimer: null, onUpdate: null };
 
 let scanRunning = false;
+let scanFault = null; // lý do không nghe được tín hiệu xung quanh
+let scanRetryAt = 0;
+let scanStartedAt = 0;
 let autoSyncTimer = null;
 const seenEvents = new Map(); // khoá sự kiện → thời điểm, để một lệnh PING / tin nhắn chỉ xử lý một lần
 
@@ -263,7 +349,12 @@ async function refreshScan() {
   if (shouldRun && !scanRunning) {
     scanRunning = true;
     try {
-      await getTransport().startScan(handlePacket);
+      scanStartedAt = Date.now();
+      await getTransport().startScan(handlePacket, (message) => {
+        scanFault = message;
+        scanRunning = false;
+        scanRetryAt = Date.now() + SCAN_RETRY_MS;
+      });
     } catch (e) {
       scanRunning = false;
       throw e;
@@ -272,12 +363,44 @@ async function refreshScan() {
     scanRunning = false;
     await getTransport().stopScan().catch(() => {});
   }
+  refreshAutoSync();
+}
+
+/** Tự đồng bộ mỗi phút khi đang phát / quét, và cả khi đã tắt mà còn tin chưa gửi được. */
+function refreshAutoSync() {
+  const shouldRun = citizen.active || rescuer.active || pendingCount() > 0;
   if (shouldRun && !autoSyncTimer) {
-    autoSyncTimer = setInterval(() => { syncOfflineQueueToBackend(); }, AUTO_SYNC_INTERVAL_MS);
+    autoSyncTimer = setInterval(() => {
+      syncOfflineQueueToBackend().then(refreshAutoSync);
+    }, AUTO_SYNC_INTERVAL_MS);
     syncOfflineQueueToBackend();
   } else if (!shouldRun && autoSyncTimer) {
     clearInterval(autoSyncTimer);
     autoSyncTimer = null;
+  }
+}
+
+/** Gọi mỗi giây: phát hiện Bluetooth bị tắt / quét lỗi và tự quét lại khi dùng được. */
+function superviseScan(status) {
+  if (!status.ok) {
+    scanFault = status.reason;
+    scanRetryAt = 0;
+    if (scanRunning) {
+      scanRunning = false;
+      getTransport().stopScan().catch(() => {});
+    }
+    return;
+  }
+  const now = Date.now();
+  if (!scanRunning) {
+    if (now < scanRetryAt) return;
+    scanRetryAt = now + SCAN_RETRY_MS;
+    refreshScan().catch((e) => { scanFault = e?.message || 'Không quét được Bluetooth.'; });
+  } else if (now - scanStartedAt > SCAN_RESTART_MS) {
+    scanRunning = false;
+    refreshScan().catch((e) => { scanFault = e?.message || 'Không quét được Bluetooth.'; });
+  } else if (scanFault && now - scanStartedAt > 2000) {
+    scanFault = null;
   }
 }
 
@@ -299,9 +422,13 @@ function isTooManyAdvertisersError(err) {
  * (trừ trường hợp dùng callback `onFinish` hoặc cần chờ luân phiên).
  * Tự động fallback tạm dừng slot 'sos' trên máy Android chỉ hỗ trợ 1 BLE advertiser.
  */
-function transmit(hex, durationMs = TX_DURATION_MS, callbacks = null) {
+function transmit(hex, durationMs = TX_DURATION_MS, callbacks = null, isAllowed = null) {
   return new Promise((resolve, reject) => {
     txChain = txChain.then(async () => {
+      if (isAllowed && !isAllowed()) {
+        resolve();
+        return;
+      }
       const transport = getTransport();
       let pausedSos = false;
       const startTx = async () => {
@@ -362,27 +489,43 @@ function handlePacket({ hex, rssi }) {
     if (bleAuthContext.verifyKey && (packet.version < 3 || !packet.macValid)) return;
     if (!isAddressedTo(packet, citizen.sosId)) return;
     if (!firstTimeSeen(`ping:${packet.targetId}:${packet.nonce}`)) return;
-    if (citizenPingMuted) return;
     const now = Date.now();
-    if (now - lastPingAt < PING_COOLDOWN_MS) return;
+    if (now - lastPingAt < PING_COOLDOWN_MS) {
+      sendPingAck(PING_ACK.COOLDOWN);
+      return;
+    }
     lastPingAt = now;
     let rescuerDistanceM = null;
     if (packet.hasLocation && citizen.config) {
       rescuerDistanceM = Math.round(haversineMeters(citizen.config.lat, citizen.config.lng, packet.lat, packet.lng));
     }
-    playAlarmSiren();
-    emit(listeners.onPing, { targetId: packet.targetId, timestamp: now, rescuerDistanceM });
+    // Tắt âm chỉ tắt tiếng còi: người dùng vẫn phải biết cứu hộ đang ở gần.
+    const muted = citizenPingMuted;
+    if (muted) triggerHaptic('alarm');
+    else playAlarmSiren();
+    citizen.ping = { targetId: packet.targetId, timestamp: now, rescuerDistanceM, muted };
+    emit(listeners.onPing, citizen.ping);
+    alertCitizen('ping', 'Đội cứu hộ đang ở gần bạn', muted
+      ? 'Còi của máy đang tắt tiếng. Hãy gọi to hoặc vẫy đèn để đội thấy bạn.'
+      : 'Máy đang hú còi để đội tìm ra bạn. Hãy lên tiếng nếu có thể.');
+    emitBeaconChange();
+    sendPingAck(muted ? PING_ACK.MUTED : PING_ACK.SIREN);
     return;
   }
 
   if (packet.type === PACKET_TYPE.RESOLVED) {
     if (!citizen.active || packet.senderRole !== SENDER_ROLE.RESCUER) return;
     if (bleAuthContext.verifyKey && (packet.version < 3 || !packet.macValid)) return;
-    if (!isAddressedTo(packet, citizen.sosId)) return;
+    // Lệnh này phải nhắm đúng một phao: không nhận gói gửi tới "tất cả".
+    if (packet.targetId !== citizen.sosId) return;
     if (!firstTimeSeen(`resolved:${packet.targetId}:${packet.nonce}`)) return;
+    if (citizen.rescueClaim || Date.now() < rescueClaimMutedUntil) return;
+    // Khoá ký dùng chung nên vẫn có thể bị giả: chỉ hỏi nạn nhân, không bao giờ tự tắt phao.
     triggerHaptic('warning');
-    stopCitizenBeacon().catch(() => {});
-    emit(listeners.onResolved, { targetId: packet.targetId, timestamp: Date.now() });
+    citizen.rescueClaim = { targetId: packet.targetId, timestamp: Date.now() };
+    emit(listeners.onResolved, citizen.rescueClaim);
+    alertCitizen('claim', 'Bạn đã được cứu an toàn chưa?', 'Có tín hiệu báo đội đã cứu bạn. Chạm để trả lời. Phao vẫn đang phát.');
+    emitBeaconChange();
     return;
   }
 
@@ -394,6 +537,10 @@ function handlePacket({ hex, rssi }) {
       : rescuer.active && packet.senderRole === SENDER_ROLE.CITIZEN;
     if (!wanted) return;
     if (!firstTimeSeen(`msg:${packet.senderRole}:${packet.targetId}:${packet.code}:${packet.nonce}`)) return;
+    if (!fromRescuer && Object.values(PING_ACK).includes(packet.code)) {
+      emit(listeners.onPingAck, { sosId: packet.targetId, code: packet.code });
+      return;
+    }
     triggerHaptic('warning');
     storeChatMessage({
       id: `rx-${packet.senderRole}-${packet.targetId}-${packet.code}-${packet.nonce}`,
@@ -509,6 +656,7 @@ async function persistCitizenState() {
   await AsyncStorage.setItem(STORAGE_KEYS.MY_BEACON, JSON.stringify({
     isActive: citizen.active,
     sosId: citizen.sosId,
+    secret: citizen.secret,
     startedAt: citizen.startedAt,
     config: citizen.config,
     packetHex: citizen.hex,
@@ -523,38 +671,156 @@ function citizenSnapshot() {
     packetHex: citizen.hex,
     config: citizen.config,
     elapsedSec: citizen.active ? Math.floor((Date.now() - citizen.startedAt) / 1000) : 0,
+    fault: citizen.fault,
+    scanFault,
+    ping: citizen.ping,
+    rescueClaim: citizen.rescueClaim,
+    background: citizen.background,
     transport: getTransportInfo(),
   };
 }
 
+function emitBeaconChange() {
+  emit(listeners.onBeaconChange, citizenSnapshot());
+}
+
+/** Cho thông báo thường trực nói đúng trạng thái phao. Gọi lại sau khi vừa được cấp quyền thông báo. */
+export function refreshBeaconNotification() {
+  if (!citizen.active) return;
+  Promise.resolve(getTransport().setBackgroundFault?.(citizen.fault)).catch(() => {});
+}
+
+function setBeaconFault(reason) {
+  if (citizen.fault === reason) return;
+  const wasWorking = !citizen.fault;
+  citizen.fault = reason;
+  emitBeaconChange();
+  refreshBeaconNotification();
+  if (!reason) Promise.resolve(getTransport().clearAlert?.('fault')).catch(() => {});
+  else if (wasWorking) alertCitizen('fault', 'Phao đã ngừng phát', `${reason} Đội cứu hộ chưa dò thấy bạn được.`);
+}
+
+/** Báo lại cho cứu hộ biết máy này đã nhận lệnh gọi còi và xử lý ra sao. */
+function sendPingAck(code) {
+  const packet = encodeMessagePacket({
+    targetId: citizen.sosId,
+    code,
+    senderRole: SENDER_ROLE.CITIZEN,
+    lat: citizen.config?.lat,
+    lng: citizen.config?.lng,
+  });
+  transmit(packet.hexString, PING_ACK_TX_MS).catch(() => {});
+}
+
 async function advertiseCitizenPacket() {
+  const { session } = citizen;
   const packet = buildCitizenPacket();
   await getTransport().advertise('sos', packet.hexString, { fast: false });
+  if (session !== citizen.session) {
+    // Phao đã bị tắt trong lúc chờ: không để tín hiệu cũ phát tiếp.
+    if (!citizen.active) await getTransport().stopAdvertise('sos').catch(() => {});
+    return;
+  }
   citizen.hex = packet.hexString;
-  const fallbackPhone = await getCitizenContactPhone();
-  const contactPhone = bleAuthContext.userPhone || fallbackPhone || '';
+  const guestPhone = await getCitizenContactPhone();
+  if (session !== citizen.session) return;
+  const contactPhone = bleAuthContext.userPhone || guestPhone || '';
   const citizenId = bleAuthContext.userId || null;
   // Máy của chính nạn nhân cũng tự gửi SOS lên máy chủ nếu bắt được mạng.
   rememberForRelay(packet.decodedSummary, null, { isOwnBeacon: true, contactPhone, citizenId });
-  // Phát kèm gói META (SĐT khách hoặc UUID tài khoản) để máy cứu hộ nhặt hộ có đủ thông tin.
+  sendCitizenMeta();
+}
+
+/** Phát kèm gói META (SĐT được phép chia sẻ, UUID tài khoản) để máy cứu hộ nhặt hộ có đủ thông tin. */
+function sendCitizenMeta() {
+  citizen.metaAt = Date.now();
   const metaPackets = encodeMetaPackets({
     sosId: citizen.sosId,
-    phone: citizenId ? '' : contactPhone,
-    userId: citizenId || '',
+    phone: phoneToBroadcast(),
+    userId: bleAuthContext.userId || '',
   });
   for (const mp of metaPackets) {
-    transmit(mp.hexString, CHUNK_TX_DURATION_MS).catch(() => {});
+    // Gói có thể nằm chờ trong hàng phát: nếu vừa bỏ chia sẻ số thì không phát nữa.
+    const isAllowed = mp.metaKind === META_KIND.PHONE ? () => Boolean(phoneToBroadcast()) : null;
+    transmit(mp.hexString, META_TX_DURATION_MS, null, isAllowed).catch(() => {});
+  }
+}
+
+/** Phát lại gói SOS với dữ liệu mới. Lỗi được ghi vào `fault` để màn hình báo đúng thực tế. */
+async function refreshBeacon() {
+  const { session } = citizen;
+  try {
+    await advertiseCitizenPacket();
+    if (session !== citizen.session) return false;
+    setBeaconFault(null);
+    await persistCitizenState();
+    return true;
+  } catch (e) {
+    if (session === citizen.session) {
+      citizen.retryAt = Date.now() + BEACON_RETRY_MS;
+      setBeaconFault(e?.message || 'Không phát được tín hiệu.');
+    }
+    return false;
+  }
+}
+
+function superviseBeacon(status) {
+  if (!status.ok) {
+    citizen.retryAt = 0;
+    setBeaconFault(status.reason);
+    return;
+  }
+  if (!citizen.fault || citizen.retrying || Date.now() < citizen.retryAt) return;
+  citizen.retrying = true;
+  refreshBeacon().finally(() => { citizen.retrying = false; });
+}
+
+/** Theo dõi GPS suốt thời gian phao bật, kể cả khi người dùng sang màn hình khác. */
+export async function ensureCitizenLocationWatch() {
+  if (!citizen.active || citizen.locationSub) return;
+  const { session } = citizen;
+  try {
+    const { status } = await Location.getForegroundPermissionsAsync();
+    if (status !== 'granted' || session !== citizen.session || citizen.locationSub) return;
+    const sub = await Location.watchPositionAsync(
+      { accuracy: Location.Accuracy.High, timeInterval: 15000, distanceInterval: 10 },
+      (loc) => {
+        updateCitizenLocation(
+          Math.round(loc.coords.latitude * 1000000) / 1000000,
+          Math.round(loc.coords.longitude * 1000000) / 1000000
+        );
+      }
+    );
+    if (session !== citizen.session || citizen.locationSub) safeRemove(sub);
+    else citizen.locationSub = sub;
+  } catch (e) {
+    // Chưa bật GPS: phao vẫn phát, đội dò theo cường độ sóng.
+  }
+}
+
+async function loadSavedBeacon() {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEYS.MY_BEACON);
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.isActive && saved.config && saved.sosId ? saved : null;
+  } catch (e) {
+    return null;
   }
 }
 
 /**
  * Bật phao cứu sinh. Ném Error (có message tiếng Việt) nếu không phát được sóng.
- * `resume` dùng để phát lại phao cũ (giữ nguyên ID và thời điểm bật) sau khi mở lại app.
+ * `resume` dùng để phát lại phao cũ (giữ nguyên ID và thời điểm bật) sau khi mở lại app; khi đó
+ * nếu Bluetooth chưa sẵn sàng thì phao vẫn ở trạng thái bật, có `fault`, và tự phát lại sau.
  */
 export async function startCitizenBeacon(config, resume = null) {
   const transport = getTransport();
   const ready = await transport.prepare();
-  if (!ready.ok) throw new Error(ready.reason);
+  if (!ready.ok && !resume) throw new Error(ready.reason);
+
+  // Phao trước đó chưa được người dùng tắt (app bị đóng ngang): dùng lại ID để không sinh SOS thứ hai.
+  const saved = resume || (citizen.active ? null : await loadSavedBeacon());
+  const previous = saved && Date.now() - saved.startedAt < BEACON_RESUME_MAX_MS ? saved : null;
 
   await stopCitizenBeacon();
   citizen.config = {
@@ -566,12 +832,21 @@ export async function startCitizenBeacon(config, resume = null) {
     lat: Number(config.lat) || 0,
     lng: Number(config.lng) || 0,
   };
-  citizen.sosId = resume?.sosId || generateBeaconId();
-  citizen.startedAt = resume?.startedAt || Date.now();
+  const identity = previous || generateBeaconIdentity();
+  citizen.sosId = identity.sosId;
+  citizen.secret = identity.secret || null;
+  citizen.startedAt = previous?.startedAt || Date.now();
+  citizen.fault = null;
 
-  await advertiseCitizenPacket();
+  try {
+    await advertiseCitizenPacket();
+  } catch (e) {
+    if (!resume) throw e;
+    citizen.fault = ready.reason || e?.message || 'Không phát được tín hiệu.';
+  }
   citizen.active = true;
   await persistCitizenState();
+  startBeaconBackground();
 
   let lastMinute = Math.floor((Date.now() - citizen.startedAt) / 60000);
   citizen.pulseTimer = setInterval(() => {
@@ -579,50 +854,132 @@ export async function startCitizenBeacon(config, resume = null) {
     const minute = Math.floor(elapsedSec / 60);
     if (minute !== lastMinute) {
       lastMinute = minute;
-      advertiseCitizenPacket().then(persistCitizenState).catch(() => {});
+      if (!citizen.fault) refreshBeacon();
+    } else if (!citizen.fault && Date.now() - citizen.metaAt >= META_INTERVAL_MS) {
+      sendCitizenMeta();
     }
-    emit(listeners.onPulse, { elapsedSec, hex: citizen.hex });
+    const status = getTransportStatus();
+    superviseBeacon(status);
+    superviseScan(status);
+    emit(listeners.onPulse, { elapsedSec, hex: citizen.hex, fault: citizen.fault, scanFault });
   }, 1000);
 
   // Không quét được thì phao vẫn phát; chỉ mất khả năng nhận PING / tin nhắn.
   await refreshScan().catch(() => {});
+  ensureCitizenLocationWatch();
+  emitBeaconChange();
   return citizenSnapshot();
 }
 
-export async function stopCitizenBeacon() {
+/** Giữ phao chạy khi tắt màn hình hoặc chuyển app. Không được thì phao vẫn phát khi app đang mở. */
+async function startBeaconBackground() {
+  const { session } = citizen;
+  const ok = await Promise.resolve(getTransport().startBackground?.(updateCitizenLocation)).catch(() => false);
+  if (session !== citizen.session) return;
+  citizen.background = Boolean(ok);
+  refreshBeaconNotification();
+  emitBeaconChange();
+}
+
+/**
+ * Tắt phao. `cancelSos: true` = người dùng báo đã an toàn: hủy luôn SOS của phao này trên
+ * máy chủ (gửi ngay nếu có mạng, không thì gửi khi có mạng lại).
+ * `restarting: true` = sắp phát lại ngay bằng mã mới: giữ dịch vụ chạy nền và không báo là đã tắt.
+ */
+export async function stopCitizenBeacon({ cancelSos = false, restarting = false } = {}) {
   const wasActive = citizen.active;
+  citizen.session += 1;
   clearInterval(citizen.pulseTimer);
   citizen.pulseTimer = null;
   citizen.active = false;
+  citizen.fault = null;
+  citizen.ping = null;
+  citizen.rescueClaim = null;
+  safeRemove(citizen.locationSub);
+  citizen.locationSub = null;
   if (wasActive) {
     await getTransport().stopAdvertise('sos').catch(() => {});
     await persistCitizenState();
     await stopAlarmSiren();
+    if (cancelSos) await queueOwnCancel();
   }
+  if (restarting) return;
+  citizen.background = false;
+  if (wasActive) await Promise.resolve(getTransport().stopBackground?.()).catch(() => {});
   await refreshScan().catch(() => {});
+  if (wasActive) emitBeaconChange();
+}
+
+/**
+ * Nạn nhân trả lời câu hỏi "đã được cứu chưa".
+ * - Đã an toàn: tắt phao; hồ sơ "đã cứu" do máy của đội gửi lên máy chủ.
+ * - Chưa: đội đã ẩn mã phao cũ và máy chủ có thể đã đóng SOS đó, nên hủy mã cũ và phát lại bằng mã mới.
+ */
+export async function answerRescueClaim(isSafe) {
+  if (!citizen.active || !citizen.rescueClaim) return;
+  citizen.rescueClaim = null;
+  if (isSafe) {
+    await stopCitizenBeacon();
+    return;
+  }
+  rescueClaimMutedUntil = Date.now() + RESCUE_CLAIM_MUTE_MS;
+  emitBeaconChange();
+  const { config } = citizen;
+  await stopCitizenBeacon({ cancelSos: true, restarting: true });
+  await startCitizenBeacon(config, { ...generateBeaconIdentity(), startedAt: Date.now() });
+}
+
+/** Sửa số người, tình trạng, mức độ khi phao đang phát mà vẫn giữ nguyên mã phao. */
+export async function updateCitizenConfig(changes) {
+  if (!citizen.active) return citizenSnapshot();
+  citizen.config = { ...citizen.config, ...changes };
+  await refreshBeacon();
+  await ensureQueueLoaded();
+  await syncInFlight; // lượt đang gửi mang dữ liệu cũ, chờ xong rồi mới đánh dấu cần gửi lại
+  const entry = relayQueue[citizen.sosId];
+  if (entry) {
+    entry.syncedStatus = null;
+    persistQueue();
+    syncAfterCurrent();
+  }
+  emitBeaconChange();
+  return citizenSnapshot();
+}
+
+/** Người dùng đã thấy thông báo cứu hộ ở gần: tắt còi và ẩn thông báo. */
+export function dismissCitizenPing() {
+  citizen.ping = null;
+  stopAlarmSiren();
+  emitBeaconChange();
 }
 
 /** Cập nhật toạ độ GPS mới vào gói SOS đang phát. */
 export async function updateCitizenLocation(lat, lng) {
   if (!citizen.active || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
   citizen.config = { ...citizen.config, lat, lng };
-  await advertiseCitizenPacket().then(persistCitizenState).catch(() => {});
+  await refreshBeacon();
 }
 
 /**
  * Trạng thái phao hiện tại. Nếu app vừa được mở lại trong khi phao đang bật trước đó,
  * tự phát lại phao cũ.
  */
-export async function restoreCitizenBeacon() {
-  if (citizen.active) return citizenSnapshot();
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEYS.MY_BEACON);
-    const saved = raw ? JSON.parse(raw) : null;
-    if (saved?.isActive && saved.config && saved.sosId) {
-      return await startCitizenBeacon(saved.config, { sosId: saved.sosId, startedAt: saved.startedAt });
-    }
-  } catch (e) {}
-  return citizenSnapshot();
+let restoring = null;
+
+export function restoreCitizenBeacon() {
+  if (citizen.active) return Promise.resolve(citizenSnapshot());
+  if (!restoring) {
+    restoring = (async () => {
+      const saved = await loadSavedBeacon();
+      if (saved && Date.now() - saved.startedAt < BEACON_RESUME_MAX_MS) {
+        try {
+          return await startCitizenBeacon(saved.config, saved);
+        } catch (e) {}
+      }
+      return citizenSnapshot();
+    })().finally(() => { restoring = null; });
+  }
+  return restoring;
 }
 
 export function getCitizenBeaconState() {
@@ -683,6 +1040,7 @@ function buildSignalList() {
       lng: packet.lng,
       hasLocation: packet.hasLocation,
       minutesActive: packet.minutesActive,
+      contactPhone: relayMetaCache[sosId]?.contactPhone || queued?.contactPhone || '',
       lastSeen: entry.lastSeen,
       isStale: now - entry.lastSeen > SIGNAL_STALE_MS,
     });
@@ -694,7 +1052,7 @@ function buildSignalList() {
 
 function emitSignals() {
   const list = buildSignalList();
-  if (rescuer.onUpdate) rescuer.onUpdate(list);
+  if (rescuer.onUpdate) rescuer.onUpdate(list, { fault: scanFault });
   emit(listeners.onDiscovered, list);
 }
 
@@ -714,7 +1072,10 @@ export async function startRescuerScanner(onUpdate) {
     throw new Error(e?.message || 'Không bắt đầu quét BLE được.');
   }
   clearInterval(rescuer.emitTimer);
-  rescuer.emitTimer = setInterval(emitSignals, 1000);
+  rescuer.emitTimer = setInterval(() => {
+    superviseScan(getTransportStatus());
+    emitSignals();
+  }, 1000);
   emitSignals();
 }
 
@@ -767,6 +1128,7 @@ async function loadChat() {
 async function storeChatMessage(message) {
   const item = {
     ...message,
+    ts: Date.now(),
     sentAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
   };
   const list = await loadChat();
@@ -774,6 +1136,7 @@ async function storeChatMessage(message) {
   chatCache = [item, ...list].slice(0, CHAT_MAX_TOTAL);
   AsyncStorage.setItem(STORAGE_KEYS.CHAT_MESSAGES, JSON.stringify(chatCache)).catch(() => {});
   emit(listeners.onChatMessage, item);
+  if (!item.mine && item.senderRole === 'RESCUER' && citizen.active) alertCitizen('message', 'Tin nhắn từ đội cứu hộ', item.text);
   return item;
 }
 
@@ -788,7 +1151,7 @@ export async function sendQuickChatMessage(senderRole, code, targetSosId = null,
     assertRescuerAuthorized();
   }
   if (isCitizen && !citizen.active) {
-    throw new Error('Hãy kích hoạt phao cứu sinh trước khi gửi tin nhắn.');
+    throw new Error('Hãy bật phao trước khi gửi tin nhắn.');
   }
   const targetId = isCitizen ? citizen.sosId : (targetSosId ?? BROADCAST_ID);
   const position = isCitizen ? citizen.config : rescuer.position;
@@ -822,7 +1185,7 @@ export async function sendFreeTextChatMessage(senderRole, text, targetSosId = nu
     assertRescuerAuthorized();
   }
   if (isCitizen && !citizen.active) {
-    throw new Error('Hãy kích hoạt phao cứu sinh trước khi gửi tin nhắn.');
+    throw new Error('Hãy bật phao trước khi gửi tin nhắn.');
   }
   const targetId = isCitizen ? citizen.sosId : (targetSosId ?? BROADCAST_ID);
   const encoded = encodeTextChunks({
@@ -891,11 +1254,15 @@ async function ensureQueueLoaded() {
       } catch (e) {}
       const cutoff = Date.now() - QUEUE_MAX_AGE_MS;
       Object.values(stored).forEach((entry) => {
+        if (!entry?.sosId) return;
+        // Chỉ dọn tin cũ đã gửi xong; tin chưa gửi phải giữ dù mất mạng nhiều ngày.
+        const unsent = entry.status !== entry.syncedStatus;
         // Gói nghe được trước khi nạp xong bộ nhớ thì giữ bản mới hơn.
-        if (entry?.heardAt > cutoff && !relayQueue[entry.sosId]) relayQueue[entry.sosId] = entry;
+        if ((unsent || entry.heardAt > cutoff) && !relayQueue[entry.sosId]) relayQueue[entry.sosId] = entry;
       });
       queueLoaded = true;
       emit(listeners.onQueueChange, pendingCount());
+      refreshAutoSync();
     })();
   }
   await queueLoading;
@@ -904,11 +1271,34 @@ async function ensureQueueLoaded() {
 function persistQueue() {
   AsyncStorage.setItem(STORAGE_KEYS.RELAY_QUEUE, JSON.stringify(relayQueue)).catch(() => {});
   emit(listeners.onQueueChange, pendingCount());
+  refreshAutoSync();
 }
 
 function pendingCount() {
   return Object.values(relayQueue).filter((e) => e.status !== e.syncedStatus).length;
 }
+
+/** Đồng bộ sau khi lượt đang chạy (nếu có) kết thúc, để chắc chắn gửi được thay đổi vừa ghi. */
+function syncAfterCurrent() {
+  return Promise.resolve(syncInFlight).then(() => syncOfflineQueueToBackend());
+}
+
+async function queueOwnCancel() {
+  await ensureQueueLoaded();
+  const entry = relayQueue[citizen.sosId];
+  if (!entry) return;
+  relayQueue[citizen.sosId] = {
+    ...entry,
+    status: 'CANCELLED',
+    ownerSecret: citizen.secret,
+    note: '',
+    heardAt: Date.now(),
+  };
+  persistQueue();
+  syncAfterCurrent();
+}
+
+const demographicKey = (p) => `${p.hasElderly ? 1 : 0}${p.hasChildren ? 1 : 0}${p.hasInjury ? 1 : 0}`;
 
 function hasSignificantSosChange(existing, packet) {
   if (!existing || existing.syncedStatus !== 'PENDING') return false;
@@ -917,6 +1307,12 @@ function hasSignificantSosChange(existing, packet) {
   }
   if (packet.peopleCount != null && existing.syncedPeopleCount != null && packet.peopleCount !== existing.syncedPeopleCount) {
     return true;
+  }
+  if (existing.syncedDemographic != null && demographicKey(packet) !== existing.syncedDemographic) return true;
+  if (!packet.hasLocation && Number.isFinite(existing.heardLat)) {
+    if (!Number.isFinite(existing.syncedHeardLat)) return true;
+    return haversineMeters(existing.syncedHeardLat, existing.syncedHeardLng, existing.heardLat, existing.heardLng)
+      > RELAY_LOCATION_UPDATE_METERS;
   }
   if (packet.hasLocation) {
     if (!Number.isFinite(existing.syncedLat) || !Number.isFinite(existing.syncedLng)) return true;
@@ -927,12 +1323,31 @@ function hasSignificantSosChange(existing, packet) {
   return false;
 }
 
+/** Vị trí của chính máy này, dùng thay cho phao chưa bắt được GPS mà nó nghe thấy. */
+function listenerPosition() {
+  if (rescuer.position) return rescuer.position;
+  const { active, config } = citizen;
+  return active && config && (config.lat !== 0 || config.lng !== 0) ? { lat: config.lat, lng: config.lng } : null;
+}
+
+/** Giữ vị trí nơi nghe phao rõ nhất: đó là chỗ gần phao nhất. */
+function heardPosition(existing, rssi) {
+  const known = Number.isFinite(existing?.heardLat);
+  const position = listenerPosition();
+  const stronger = typeof rssi === 'number' && rssi > (existing?.heardRssi ?? -Infinity);
+  if (position && (!known || stronger)) {
+    return { heardLat: position.lat, heardLng: position.lng, heardRssi: typeof rssi === 'number' ? rssi : null };
+  }
+  return known ? { heardLat: existing.heardLat, heardLng: existing.heardLng, heardRssi: existing.heardRssi ?? null } : {};
+}
+
 /** Ghi nhớ một gói SOS đã nghe được để chuyển tiếp lên máy chủ. */
 function rememberForRelay(packet, rssi, options = {}) {
   const existing = relayQueue[packet.sosId];
-  if (existing?.status === 'RESOLVED') return;
+  if (existing?.status === 'RESOLVED' || existing?.status === 'CANCELLED') return;
   const isNew = !existing;
-  const dirtyUpdate = hasSignificantSosChange(existing, packet);
+  const heard = packet.hasLocation || options.isOwnBeacon ? {} : heardPosition(existing, rssi);
+  const dirtyUpdate = hasSignificantSosChange(existing && { ...existing, ...heard }, packet);
   const meta = relayMetaCache[packet.sosId] || {};
   const contactPhone = options.contactPhone || meta.contactPhone || existing?.contactPhone || '';
   const citizenId = options.citizenId || meta.citizenId || existing?.citizenId || null;
@@ -943,6 +1358,10 @@ function rememberForRelay(packet, rssi, options = {}) {
     status: 'PENDING',
     note: existing?.note || '',
     heardAt: Date.now(),
+    packetAt: Date.now(), // lúc nghe được gói, để máy chủ không lấy gói cũ đè gói mới
+    ...heard,
+    syncedHeardLat: existing?.syncedHeardLat ?? null,
+    syncedHeardLng: existing?.syncedHeardLng ?? null,
     isOwnBeacon: Boolean(options.isOwnBeacon || existing?.isOwnBeacon),
     contactPhone,
     citizenId,
@@ -951,6 +1370,7 @@ function rememberForRelay(packet, rssi, options = {}) {
     syncedLng: existing?.syncedLng ?? null,
     syncedSeverity: existing?.syncedSeverity ?? null,
     syncedPeopleCount: existing?.syncedPeopleCount ?? null,
+    syncedDemographic: existing?.syncedDemographic ?? null,
   };
   // Gói SOS tới vài lần mỗi giây: chỉ ghi xuống bộ nhớ máy khi có phao mới hoặc có cập nhật cần sync lại.
   if (isNew || dirtyUpdate) {
@@ -985,12 +1405,14 @@ export async function markVictimResolvedOffline(sosSignal, note = 'Đã đưa l�
   await ensureQueueLoaded();
   const existing = relayQueue[sosSignal.sosId];
   relayQueue[sosSignal.sosId] = {
+    ...existing, // giữ SĐT / tài khoản nạn nhân đã nhận được
     sosId: sosSignal.sosId,
     hex_packet: sosSignal.hex,
     rssi: typeof sosSignal.smoothedRSSI === 'number' ? Math.round(sosSignal.smoothedRSSI) : null,
     status: 'RESOLVED',
     note: `[Cứu hộ Ngoại tuyến] ${note}`,
     heardAt: Date.now(),
+    packetAt: sosSignal.lastSeen || existing?.packetAt || Date.now(),
     syncedStatus: existing?.syncedStatus || null,
   };
   rescuer.signals.delete(sosSignal.sosId);
@@ -1023,8 +1445,10 @@ export function syncOfflineQueueToBackend() {
 async function runSync() {
   try {
     await ensureQueueLoaded();
+    // Máy chủ chỉ nhận "đã cứu" từ tài khoản đội: đã đăng xuất thì giữ lại chờ đăng nhập, không gửi để bị bỏ qua.
+    const canResolve = !bleAuthContext.enforced || bleAuthContext.role === 'RESCUER';
     const batch = Object.values(relayQueue)
-      .filter((e) => e.status !== e.syncedStatus)
+      .filter((e) => e.status !== e.syncedStatus && (canResolve || e.status !== 'RESOLVED'))
       .slice(0, SYNC_BATCH_SIZE)
       .map((e) => ({ ...e }));
     if (batch.length === 0) return { success: true, syncedCount: 0, empty: true };
@@ -1033,20 +1457,24 @@ async function runSync() {
       method: 'POST',
       body: JSON.stringify({
         device_id: await getDeviceId(),
-        packets: batch.map(({ hex_packet, rssi, status, note, contactPhone, citizenId, isOwnBeacon }) => ({
+        packets: batch.map(({ hex_packet, rssi, status, note, contactPhone, citizenId, isOwnBeacon, ownerSecret, packetAt, heardAt, heardLat, heardLng }) => ({
           hex_packet,
+          age_seconds: Math.max(0, Math.round((Date.now() - (packetAt || heardAt)) / 1000)),
+          ...(Number.isFinite(heardLat) && Number.isFinite(heardLng) ? { heard_lat: heardLat, heard_lng: heardLng } : {}),
           rssi,
           status,
           note,
           ...(contactPhone ? { contact_phone: contactPhone } : {}),
           ...(citizenId ? { citizen_id: citizenId } : {}),
           ...(isOwnBeacon ? { is_own_beacon: true } : {}),
+          ...(status === 'CANCELLED' && ownerSecret ? { owner_secret: ownerSecret } : {}),
         })),
       }),
     });
 
     const retryIndexes = new Set((data.rejected || []).filter((r) => r.retry).map((r) => r.index));
     const invalidIndexes = new Set((data.rejected || []).filter((r) => !r.retry).map((r) => r.index));
+    const itemByIndex = new Map((data.synced_items || []).map((i) => [i.index, i]));
     const resolveIgnored = (data.synced_items || []).filter((i) => i.resolve_ignored).length;
 
     batch.forEach((sent, index) => {
@@ -1056,6 +1484,8 @@ async function runSync() {
         delete relayQueue[sent.sosId]; // gói hỏng: bỏ hẳn, không gửi lại mãi
         return;
       }
+      // Máy chủ bản cũ chưa biết lệnh hủy: giữ lại để gửi lại sau, không coi là đã hủy.
+      if (sent.status === 'CANCELLED' && itemByIndex.get(index)?.cancel_ignored === undefined) return;
       // Nếu trong lúc gửi mục này đã đổi trạng thái (vd. vừa đánh dấu đã cứu) thì lần sau gửi tiếp.
       current.syncedStatus = sent.status;
       const decoded = decodePacket(sent.hex_packet);
@@ -1063,9 +1493,13 @@ async function runSync() {
         if (decoded.hasLocation) {
           current.syncedLat = decoded.lat;
           current.syncedLng = decoded.lng;
+        } else if (Number.isFinite(sent.heardLat)) {
+          current.syncedHeardLat = sent.heardLat;
+          current.syncedHeardLng = sent.heardLng;
         }
         current.syncedSeverity = decoded.severity;
         current.syncedPeopleCount = decoded.peopleCount;
+        current.syncedDemographic = demographicKey(decoded);
       }
     });
     persistQueue();
@@ -1093,6 +1527,8 @@ const subscribe = (set) => (callback) => {
 
 export const subscribeToPing = subscribe(listeners.onPing);
 export const subscribeToResolved = subscribe(listeners.onResolved);
+export const subscribeToPingAck = subscribe(listeners.onPingAck);
+export const subscribeToBeaconChange = subscribe(listeners.onBeaconChange);
 export const subscribeToPulse = subscribe(listeners.onPulse);
 export const subscribeToDiscovered = subscribe(listeners.onDiscovered);
 export const subscribeToChatMessage = subscribe(listeners.onChatMessage);

@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import API from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { P } from '../../constants/palette';
 
 export default function PasswordScreen({ route, navigation }) {
   const reset = route.params?.mode === 'reset';
@@ -74,12 +75,12 @@ export default function PasswordScreen({ route, navigation }) {
   </ScrollView>;
 }
 const styles = StyleSheet.create({
-  content: { padding: 24, gap: 14, backgroundColor: '#F7F9FC', flexGrow: 1 },
-  title: { fontSize: 24, fontWeight: '700', color: '#102A43' },
+  content: { padding: 24, gap: 14, backgroundColor: P.slate50, flexGrow: 1 },
+  title: { fontSize: 24, fontWeight: '700', color: P.slate900 },
   label: { fontWeight: '600', marginTop: 6 },
-  input: { borderWidth: 1, borderColor: '#BCCCDC', borderRadius: 8, padding: 12, backgroundColor: '#FFF', color: '#102A43' },
-  button: { backgroundColor: '#B7131A', padding: 14, borderRadius: 8 },
+  input: { borderWidth: 1, borderColor: P.slate300, borderRadius: 8, padding: 12, backgroundColor: P.white, color: P.slate900 },
+  button: { backgroundColor: P.red700, padding: 14, borderRadius: 8 },
   buttonDisabled: { opacity: 0.5 },
-  buttonText: { color: '#FFF', textAlign: 'center', fontWeight: '700' },
-  error: { color: '#B91C1C' }, message: { color: '#166534' },
+  buttonText: { color: P.white, textAlign: 'center', fontWeight: '700' },
+  error: { color: P.red700 }, message: { color: P.green700 },
 });

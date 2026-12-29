@@ -317,8 +317,15 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
                       </p>
                       <p className="text-xs font-bold text-slate-800 mt-1">{sos.address || 'Không có mô tả địa chỉ cụ thể'}</p>
                       <p className="text-xs text-slate-400 font-mono mt-0.5">
-                        Tọa độ: {sos.location_lat}, {sos.location_lng} ({sos.location_source === 'BLE_OFFLINE' ? 'ngoại tuyến, BLE' : sos.location_source || 'GPS'})
+                        {sos.location_lat == null
+                          ? 'Chưa rõ vị trí: phao Bluetooth chưa bắt được GPS'
+                          : `Tọa độ: ${sos.location_lat}, ${sos.location_lng} (${sos.location_source === 'BLE_OFFLINE' ? 'ngoại tuyến, BLE' : sos.location_source || 'GPS'})`}
                       </p>
+                      {sos.supplies_needed?.ble_location === 'NEARBY' && (
+                        <p className="text-xs text-amber-700 font-bold mt-0.5">
+                          Vị trí gần đúng: lấy theo máy nghe được phao, người cần cứu ở quanh đó.
+                        </p>
+                      )}
                       <p className="mt-1 text-xs text-slate-500">Nguồn gửi: {getSosOriginMeta(sos).label}{sos.zone_name && ` · Vùng: ${sos.zone_name}`}</p>
                     </div>
 

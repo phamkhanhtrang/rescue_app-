@@ -97,12 +97,15 @@ def _collect_signals(sos):
         flags.append({'code': code, 'points': points, 'text': text})
 
     now = timezone.now()
-    lat = float(sos.location_lat)
-    lng = float(sos.location_lng)
+    has_location = sos.location_lat is not None and sos.location_lng is not None
+    lat = float(sos.location_lat) if has_location else None
+    lng = float(sos.location_lng) if has_location else None
     ai = sos.ai_analysis or {}
 
     # ── 1. Kiểm tra dữ liệu bậy / cờ đỏ ────────────────────────────────────
-    if _is_implausible_location(lat, lng):
+    if not has_location:
+        warnings.append('Phao Bluetooth chưa bắt được GPS nên chưa rõ vị trí.')
+    elif _is_implausible_location(lat, lng):
         add_flag('IMPLAUSIBLE_LOCATION', -40, 'Tọa độ nằm ngoài lãnh thổ Việt Nam hoặc là tọa độ mặc định.')
 
     if _is_fake_phone(sos.contact_phone):
@@ -121,12 +124,13 @@ def _collect_signals(sos):
         burst_q |= Q(citizen_id=sos.citizen_id)
     if sos.contact_phone:
         burst_q |= Q(contact_phone=sos.contact_phone)
-    if burst_q:
+    if burst_q and has_location:
         recent_open = list(
             SOSSignal.objects.filter(
                 burst_q,
                 sent_at__gte=now - timedelta(hours=1),
                 status__in=['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'],
+                location_lat__isnull=False, location_lng__isnull=False,
             ).exclude(pk=sos.pk).values('location_lat', 'location_lng')[:10]
         )
         far_count = sum(
@@ -187,6 +191,8 @@ def _collect_signals(sos):
             add_reason('NOTE_CONSISTENT', 10, 'Model A xác nhận ghi chú là lời cầu cứu và khớp với thông tin đã điền.')
 
     # ── 4. Đối chiếu xung quanh (SOS lân cận, CrowdReport, Thiên tai) ──────
+    if not has_location:
+        return reasons, flags, warnings
     # 500m ~ 0.005 độ
     deg_500 = 0.0055
     nearby_sos = SOSSignal.objects.filter(
@@ -430,7 +436,7 @@ def evaluate_sos(sos_id, neighbors: bool = True) -> dict:
         _notify_citizen_verification(sos, notify_tier, notify_reason)
 
     # Chấm lại hàng xóm (1 tầng) chỉ khi SOS mới có GPS chuẩn và không bị loại
-    if neighbors and sos.location_source == 'GPS' and tier != 'AUTO_REJECTED':
+    if neighbors and sos.location_source == 'GPS' and sos.location_lat is not None and tier != 'AUTO_REJECTED':
         rescore_around(float(sos.location_lat), float(sos.location_lng), radius_m=500, exclude_id=sos.pk)
 
     return verification_payload

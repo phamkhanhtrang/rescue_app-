@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { P } from '../constants/palette';
 
 function RoleScreenLayout({ children, hasTabs }) {
   const insets = useSafeAreaInsets();
@@ -25,5 +26,5 @@ export default function renderRoleScreen({ children, route }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F8F9FA' },
+  screen: { flex: 1, backgroundColor: P.slate50 },
 });

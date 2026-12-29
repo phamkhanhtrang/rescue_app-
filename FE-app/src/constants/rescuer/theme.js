@@ -6,54 +6,57 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { P } from '../palette';
+
 export const RCOLORS = {
   // ── Thương hiệu ────────────────────────────────
-  primary:       '#B7131A',   // Đỏ khẩn cấp (SOS, Ban Chỉ Huy, NGUY CẤP)
-  primaryDark:   '#8B0E13',
-  primaryLight:  '#FDEAEA',
+  primary:       P.red700,   // Đỏ khẩn cấp (SOS, Ban Chỉ Huy, NGUY CẤP)
+  primaryDark:   P.red900,
+  primaryLight:  P.red50,
+  action:        P.blue700,   // Nút, liên kết, mục đang chọn (không phải khẩn cấp)
 
   // ── Nền ────────────────────────────────────────
-  bgApp:         '#F8F9FA',   // Nền toàn ứng dụng
-  bgWhite:       '#FFFFFF',
-  bgDark:        '#0F172A',   // Header tối, bản đồ đêm
-  bgNavy:        '#1E293B',   // Card tối command center
-  bgNavyLight:   '#334155',   // Card navy nhạt hơn
-  bgTeal:        '#0F766E',   // Hỗ trợ tác chiến
-  bgBlue:        '#1D4ED8',   // Blue accent
+  bgApp:         P.slate50,   // Nền toàn ứng dụng
+  bgWhite:       P.white,
+  bgDark:        P.slate900,   // Header tối, bản đồ đêm
+  bgNavy:        P.slate800,   // Card tối command center
+  bgNavyLight:   P.slate700,   // Card navy nhạt hơn
+  bgTeal:        P.green700,   // Hỗ trợ tác chiến
+  bgBlue:        P.blue700,   // Blue accent
 
   // ── Văn bản ────────────────────────────────────
-  textPrimary:   '#0F172A',
-  textSecondary: '#64748B',
-  textHint:      '#94A3B8',
-  textWhite:     '#FFFFFF',
-  textBlue:      '#1D4ED8',
-  textTeal:      '#0F766E',
-  textRed:       '#B7131A',
+  textPrimary:   P.slate900,
+  textSecondary: P.slate500,
+  textHint:      P.slate400,
+  textWhite:     P.white,
+  textBlue:      P.blue700,
+  textTeal:      P.green700,
+  textRed:       P.red700,
 
   // ── Trạng thái ─────────────────────────────────
-  statusGreen:   '#16A34A',
-  statusOrange:  '#EA580C',
-  statusRed:     '#B7131A',
-  statusBlue:    '#1D4ED8',
-  statusPurple:  '#7C3AED',
+  statusGreen:   P.green600,
+  statusOrange:  P.orange600,
+  statusRed:     P.red700,
+  statusBlue:    P.blue700,
+  statusPurple:  P.purple600,
 
   // ── Độ thiếu hụt nhân lực ─────────────────────
-  urgentRed:     '#B7131A',   // THIẾU X - CẦN GẤP
-  urgentOrange:  '#EA580C',   // Cảnh báo
-  sufficientGreen:'#16A34A',  // ĐỦ QUÂN SỐ
+  urgentRed:     P.red700,   // THIẾU X - CẦN GẤP
+  urgentOrange:  P.orange600,   // Cảnh báo
+  sufficientGreen:P.green600,  // ĐỦ QUÂN SỐ
 
   // ── UI ─────────────────────────────────────────
-  border:        '#E2E8F0',
-  borderDark:    '#334155',
+  border:        P.slate200,
+  borderDark:    P.slate700,
   shadow:        'rgba(15,23,42,0.08)',
   shadowRed:     'rgba(183,19,26,0.35)',
   overlay:       'rgba(15,23,42,0.65)',
-  blockchain:    '#1D4ED8',
+  blockchain:    P.blue700,
 };
 
 export const RFONTS = {
-  xs:        10,
-  sm:        12,
+  xs:        12,
+  sm:        13,
   base:      14,
   md:        16,
   lg:        18,
@@ -88,25 +91,18 @@ export const RRADIUS = {
 
 export const RSHADOWS = {
   card: {
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 3,
   },
   elevated: {
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
     elevation: 6,
-  },
-  redGlow: {
-    shadowColor: '#B7131A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    elevation: 8,
   },
 };
 

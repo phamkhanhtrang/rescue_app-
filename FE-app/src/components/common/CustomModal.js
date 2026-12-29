@@ -14,6 +14,8 @@
  *   bullets        (string[])  - Danh sách gạch đầu dòng ngắn (tuỳ chọn)
  *   confirmText    (string)    - Nhãn nút xác nhận (default: "Đồng ý")
  *   cancelText     (string)    - Nhãn nút hủy (default: "Hủy")
+ *   secondaryText  (string)    - Nhãn lựa chọn thứ ba, hiện thành hàng riêng (tùy chọn)
+ *   onSecondary    (func)      - Event khi nhấn lựa chọn thứ ba
  *   onConfirm      (func)      - Event khi nhấn nút đồng ý/xác nhận
  *   onCancel       (func)      - Event khi nhấn nút hủy / đóng modal
  * ─────────────────────────────────────────────────────────────────────────────
@@ -30,62 +32,63 @@ import {
   Animated,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { P } from '../../constants/palette';
 
 
 const TYPE_CONFIG = {
   info: {
     icon: 'information-outline',
-    color: '#2563EB',
-    darkColor: '#38BDF8',
-    lightBg: '#EFF6FF',
+    color: P.blue700,
+    darkColor: P.sky400,
+    lightBg: P.blue50,
     darkBg: 'rgba(56, 189, 248, 0.16)',
-    btnBg: '#0F172A',
-    darkBtnBg: '#0284C7',
+    btnBg: P.slate900,
+    darkBtnBg: P.blue700,
   },
   success: {
     icon: 'check-circle-outline',
-    color: '#16A34A',
-    darkColor: '#4ADE80',
-    lightBg: '#DCFCE7',
+    color: P.green600,
+    darkColor: P.green400,
+    lightBg: P.green100,
     darkBg: 'rgba(34, 197, 94, 0.16)',
-    btnBg: '#16A34A',
-    darkBtnBg: '#16A34A',
+    btnBg: P.green600,
+    darkBtnBg: P.green600,
   },
   warning: {
     icon: 'alert-outline',
-    color: '#EA580C',
-    darkColor: '#FBBF24',
-    lightBg: '#FFEDD5',
+    color: P.orange600,
+    darkColor: P.amber400,
+    lightBg: P.amber100,
     darkBg: 'rgba(245, 158, 11, 0.16)',
-    btnBg: '#0F172A',
-    darkBtnBg: '#D97706',
+    btnBg: P.slate900,
+    darkBtnBg: P.amber600,
   },
   error: {
     icon: 'alert-octagon-outline',
-    color: '#B7131A',
-    darkColor: '#F87171',
-    lightBg: '#FEE2E2',
+    color: P.red700,
+    darkColor: P.red400,
+    lightBg: P.red50,
     darkBg: 'rgba(239, 68, 68, 0.18)',
-    btnBg: '#B7131A',
-    darkBtnBg: '#DC2626',
+    btnBg: P.red700,
+    darkBtnBg: P.red600,
   },
   danger: {
     icon: 'shield-alert-outline',
-    color: '#B7131A',
-    darkColor: '#F87171',
-    lightBg: '#FEE2E2',
+    color: P.red700,
+    darkColor: P.red400,
+    lightBg: P.red50,
     darkBg: 'rgba(239, 68, 68, 0.18)',
-    btnBg: '#B7131A',
-    darkBtnBg: '#DC2626',
+    btnBg: P.red700,
+    darkBtnBg: P.red600,
   },
   confirm: {
     icon: 'help-circle-outline',
-    color: '#1D4ED8',
-    darkColor: '#38BDF8',
-    lightBg: '#EFF6FF',
+    color: P.blue700,
+    darkColor: P.sky400,
+    lightBg: P.blue50,
     darkBg: 'rgba(56, 189, 248, 0.16)',
-    btnBg: '#0F172A',
-    darkBtnBg: '#0284C7',
+    btnBg: P.slate900,
+    darkBtnBg: P.blue700,
   },
 };
 
@@ -99,6 +102,8 @@ const CustomModal = ({
   bullets = [],
   confirmText = 'Đồng ý',
   cancelText = 'Hủy',
+  secondaryText = '',
+  onSecondary,
   onConfirm,
   onCancel,
   children,
@@ -151,8 +156,8 @@ const CustomModal = ({
               style={[
                 styles.cardContainer,
                 {
-                  backgroundColor: isDark ? '#111827' : '#FFFFFF',
-                  borderColor: isDark ? `${accentColor}45` : '#E2E8F0',
+                  backgroundColor: isDark ? P.slate900 : P.white,
+                  borderColor: isDark ? `${accentColor}45` : P.slate200,
                   transform: [{ scale: scaleAnim }],
                 },
               ]}
@@ -174,13 +179,13 @@ const CustomModal = ({
               )}
 
               {!!title && (
-                <Text style={[styles.title, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
+                <Text style={[styles.title, { color: isDark ? P.slate50 : P.slate900 }]}>
                   {title}
                 </Text>
               )}
 
               {!!message && (
-                <Text style={[styles.message, { color: isDark ? '#94A3B8' : '#475569' }]}>
+                <Text style={[styles.message, { color: isDark ? P.slate400 : P.slate600 }]}>
                   {message}
                 </Text>
               )}
@@ -190,15 +195,15 @@ const CustomModal = ({
                   style={[
                     styles.bulletsBox,
                     {
-                      backgroundColor: isDark ? '#0B1120' : '#F8FAFC',
-                      borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
+                      backgroundColor: isDark ? P.night : P.slate50,
+                      borderColor: isDark ? 'rgba(255,255,255,0.08)' : P.slate200,
                     },
                   ]}
                 >
                   {bullets.map((b, i) => (
                     <View key={i} style={styles.bulletRow}>
                       <MaterialCommunityIcons name="circle-small" size={18} color={accentColor} />
-                      <Text style={[styles.bulletText, { color: isDark ? '#CBD5E1' : '#334155' }]}>
+                      <Text style={[styles.bulletText, { color: isDark ? P.slate300 : P.slate700 }]}>
                         {b}
                       </Text>
                     </View>
@@ -208,6 +213,25 @@ const CustomModal = ({
 
               {children}
 
+              {!!secondaryText && (
+                <TouchableOpacity
+                  style={[
+                    styles.btn,
+                    styles.btnSecondary,
+                    {
+                      backgroundColor: isDark ? P.slate800 : P.slate100,
+                      borderColor: isDark ? 'rgba(255,255,255,0.1)' : P.slate200,
+                    },
+                  ]}
+                  onPress={onSecondary}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.btnCancelText, { color: isDark ? P.slate50 : P.slate900 }]}>
+                    {secondaryText}
+                  </Text>
+                </TouchableOpacity>
+              )}
+
               {/* Action Buttons */}
               <View style={styles.buttonRow}>
                 {isConfirmMode && onCancel && (
@@ -216,14 +240,14 @@ const CustomModal = ({
                       styles.btn,
                       styles.btnCancel,
                       {
-                        backgroundColor: isDark ? '#1E293B' : '#F1F5F9',
-                        borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#DDE3ED',
+                        backgroundColor: isDark ? P.slate800 : P.slate100,
+                        borderColor: isDark ? 'rgba(255,255,255,0.1)' : P.slate200,
                       },
                     ]}
                     onPress={onCancel}
                     activeOpacity={0.75}
                   >
-                    <Text style={[styles.btnCancelText, { color: isDark ? '#CBD5E1' : '#475569' }]}>
+                    <Text style={[styles.btnCancelText, { color: isDark ? P.slate300 : P.slate600 }]}>
                       {cancelText}
                     </Text>
                   </TouchableOpacity>
@@ -266,7 +290,7 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     borderWidth: 1,
     elevation: 12,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.25,
     shadowRadius: 18,
@@ -288,9 +312,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   badgeText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 0.6,
   },
   title: {
     fontSize: 18,
@@ -335,6 +358,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
   },
+  btnSecondary: {
+    width: '100%',
+    borderWidth: 1,
+    marginBottom: 10,
+  },
   btnCancel: {
     flex: 1,
     borderWidth: 1,
@@ -348,7 +376,7 @@ const styles = StyleSheet.create({
   btnConfirmText: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: P.white,
   },
 });
 

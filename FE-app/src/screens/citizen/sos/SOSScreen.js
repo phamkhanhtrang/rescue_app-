@@ -28,20 +28,23 @@ import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import CustomModal from '../../../components/common/CustomModal';
 import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
 import { useAuth } from '../../../context/AuthContext';
+import { openBeacon } from '../../../utils/openBeacon';
 import API from '../../../services/api';
 import { getDraft, setDraft, remember, clearDraft, records, trackingKey } from '../../../services/sosStorage';
 import { requestSinglePermission } from '../../../services/permissionService';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const EMERGENCY_TYPES = [
-  { id: 'RESCUE', label: 'Cứu hộ / Sơ tán', icon: '🚨', color: COLORS.primary },
-  { id: 'MEDICAL', label: 'Y tế / Cấp cứu', icon: '🏥', color: '#1565C0' },
-  { id: 'FOOD', label: 'Lương thực / Tiếp tế', icon: '🍽️', color: '#2E7D32' },
-  { id: 'OTHER', label: 'Khác', icon: 'ℹ️', color: '#546E7A' },
+  { id: 'RESCUE', label: 'Cứu hộ / Sơ tán', icon: 'alarm-light-outline', color: COLORS.primary },
+  { id: 'MEDICAL', label: 'Y tế / Cấp cứu', icon: 'medical-bag', color: P.blue700 },
+  { id: 'FOOD', label: 'Lương thực / Tiếp tế', icon: 'silverware-fork-knife', color: P.green700 },
+  { id: 'OTHER', label: 'Khác', icon: 'information-outline', color: P.slate500 },
 ];
 
 const SOSScreen = ({ navigation }) => {
-  const { userInfo } = useAuth();
+  const { userInfo, userRole } = useAuth();
   const [selectedType, setSelectedType] = useState('RESCUE');
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(false);
@@ -139,7 +142,7 @@ const SOSScreen = ({ navigation }) => {
 
   const validateForm = () => {
     if (!location) {
-      showModal('error', 'Thiếu vị trí cứu hộ', 'Vui lòng chạm vào biểu tượng định vị hoặc ghim trên bản đồ.');
+      showModal('error', 'Thiếu vị trí cứu hộ', 'Hãy bật GPS, chạm vào bản đồ, hoặc nhập địa chỉ rồi bấm Tìm.');
       return false;
     }
     if (!address.trim()) {
@@ -161,7 +164,7 @@ const SOSScreen = ({ navigation }) => {
       return false;
     }
     if (description.trim().length < 10) {
-      showModal('error', 'Thiếu ghi chú mô tả', 'Vui lòng nhập ghi chú mô tả tình huống tối thiểu 10 ký tự.');
+      showModal('error', 'Thiếu mô tả tình huống', 'Hãy viết ngắn gọn chuyện đang xảy ra (ít nhất 10 ký tự), ví dụ: nước ngập 1m, có người già.');
       return false;
     }
     return true;
@@ -261,6 +264,14 @@ const SOSScreen = ({ navigation }) => {
           error.message,
           () => navigation.navigate('SOSTrackingScreen', { sosId: error.data.sos_id }),
           'Xem SOS đang xử lý',
+        );
+      } else if (error.status === 0) {
+        showModal(
+          'confirm',
+          'Chưa gửi được SOS vì mất kết nối',
+          'Nội dung bạn nhập vẫn còn. Trong lúc chờ mạng, hãy bật Phao Bluetooth để đội cứu hộ ở gần dò thấy bạn.',
+          () => openBeacon(navigation, userRole),
+          'Bật phao',
         );
       } else {
         showModal('error', 'Chưa gửi được SOS', error.message || 'Không thể kết nối máy chủ. Vui lòng thử lại.');
@@ -369,7 +380,7 @@ const SOSScreen = ({ navigation }) => {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <SentinelHeader showBack onBack={() => navigation.goBack()} />
+      <SentinelHeader showBack onBack={() => navigation.goBack()} title="Gửi yêu cầu SOS" />
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -383,14 +394,14 @@ const SOSScreen = ({ navigation }) => {
         >
           {/* ─── 1. GPS status badge ───────────────────────────────────────── */}
           <View style={styles.gpsBadge}>
-            <View style={[styles.gpsDot, !location && { backgroundColor: '#FB8C00' }]} />
-            <Text style={[styles.gpsLabel, !location && { color: '#FB8C00' }]}>
-              {location ? `VỊ TRÍ XÁC ĐỊNH · ${locationSource}` : 'CHƯA DÒ ĐƯỢC VỊ TRÍ'}
+            <View style={[styles.gpsDot, !location && { backgroundColor: P.amber600 }]} />
+            <Text style={[styles.gpsLabel, !location && { color: P.amber600 }]}>
+              {location ? `Vị trí xác định · ${locationSource}` : 'Chưa dò được vị trí'}
             </Text>
-            <Text style={styles.gpsIcon}>📡</Text>
+            <Text style={styles.gpsIcon}><Ico name="satellite-uplink" size={14} /></Text>
           </View>
 
-          <Text style={styles.sectionTitle}>VỊ TRÍ CỨU HỘ KHẨN CẤP *</Text>
+          <Text style={styles.sectionTitle}>Vị trí cứu hộ khẩn cấp *</Text>
 
           {/* ─── 2. Map & Auto Detect Action ───────────────────────────────── */}
           <View style={styles.mapContainer}>
@@ -414,7 +425,7 @@ const SOSScreen = ({ navigation }) => {
 
             <View style={styles.mapBadge}>
               <View style={styles.badgeDot} />
-              <Text style={styles.badgeText}>CHẠM BẢN ĐỒ ĐỂ GHIM VỊ TRÍ</Text>
+              <Text style={styles.badgeText}>Chạm bản đồ để ghim vị trí</Text>
             </View>
 
             {/* Floating GPS locate icon button */}
@@ -425,9 +436,9 @@ const SOSScreen = ({ navigation }) => {
               disabled={detectingGps}
             >
               {detectingGps ? (
-                <ActivityIndicator size="small" color="#1565C0" />
+                <ActivityIndicator size="small" color={P.blue700} />
               ) : (
-                <Text style={{ fontSize: 20 }}>🎯</Text>
+                <Ico name="crosshairs-gps" size={20} color={COLORS.action} />
               )}
             </TouchableOpacity>
           </View>
@@ -441,26 +452,14 @@ const SOSScreen = ({ navigation }) => {
               value={address}
               onChangeText={setAddress}
             />
-            <TouchableOpacity
-              style={styles.locateIconBtn}
-              onPress={() => handleDetectLocation(false)}
-              activeOpacity={0.8}
-              disabled={detectingGps}
-            >
-              {detectingGps ? (
-                <ActivityIndicator size="small" color="#1565C0" />
-              ) : (
-                <Text style={{ fontSize: 20 }}>🎯</Text>
-              )}
-            </TouchableOpacity>
             <TouchableOpacity style={styles.searchAddrBtn} onPress={findAddress} activeOpacity={0.8}>
-              <Text style={styles.searchAddrText}>⌕ Tìm</Text>
+              <Text style={styles.searchAddrText}><Ico name="magnify" /> Tìm</Text>
             </TouchableOpacity>
           </View>
 
           {/* ─── 3. Nhu cầu khẩn cấp ───────────────────────────────────────── */}
           <Text style={[styles.sectionTitle, { marginTop: SPACING.lg }]}>
-            NHU CẦU KHẨN CẤP *
+            Nhu cầu khẩn cấp *
           </Text>
 
           <View style={styles.emergencyGrid}>
@@ -476,7 +475,7 @@ const SOSScreen = ({ navigation }) => {
                   onPress={() => setSelectedType(type.id)}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.emergencyIcon}>{type.icon}</Text>
+                  <Ico name={type.icon} size={24} color={isSelected ? COLORS.textWhite : type.color} />
                   <Text style={[
                     styles.emergencyLabel,
                     isSelected && styles.emergencyLabelSelected,
@@ -485,7 +484,7 @@ const SOSScreen = ({ navigation }) => {
                   </Text>
                   {isSelected && (
                     <View style={styles.checkMark}>
-                      <Text style={styles.checkText}>✓</Text>
+                      <Text style={styles.checkText}><Ico name="check" size={11} /></Text>
                     </View>
                   )}
                 </TouchableOpacity>
@@ -495,7 +494,7 @@ const SOSScreen = ({ navigation }) => {
 
           {/* ─── 4. Thông tin người cần hỗ trợ ───────────────────────────────── */}
           <Text style={[styles.sectionTitle, { marginTop: SPACING.md }]}>
-            THÔNG TIN LIÊN HỆ & SỐ LƯỢNG *
+            Thông tin liên hệ & số lượng *
           </Text>
 
           <View style={styles.inputGroup}>
@@ -536,7 +535,7 @@ const SOSScreen = ({ navigation }) => {
 
           {/* ─── 5. Mô tả ngắn ──────────────────────────────────────────────── */}
           <Text style={[styles.sectionTitle, { marginTop: SPACING.md }]}>
-            GHI CHÚ / MÔ TẢ TÌNH HUỐNG * (TỐI THIỂU 10 KÝ TỰ)
+            Ghi chú / mô tả tình huống * (tối thiểu 10 ký tự)
           </Text>
 
           <TextInput
@@ -554,9 +553,9 @@ const SOSScreen = ({ navigation }) => {
           {/* ─── 6. Ảnh hiện trường (Tối đa 5 ảnh) ────────────────────────── */}
           <View style={styles.photoSection}>
             <View style={styles.photoHeaderRow}>
-              <Text style={styles.sectionTitle}>ẢNH HIỆN TRƯỜNG ({images.length}/5)</Text>
+              <Text style={styles.sectionTitle}>Ảnh hiện trường ({images.length}/5)</Text>
               {images.length > 0 && (
-                <Text style={styles.photoHintText}>Chạm ✕ để xóa ảnh</Text>
+                <Text style={styles.photoHintText}>Chạm dấu × để xóa ảnh</Text>
               )}
             </View>
 
@@ -569,7 +568,7 @@ const SOSScreen = ({ navigation }) => {
                     onPress={() => removeImage(index)}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.thumbRemoveIcon}>✕</Text>
+                    <Text style={styles.thumbRemoveIcon}><Ico name="close" size={12} /></Text>
                   </TouchableOpacity>
                 </View>
               ))}
@@ -580,15 +579,17 @@ const SOSScreen = ({ navigation }) => {
                   onPress={() => setPhotoModalVisible(true)}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.addPhotoIcon}>📷</Text>
+                  <Text style={styles.addPhotoIcon}><Ico name="camera-outline" size={22} /></Text>
                   <Text style={styles.addPhotoText}>+ Thêm ảnh</Text>
                   <Text style={styles.addPhotoLimit}>({5 - images.length} còn lại)</Text>
                 </TouchableOpacity>
               )}
             </ScrollView>
           </View>
+        </ScrollView>
 
-          {/* ─── 7. Nút GỬI SOS ─────────────────────────────────────────────── */}
+        {/* ─── 7. Nút GỬI SOS: luôn nằm trong tầm tay, không cần cuộn ─────── */}
+        <View style={styles.sendBar}>
           <TouchableOpacity
             style={[styles.sendButton, loading && { opacity: 0.7 }]}
             onPress={handleSend}
@@ -598,12 +599,11 @@ const SOSScreen = ({ navigation }) => {
             {loading ? (
               <ActivityIndicator color={COLORS.textWhite} />
             ) : (
-              <Text style={styles.sendText}>GỬI SOS KHẨN CẤP  ▶</Text>
+              <Text style={styles.sendText}>GỬI SOS KHẨN CẤP</Text>
             )}
           </TouchableOpacity>
-
-          <Text style={styles.noticeText}>Tín hiệu SOS sẽ lập tức truyền đến Trung tâm Điều phối Cứu hộ.</Text>
-        </ScrollView>
+          <Text style={styles.noticeText}>Vui lòng điền đủ các mục có dấu *.</Text>
+        </View>
       </KeyboardAvoidingView>
 
       {/* Modal chọn nguồn ảnh: Camera hoặc Thư viện */}
@@ -623,7 +623,7 @@ const SOSScreen = ({ navigation }) => {
             <Text style={styles.photoModalSubtitle}>Tối đa 5 ảnh để đội cứu hộ nắm rõ tình huống</Text>
 
             <TouchableOpacity style={styles.photoModalOption} onPress={pickImageFromCamera}>
-              <Text style={styles.photoModalOptionIcon}>📸</Text>
+              <Text style={styles.photoModalOptionIcon}><Ico name="camera-outline" size={28} /></Text>
               <View style={styles.photoModalOptionTextWrap}>
                 <Text style={styles.photoModalOptionTitle}>Chụp từ Camera</Text>
                 <Text style={styles.photoModalOptionDesc}>Chụp trực tiếp tình hình ngập lụt, mắc kẹt</Text>
@@ -631,7 +631,7 @@ const SOSScreen = ({ navigation }) => {
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.photoModalOption} onPress={pickImageFromGallery}>
-              <Text style={styles.photoModalOptionIcon}>🖼️</Text>
+              <Text style={styles.photoModalOptionIcon}><Ico name="image-outline" size={28} /></Text>
               <View style={styles.photoModalOptionTextWrap}>
                 <Text style={styles.photoModalOptionTitle}>Chọn từ Thư viện ảnh</Text>
                 <Text style={styles.photoModalOptionDesc}>Tải ảnh sẵn có trong thiết bị</Text>
@@ -655,7 +655,9 @@ const SOSScreen = ({ navigation }) => {
         title={modalConfig.title}
         message={modalConfig.message}
         confirmText={modalConfig.confirmText}
+        cancelText="Đóng"
         onConfirm={modalConfig.onConfirm}
+        onCancel={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
       />
 
       <PermissionPromptModal
@@ -698,16 +700,14 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: COLORS.statusGreen,
-    letterSpacing: 1,
     flex: 1,
   },
-  gpsIcon: { fontSize: 14 },
+  gpsIcon: { color: COLORS.textHint, fontSize: 14 },
 
   sectionTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: FONTS.bold,
     color: COLORS.textSecondary,
-    letterSpacing: 1.2,
     marginBottom: SPACING.xs,
   },
 
@@ -716,7 +716,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.lg,
     overflow: 'hidden',
     marginBottom: SPACING.sm,
-    backgroundColor: '#2C3E50',
+    backgroundColor: P.slate700,
     ...SHADOWS.card,
   },
   map: { flex: 1 },
@@ -740,9 +740,8 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     color: COLORS.textWhite,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: FONTS.bold,
-    letterSpacing: 0.5,
   },
 
   mapGpsLocateBtn: {
@@ -755,7 +754,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgWhite,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
     shadowRadius: 4,
@@ -767,16 +766,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginBottom: SPACING.sm,
-  },
-  locateIconBtn: {
-    width: 48,
-    height: 48,
-    backgroundColor: COLORS.bgWhite,
-    borderRadius: RADIUS.md,
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   searchAddrBtn: {
     height: 48,
@@ -837,6 +826,7 @@ const styles = StyleSheet.create({
   },
   emergencyIcon: { fontSize: 22 },
   emergencyLabel: {
+    textAlign: 'center',
     fontSize: FONTS.sm,
     fontWeight: FONTS.semiBold,
     color: COLORS.textPrimary,
@@ -856,8 +846,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   checkText: {
-    color: '#FFF',
-    fontSize: 11,
+    color: P.white,
+    fontSize: 12,
     fontWeight: FONTS.bold,
   },
 
@@ -883,7 +873,7 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.xs,
   },
   photoHintText: {
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.textHint,
   },
   photoThumbList: {
@@ -898,7 +888,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     overflow: 'hidden',
     position: 'relative',
-    backgroundColor: '#E0E0E0',
+    backgroundColor: P.slate200,
     borderWidth: 1.5,
     borderColor: COLORS.border,
   },
@@ -919,7 +909,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   thumbRemoveIcon: {
-    color: '#FFFFFF',
+    color: P.white,
     fontSize: 12,
     fontWeight: 'bold',
     lineHeight: 14,
@@ -937,16 +927,17 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   addPhotoIcon: {
+    color: COLORS.primary,
     fontSize: 22,
     marginBottom: 2,
   },
   addPhotoText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     color: COLORS.primary,
   },
   addPhotoLimit: {
-    fontSize: 9,
+    fontSize: 12,
     color: COLORS.textSecondary,
     marginTop: 1,
   },
@@ -977,7 +968,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: SPACING.md,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: P.slate50,
     borderRadius: RADIUS.md,
     marginBottom: SPACING.sm,
     gap: SPACING.md,
@@ -1003,7 +994,7 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.md,
     alignItems: 'center',
     borderRadius: RADIUS.md,
-    backgroundColor: '#ECEFF1',
+    backgroundColor: P.slate200,
   },
   photoModalCancelText: {
     fontSize: FONTS.base,
@@ -1011,6 +1002,14 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
 
+  sendBar: {
+    paddingHorizontal: LAYOUT.screenPadding,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.sm,
+    backgroundColor: COLORS.bgWhite,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
   sendButton: {
     backgroundColor: COLORS.primary,
     borderRadius: RADIUS.md,
@@ -1024,7 +1023,6 @@ const styles = StyleSheet.create({
     color: COLORS.textWhite,
     fontSize: FONTS.md,
     fontWeight: FONTS.bold,
-    letterSpacing: 1,
   },
 
   noticeText: {

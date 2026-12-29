@@ -61,7 +61,8 @@ import HistoryScreen        from '../screens/citizen/history/HistoryScreen';
 import ProfileScreen        from '../screens/citizen/profile/ProfileScreen';
 
 // ── Theme ──────────────────────────────────────────────────────────────────
-import { FONTS } from '../constants/citizen/theme';
+import { COLORS, FONTS } from '../constants/citizen/theme';
+import { P } from '../constants/palette';
 
 // ─── Navigator factories ───────────────────────────────────────────────────────
 
@@ -114,13 +115,13 @@ const TabIcon = ({ name, label, focused }) => (
     <MaterialCommunityIcons
       name={name}
       size={28}
-      color={focused ? '#111' : '#888'}
+      color={focused ? COLORS.action : COLORS.textSecondary}
       style={{ marginBottom: 0 }}
     />
     <Text
       style={[
         tabIconStyles.label,
-        { color: focused ? '#111' : '#888' }
+        { color: focused ? COLORS.action : COLORS.textSecondary }
       ]}
       numberOfLines={1}
       ellipsizeMode="tail"
@@ -145,7 +146,6 @@ const tabIconStyles = StyleSheet.create({
   label: {
     fontSize: FONTS.xs,
     fontWeight: FONTS.semiBold,
-    letterSpacing: 0.3,
     maxWidth: 68,
     textAlign: 'center',
     includeFontPadding: false,
@@ -217,10 +217,10 @@ const CitizenTabs = () => {
 
 const tabBarStyles = StyleSheet.create({
   bar: {
-    backgroundColor: '#fff', // Nền trắng
+    backgroundColor: P.white, // Nền trắng
     borderTopWidth: 1,
-    borderTopColor: '#E0E0E0',
-    // shadowColor: '#000', // Loại bỏ shadow cho tối giản
+    borderTopColor: P.slate200,
+    // shadowColor: P.black, // Loại bỏ shadow cho tối giản
     // shadowOffset: { width: 0, height: -3 },
     // shadowOpacity: 0.06,
     // shadowRadius: 8,

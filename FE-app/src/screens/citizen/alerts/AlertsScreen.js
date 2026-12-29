@@ -18,6 +18,8 @@ import API from '../../../services/api';
 import useLiveRefresh from '../../../hooks/useLiveRefresh';
 import { isEmergencyAlert, isSystemNotification, activeAlerts, setAlertLocation } from '../../../services/alertPolicy';
 import { registerPushDevice } from '../../../services/pushSession';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const AlertsScreen = ({ navigation }) => {
   const [activeTab, setActiveTab] = React.useState('official'); // 'official' | 'system'
@@ -118,16 +120,16 @@ const AlertsScreen = ({ navigation }) => {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchAlerts(); }} />}
       >
-        {error ? <Text accessibilityRole="alert" style={{ color: '#b91c1c' }}>{error} Kéo xuống để thử lại.</Text> : null}
+        {error ? <Text accessibilityRole="alert" style={{ color: P.red700 }}>{error} Kéo xuống để thử lại.</Text> : null}
 
         {/* ─── 1. Header section ──────────────────────────────────────────── */}
         <View style={styles.headerSection}>
-          <Text style={styles.opLabel}>THÔNG TIN CHÍNH THỨC</Text>
+          <Text style={styles.opLabel}>Thông tin chính thức</Text>
 
           <View style={styles.titleRow}>
             <Text style={styles.pulseTitle}>Cảnh báo & Chỉ đạo</Text>
             <View style={styles.aiVerified}>
-              <Text style={styles.aiVerifiedText}>BAN CHỈ HUY PCTT</Text>
+              <Text style={styles.aiVerifiedText}>Ban chỉ huy PCTT</Text>
             </View>
           </View>
         </View>
@@ -136,19 +138,19 @@ const AlertsScreen = ({ navigation }) => {
         {!loading && !error && (activeTab === 'official' ? (
           unreadOfficialEmergencyCount > 0 ? (
             <View style={styles.threatBanner}>
-              <Text style={styles.threatBannerIcon}>⚠</Text>
+              <Text style={styles.threatBannerIcon}><Ico name="alert-outline" size={24} /></Text>
               <View style={{ flex: 1 }}>
-                <Text style={styles.threatBannerLabel}>TÌNH TRẠNG NGUY HIỂM TỨC THỜI</Text>
+                <Text style={styles.threatBannerLabel}>Tình trạng nguy hiểm tức thời</Text>
                 <Text style={styles.threatBannerCount}>
-                  {unreadOfficialEmergencyCount} CẢNH BÁO NGUY CẤP CHƯA ĐỌC
+                  {unreadOfficialEmergencyCount} cảnh báo nguy cấp chưa đọc
                 </Text>
               </View>
             </View>
           ) : unreadOfficialCount > 0 ? (
             <View style={styles.directiveBanner}>
-              <MaterialCommunityIcons name="bullhorn" size={26} color="#4F46E5" />
+              <MaterialCommunityIcons name="bullhorn" size={26} color={P.blue700} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.directiveBannerLabel}>BAN CHỈ ĐẠO CỨU TRỢ</Text>
+                <Text style={styles.directiveBannerLabel}>Ban chỉ đạo cứu trợ</Text>
                 <Text style={styles.directiveBannerText}>
                   {unreadOfficialCount} thông báo chỉ đạo chưa đọc
                 </Text>
@@ -156,10 +158,10 @@ const AlertsScreen = ({ navigation }) => {
             </View>
           ) : (
             <View style={styles.safeBanner}>
-              <Text style={styles.safeBannerIcon}>🛡️</Text>
+              <Text style={styles.safeBannerIcon}><Ico name="shield-check-outline" size={24} /></Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.safeBannerLabel}>
-                  {officialAlerts.length > 0 ? 'ĐÃ XEM TẤT CẢ TIN BÁO' : 'CHƯA CÓ CẢNH BÁO'}
+                  {officialAlerts.length > 0 ? 'Đã xem tất cả tin báo' : 'Chưa có cảnh báo'}
                 </Text>
                 <Text style={styles.safeBannerText}>
                   {officialAlerts.length > 0
@@ -171,9 +173,9 @@ const AlertsScreen = ({ navigation }) => {
           )
         ) : (
           <View style={styles.directiveBanner}>
-            <MaterialCommunityIcons name="bell-ring-outline" size={26} color="#4F46E5" />
+            <MaterialCommunityIcons name="bell-ring-outline" size={26} color={P.blue700} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.directiveBannerLabel}>THÔNG BÁO HỆ THỐNG</Text>
+              <Text style={styles.directiveBannerLabel}>Thông báo hệ thống</Text>
               <Text style={styles.directiveBannerText}>
                 {unreadSystemCount > 0
                   ? `${unreadSystemCount} thông báo hệ thống chưa đọc`
@@ -191,7 +193,7 @@ const AlertsScreen = ({ navigation }) => {
             activeOpacity={0.8}
           >
             <Text style={[styles.tabText, activeTab === 'official' && styles.tabTextActiveEmergency]}>
-              🚨 Cảnh báo & Chỉ đạo ({officialAlerts.length})
+              <Ico name="alarm-light-outline" /> Cảnh báo & Chỉ đạo ({officialAlerts.length})
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -200,7 +202,7 @@ const AlertsScreen = ({ navigation }) => {
             activeOpacity={0.8}
           >
             <Text style={[styles.tabText, activeTab === 'system' && styles.tabTextActiveDirective]}>
-              🔔 Hệ thống ({systemAlerts.length})
+              <Ico name="bell-outline" /> Hệ thống ({systemAlerts.length})
             </Text>
           </TouchableOpacity>
         </View>
@@ -213,9 +215,12 @@ const AlertsScreen = ({ navigation }) => {
             </Text>
           ) : error ? null : displayedAlerts.length === 0 ? (
             <View style={{ alignItems: 'center', paddingVertical: 40, backgroundColor: COLORS.bgWhite, borderRadius: RADIUS.md, ...SHADOWS.card, marginBottom: 20 }}>
-              <Text style={{ fontSize: 36, marginBottom: 10 }}>
-                {activeTab === 'official' ? '🛡️' : '🔔'}
-              </Text>
+              <Ico
+                name={activeTab === 'official' ? 'shield-check-outline' : 'bell-outline'}
+                size={36}
+                color={COLORS.textHint}
+                style={{ marginBottom: 10 }}
+              />
               <Text style={{ fontSize: FONTS.base, fontWeight: FONTS.bold, color: COLORS.textPrimary, marginBottom: 4 }}>
                 {activeTab === 'official' ? 'Không có cảnh báo & chỉ đạo' : 'Không có thông báo hệ thống'}
               </Text>
@@ -248,7 +253,7 @@ const AlertsScreen = ({ navigation }) => {
           onPress={() => navigation.navigate('SOSRequestsScreen')}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Ionicons name="time-outline" size={20} color="#1D4ED8" />
+            <Ionicons name="time-outline" size={20} color={P.blue700} />
             <Text style={styles.historyLinkText}>Yêu cầu cứu trợ của bạn</Text>
           </View>
           <Text style={styles.historyArrow}>›</Text>
@@ -276,21 +281,18 @@ const AlertsScreen = ({ navigation }) => {
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
             <View style={styles.offlineIconBox}>
-              <Ionicons name="bluetooth" size={22} color="#38BDF8" />
+              <Ionicons name="bluetooth" size={22} color={P.sky400} />
             </View>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.offlineLinkText}>PHAO CỨU SINH BLUETOOTH</Text>
-                <View style={styles.bleOfflineBadge}>
-                  <Text style={styles.bleOfflineBadgeText}>OFFLINE</Text>
-                </View>
+                <Text style={styles.offlineLinkText}>Phao Bluetooth</Text>
               </View>
               <Text style={styles.offlineLinkSub}>
-                Mất sóng 4G/Wi-Fi: Phát tín hiệu cứu nạn tầm gần, nhận còi Ping & nhắn tin 1-chạm với ca-nô.
+                Khi mất mạng: báo vị trí và nhắn tin cho đội cứu hộ ở gần.
               </Text>
             </View>
           </View>
-          <Ionicons name="chevron-forward" size={20} color="#38BDF8" />
+          <Ionicons name="chevron-forward" size={20} color={P.sky400} />
         </TouchableOpacity>
 
       </ScrollView>
@@ -336,7 +338,6 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: COLORS.textSecondary,
-    letterSpacing: 1.5,
   },
   titleRow: {
     flexDirection: 'row',
@@ -355,17 +356,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#E8F5E9',
+    backgroundColor: P.green100,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
   },
-  aiIcon: { fontSize: 11 },
+  aiIcon: { fontSize: 12 },
   aiVerifiedText: {
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: COLORS.statusGreen,
-    letterSpacing: 0.5,
   },
 
   // ── Threat banner ──────────────────────────────
@@ -386,7 +386,6 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: 'rgba(255,255,255,0.8)',
-    letterSpacing: 0.5,
   },
   threatBannerCount: {
     fontSize: FONTS.base,
@@ -395,7 +394,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   safeBanner: {
-    backgroundColor: '#E8F5E9',
+    backgroundColor: P.green100,
     borderRadius: RADIUS.md,
     padding: SPACING.base,
     flexDirection: 'row',
@@ -403,7 +402,7 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     marginBottom: SPACING.lg,
     borderWidth: 1,
-    borderColor: '#C8E6C9',
+    borderColor: P.green200,
   },
   safeBannerIcon: {
     fontSize: 24,
@@ -411,17 +410,16 @@ const styles = StyleSheet.create({
   safeBannerLabel: {
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
-    color: '#2E7D32',
-    letterSpacing: 0.5,
+    color: P.green700,
   },
   safeBannerText: {
     fontSize: FONTS.sm,
     fontWeight: FONTS.bold,
-    color: '#1B5E20',
+    color: P.green700,
     marginTop: 2,
   },
   directiveBanner: {
-    backgroundColor: '#EEF2FF',
+    backgroundColor: P.blue50,
     borderRadius: RADIUS.md,
     padding: SPACING.base,
     flexDirection: 'row',
@@ -429,7 +427,7 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     marginBottom: SPACING.lg,
     borderWidth: 1,
-    borderColor: '#C7D2FE',
+    borderColor: P.blue200,
   },
   directiveBannerIcon: {
     fontSize: 24,
@@ -437,12 +435,11 @@ const styles = StyleSheet.create({
   directiveBannerLabel: {
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
-    color: '#4F46E5',
-    letterSpacing: 0.5,
+    color: P.blue700,
   },
   directiveBannerText: {
     fontSize: FONTS.xs,
-    color: '#3730A3',
+    color: P.blue700,
     marginTop: 2,
     fontWeight: '600',
     lineHeight: 17,
@@ -451,7 +448,7 @@ const styles = StyleSheet.create({
   // ── Tabs ───────────────────────────────────────
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
     borderRadius: RADIUS.full,
     padding: 4,
     marginBottom: SPACING.lg,
@@ -464,15 +461,15 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
   },
   tabActiveEmergency: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: P.red50,
     borderWidth: 1.5,
-    borderColor: '#EF4444',
+    borderColor: P.red600,
     ...SHADOWS.card,
   },
   tabActiveDirective: {
-    backgroundColor: '#EEF2FF',
+    backgroundColor: P.blue50,
     borderWidth: 1.5,
-    borderColor: '#6366F1',
+    borderColor: P.blue700,
     ...SHADOWS.card,
   },
   tabText: {
@@ -481,11 +478,11 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   tabTextActiveEmergency: {
-    color: '#DC2626',
+    color: P.red600,
     fontWeight: '800',
   },
   tabTextActiveDirective: {
-    color: '#4F46E5',
+    color: P.blue700,
     fontWeight: '800',
   },
 
@@ -543,7 +540,6 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: COLORS.textSecondary,
-    letterSpacing: 1,
   },
   statSub: {
     fontSize: FONTS.xs,
@@ -553,14 +549,14 @@ const styles = StyleSheet.create({
 
   // ── Offline link ───────────────────────────────
   offlineLink: {
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderRadius: RADIUS.lg,
     padding: SPACING.base,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderWidth: 1.5,
-    borderColor: '#0284C7',
+    borderColor: P.blue700,
     marginBottom: SPACING.md,
     ...SHADOWS.card,
   },
@@ -576,30 +572,29 @@ const styles = StyleSheet.create({
   },
   offlineLinkText: {
     fontSize: 12,
-    color: '#FFF',
+    color: P.white,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
   bleOfflineBadge: {
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 4,
   },
   bleOfflineBadgeText: {
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '900',
-    color: '#FFF',
+    color: P.white,
   },
   offlineLinkSub: {
-    fontSize: 11,
-    color: '#94A3B8',
+    fontSize: 12,
+    color: P.slate400,
     marginTop: 2,
     lineHeight: 14,
   },
   offlineArrow: {
     fontSize: FONTS.xl,
-    color: '#38BDF8',
+    color: P.sky400,
     fontWeight: 'bold',
     marginLeft: 8,
   },
@@ -621,7 +616,6 @@ const styles = StyleSheet.create({
     color: COLORS.textWhite,
     fontSize: FONTS.xs,
     fontWeight: FONTS.black,
-    letterSpacing: 1,
   },
 });
 

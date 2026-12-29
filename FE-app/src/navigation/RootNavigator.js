@@ -21,14 +21,17 @@ import { useAuth } from '../context/AuthContext';
 import { useNetworkStatus } from '../context/NetworkContext';
 import { syncOfflineQueueToBackend } from '../services/bleGridService';
 import OfflineBanner from '../components/common/OfflineBanner';
+import BeaconMonitor from '../components/citizen/ble/BeaconMonitor';
 import OfflinePromptModal from '../components/common/OfflinePromptModal';
 import AuthStack from './AuthStack';
 import CitizenStack from './CitizenStack';
 import RescuerStack from './RescuerStack';
+import { openBeacon } from '../utils/openBeacon';
+import { P } from '../constants/palette';
 
 const LoadingScreen = () => (
   <View style={styles.loadingContainer}>
-    <ActivityIndicator size="large" color="#B7131A" />
+    <ActivityIndicator size="large" color={P.red700} />
   </View>
 );
 
@@ -39,6 +42,12 @@ const RootNavigator = () => {
   const { isOffline, justReconnected, isChecking, checkNow } = useNetworkStatus();
   const navigationRef = useNavigationContainerRef();
   const onReady = usePushNotifications(userInfo ? { ...userInfo, role: userRole } : null, navigationRef);
+
+  const [currentRouteName, setCurrentRouteName] = useState(null);
+  const trackRoute = useCallback(
+    () => setCurrentRouteName(navigationRef.getCurrentRoute()?.name || null),
+    [navigationRef]
+  );
 
   const [promptDismissed, setPromptDismissed] = useState(false);
 
@@ -56,13 +65,8 @@ const RootNavigator = () => {
 
     if (userRole === 'RESCUER') {
       navigationRef.navigate('RescuerOfflineScreen');
-    } else if (userRole === 'CITIZEN') {
-      navigationRef.navigate('CitizenTabs', {
-        screen: 'AlertsTab',
-        params: { screen: 'OfflineModeScreen' },
-      });
     } else {
-      navigationRef.navigate('OfflineModeScreen');
+      openBeacon(navigationRef, userRole);
     }
   }, [navigationRef, userRole]);
 
@@ -70,9 +74,6 @@ const RootNavigator = () => {
     return <LoadingScreen />;
   }
 
-  const currentRouteName = navigationRef.isReady()
-    ? navigationRef.getCurrentRoute()?.name
-    : null;
   const alreadyOnOfflineScreen = OFFLINE_SCREEN_NAMES.has(currentRouteName);
   const showOfflineModal = isOffline && !promptDismissed && !alreadyOnOfflineScreen;
 
@@ -81,16 +82,27 @@ const RootNavigator = () => {
       <OfflineBanner
         isOffline={isOffline}
         justReconnected={justReconnected}
+        isRescuer={userRole === 'RESCUER'}
         onOpenOfflineMode={alreadyOnOfflineScreen ? undefined : navigateToOfflineMode}
       />
 
       <View style={styles.navContainer}>
-        <NavigationContainer ref={navigationRef} onReady={onReady}>
+        <NavigationContainer
+          ref={navigationRef}
+          onReady={() => { trackRoute(); onReady?.(); }}
+          onStateChange={trackRoute}
+        >
           {userRole === 'CITIZEN' && <CitizenStack />}
           {userRole === 'RESCUER' && <RescuerStack />}
           {!['CITIZEN', 'RESCUER'].includes(userRole) && <AuthStack />}
         </NavigationContainer>
       </View>
+
+      <BeaconMonitor
+        canRestore={userRole !== 'RESCUER'}
+        hideBar={currentRouteName === 'OfflineModeScreen' || userRole === 'RESCUER'}
+        onOpen={navigateToOfflineMode}
+      />
 
       <OfflinePromptModal
         visible={showOfflineModal}
@@ -115,7 +127,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
   },
 });
 

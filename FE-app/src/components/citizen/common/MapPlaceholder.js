@@ -17,6 +17,7 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Animated } from 'react-native';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
+import { P } from '../../../constants/palette';
 
 const MapPlaceholder = ({
   height = 180,
@@ -40,7 +41,7 @@ const MapPlaceholder = ({
     return () => animation.stop();
   }, []);
 
-  const bgColor = dark ? '#1C2B3A' : '#2C3E50';
+  const bgColor = dark ? P.slate800 : P.slate700;
   const gridColor = dark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.06)';
 
   return (
@@ -152,13 +153,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: '#FFF',
+    borderColor: P.white,
   },
   pinDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
   },
 
   // ── Badge ──────────────────────────────────────

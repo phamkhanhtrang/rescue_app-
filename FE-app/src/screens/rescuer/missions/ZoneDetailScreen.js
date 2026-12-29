@@ -12,7 +12,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, RefreshControl,
-  TouchableOpacity, ActivityIndicator, Modal, Linking,
+  TouchableOpacity, ActivityIndicator, Modal,
 } from 'react-native';
 import * as Location from 'expo-location';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
@@ -31,6 +31,8 @@ import {
   getSosSupplyNeeds,
 } from '../../../utils/rescuerFormatters';
 import { getSosVerification, SOS_STATUS } from '../../../constants/symbols';
+import SosInfo from '../../../components/rescuer/common/SosInfo';
+import { P } from '../../../constants/palette';
 
 const SUPPLY_LABELS = {
   water: 'Nước uống',
@@ -47,9 +49,9 @@ const SUPPLY_LABELS = {
 };
 
 const TRUST_TIER_META = {
-  AUTO_VERIFIED: { label: 'Tin cậy cao', bg: '#DCFCE7', color: '#15803D' },
-  NEED_REVIEW: { label: 'Cần kiểm tra', bg: '#FEF3C7', color: '#B45309' },
-  AUTO_REJECTED: { label: 'Nghi tin giả', bg: '#FEE2E2', color: '#B91C1C' },
+  AUTO_VERIFIED: { label: 'Tin cậy cao' },
+  NEED_REVIEW: { label: 'Cần kiểm tra' },
+  AUTO_REJECTED: { label: 'Nghi tin giả' },
 };
 
 const haversineKm = (lat1, lon1, lat2, lon2) => {
@@ -147,9 +149,9 @@ const ZoneDetailScreen = ({ navigation, route }) => {
   if (loading) {
     return (
       <ScreenSafeArea style={styles.safe}>
-        <RescuerHeader showBack onBack={() => navigation.goBack()} />
+        <RescuerHeader showBack onBack={() => navigation.goBack()} title="Chi tiết khu vực" />
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={RCOLORS.primary} />
+          <ActivityIndicator size="large" color={RCOLORS.action} />
           <Text style={styles.loadingText}>Đang tải chi tiết vùng cứu hộ...</Text>
         </View>
       </ScreenSafeArea>
@@ -199,13 +201,13 @@ const ZoneDetailScreen = ({ navigation, route }) => {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <RescuerHeader showBack onBack={() => navigation.goBack()} showAvatar={false} />
+      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Chi tiết khu vực" showAvatar={false} />
 
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(true)} colors={[RCOLORS.primary]} />
+          <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(true)} colors={[RCOLORS.action]} />
         }
       >
         {/* ── MINI-MAP TƯƠNG TÁC HIỂN THỊ VÙNG SỰ CỐ ──────────────────────── */}
@@ -233,11 +235,11 @@ const ZoneDetailScreen = ({ navigation, route }) => {
               />
               <Marker coordinate={{ latitude: lat, longitude: lng }}>
                 <View style={[styles.zoneCenterPin, { backgroundColor: sevMeta.color }]}>
-                  <MaterialCommunityIcons name="map-marker-alert" size={18} color="#FFF" />
+                  <MaterialCommunityIcons name="map-marker-alert" size={18} color={P.white} />
                 </View>
               </Marker>
               {sosSignals
-                .filter(s => Number.isFinite(Number(s.location_lat)) && Number.isFinite(Number(s.location_lng)))
+                .filter(s => Number(s.location_lat) && Number(s.location_lng))
                 .slice(0, 12)
                 .map(s => (
                   <Marker
@@ -255,13 +257,13 @@ const ZoneDetailScreen = ({ navigation, route }) => {
           )}
 
           <View style={[styles.levelBadge, { backgroundColor: sevMeta.color }]}>
-            <MaterialCommunityIcons name={sevMeta.icon} size={14} color="#FFF" />
+            <MaterialCommunityIcons name={sevMeta.icon} size={14} color={P.white} />
             <Text style={styles.levelBadgeText}>{sevMeta.shortLabel}</Text>
           </View>
 
           {distanceText && (
             <View style={styles.distanceBadge}>
-              <MaterialCommunityIcons name="map-marker-distance" size={14} color="#FFF" />
+              <MaterialCommunityIcons name="map-marker-distance" size={14} color={P.white} />
               <Text style={styles.distanceBadgeText}>Cách {distanceText}</Text>
             </View>
           )}
@@ -271,7 +273,6 @@ const ZoneDetailScreen = ({ navigation, route }) => {
             {hasValidCoords && (
               <Text style={styles.coordSub}>
                 Tọa độ: {lat.toFixed(5)}, {lng.toFixed(5)}
-                {distanceText ? ` · Cách bạn ${distanceText}` : ''}
                 {displayZone.sector_code ? ` · Mã ${displayZone.sector_code}` : ''}
               </Text>
             )}
@@ -288,13 +289,10 @@ const ZoneDetailScreen = ({ navigation, route }) => {
         <View style={styles.demandCard}>
           <View style={styles.demandTopRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.demandLabel}>SỐ NGƯỜI CẦN CỨU TRONG VÙNG</Text>
+              <Text style={styles.demandLabel}>Số người cần cứu trong vùng</Text>
               <Text style={styles.demandNumber}>
                 {displayZone.people_affected || sosSignals.reduce((sum, s) => sum + (s.people_count || 1), 0)} Người
               </Text>
-              {distanceText && (
-                <Text style={styles.demandDistance}>📍 Khoảng cách từ vị trí của bạn: {distanceText}</Text>
-              )}
             </View>
 
             <TouchableOpacity
@@ -302,9 +300,8 @@ const ZoneDetailScreen = ({ navigation, route }) => {
               activeOpacity={0.85}
               onPress={() => setShowSosList(true)}
             >
-              <MaterialCommunityIcons name="alert-decagram" size={16} color="#FFF" />
-              <Text style={styles.sosMiniText}>{sosSignals.length} SOS</Text>
-              <MaterialCommunityIcons name="chevron-right" size={16} color="#FFF" />
+              <Text style={styles.sosMiniText}>Xem {sosSignals.length} SOS</Text>
+              <MaterialCommunityIcons name="chevron-right" size={16} color={RCOLORS.action} />
             </TouchableOpacity>
           </View>
 
@@ -323,7 +320,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
         <View style={styles.personnelCard}>
           <View style={styles.personnelTop}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.personnelHeaderTitle}>ĐỘI NGŨ & ĐIỀU PHỐI LỰC LƯỢNG</Text>
+              <Text style={styles.personnelHeaderTitle}>Đội ngũ & điều phối lực lượng</Text>
               <Text style={styles.personnelSubTitle}>
                 {remainingTeams > 0
                   ? `Cần điều động thêm ${remainingTeams} đội cứu hộ`
@@ -333,17 +330,17 @@ const ZoneDetailScreen = ({ navigation, route }) => {
             <View
               style={[
                 styles.personnelStatus,
-                { backgroundColor: missionsCount >= teamsNeeded && teamsNeeded > 0 ? '#DCFCE7' : '#FEF2F2' },
+                { backgroundColor: missionsCount >= teamsNeeded && teamsNeeded > 0 ? P.green100 : P.red50 },
               ]}
             >
 
               <Text
                 style={[
                   styles.personnelStatusText,
-                  { color: missionsCount >= teamsNeeded && teamsNeeded > 0 ? '#15803D' : RCOLORS.primary },
+                  { color: missionsCount >= teamsNeeded && teamsNeeded > 0 ? P.green700 : RCOLORS.primary },
                 ]}
               >
-                {teamsNeeded > 0 ? `${missionsCount}/${teamsNeeded} ĐỘI` : `${missionsCount} ĐỘI`}
+                {teamsNeeded > 0 ? `${missionsCount}/${teamsNeeded} đội` : `${missionsCount} đội`}
               </Text>
             </View>
           </View>
@@ -354,7 +351,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
                 styles.progressBarFill,
                 {
                   width: `${teamProgressPct}%`,
-                  backgroundColor: missionsCount >= teamsNeeded && teamsNeeded > 0 ? '#16A34A' : RCOLORS.primary,
+                  backgroundColor: missionsCount >= teamsNeeded && teamsNeeded > 0 ? P.green600 : RCOLORS.primary,
                 },
               ]}
             />
@@ -401,7 +398,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
               })
             }
           >
-            <MaterialCommunityIcons name="navigation-variant" size={20} color="#0F172A" />
+            <MaterialCommunityIcons name="navigation-variant" size={20} color={P.slate900} />
             <Text style={styles.navFooterText}>Dẫn đường</Text>
           </TouchableOpacity>
         )}
@@ -417,8 +414,8 @@ const ZoneDetailScreen = ({ navigation, route }) => {
             })
           }
         >
-          <MaterialCommunityIcons name="lightning-bolt" size={20} color="#FDE047" />
-          <Text style={styles.joinText}>THAM GIA VÙNG CỨU HỘ</Text>
+          <MaterialCommunityIcons name="lightning-bolt" size={20} color={P.amber200} />
+          <Text style={styles.joinText}>Tham gia vùng cứu hộ</Text>
         </TouchableOpacity>
       </View>
 
@@ -442,7 +439,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
                 <Text style={styles.sosModalSub} numberOfLines={1}>{cleanZoneName}</Text>
               </View>
               <TouchableOpacity style={styles.sosModalCloseBtn} onPress={() => setShowSosList(false)}>
-                <MaterialCommunityIcons name="close" size={22} color="#475569" />
+                <MaterialCommunityIcons name="close" size={22} color={P.slate600} />
               </TouchableOpacity>
             </View>
 
@@ -459,7 +456,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
               ) : (
                 sosSignals.map((sos, index) => {
                   const { cleanNote, address } = parseSosDetails(sos);
-                  const sMeta = SOS_STATUS[sos.status] || { label: sos.status || 'Chờ xử lý', bg: '#F1F5F9', color: '#475569' };
+                  const sMeta = SOS_STATUS[sos.status] || { label: sos.status || 'Chờ xử lý' };
                   const vMeta = getSosVerification(sos.verification_status);
                   const tMeta = sos.trust_tier ? TRUST_TIER_META[sos.trust_tier] : null;
                   const supplyItems = getSosSupplyNeeds(sos).map(([item, qty]) => {
@@ -467,83 +464,31 @@ const ZoneDetailScreen = ({ navigation, route }) => {
                     return qty ? `${label} (${qty})` : label;
                   });
                   const senderName = sos.contact_name || sos.citizen_name || 'Người dân cần cứu trợ';
-                  const phone = sos.contact_phone || '';
                   const sosDistance =
-                    userLocation && Number.isFinite(Number(sos.location_lat)) && Number.isFinite(Number(sos.location_lng))
+                    userLocation && Number(sos.location_lat) && Number(sos.location_lng)
                       ? formatDistanceLabel(
                         haversineKm(userLocation.latitude, userLocation.longitude, Number(sos.location_lat), Number(sos.location_lng))
                       )
                       : null;
 
                   return (
-                    <View
-                      key={sos.id || index}
-                      style={[styles.sosItemCard, sos.fake_sos_warning && styles.sosItemCardWarn]}
-                    >
-                      <View style={styles.sosItemTop}>
-                        <Text style={styles.sosItemIndex}>#{index + 1}</Text>
-                        <Text style={styles.sosItemName} numberOfLines={1}>{senderName}</Text>
-                        <Text style={styles.sosItemPeople}>👥 {sos.people_count || 1} người</Text>
-                      </View>
-
-                      <View style={styles.sosBadgeRow}>
-                        <View style={[styles.sosBadge, { backgroundColor: '#EFF6FF' }]}>
-                          <Text style={[styles.sosBadgeText, { color: '#1D4ED8' }]}>
-                            {getEmergencyTypeLabel(sos.emergency_type)}
-                          </Text>
-                        </View>
-                        <View style={[styles.sosBadge, { backgroundColor: sMeta.bg }]}>
-                          <Text style={[styles.sosBadgeText, { color: sMeta.color }]}>{sMeta.label}</Text>
-                        </View>
-                        <View style={[styles.sosBadge, { backgroundColor: vMeta.bg }]}>
-                          <Text style={[styles.sosBadgeText, { color: vMeta.color }]}>{vMeta.label}</Text>
-                        </View>
-                        {tMeta && (
-                          <View style={[styles.sosBadge, { backgroundColor: tMeta.bg }]}>
-                            <Text style={[styles.sosBadgeText, { color: tMeta.color }]}>{tMeta.label}</Text>
-                          </View>
-                        )}
-                      </View>
-
-                      {!!sos.fake_sos_warning && (
-                        <View style={styles.sosWarnBox}>
-                          <Text style={styles.sosWarnText}>⚠️ {sos.fake_sos_warning}</Text>
-                        </View>
-                      )}
-
-                      {!!address && (
-                        <Text style={styles.sosInfoLine}>
-                          📍 {address}{sosDistance ? ` (cách ${sosDistance})` : ''}
-                        </Text>
-                      )}
-                      {!address && sosDistance && (
-                        <Text style={styles.sosInfoLine}>📍 Cách vị trí của bạn: {sosDistance}</Text>
-                      )}
-
-                      <Text style={styles.sosNoteLine}>
-                        📝 {cleanNote || 'Chưa có mô tả chi tiết.'}
-                      </Text>
-
-                      {supplyItems.length > 0 && (
-                        <Text style={styles.sosSupplyLine}>
-                          📦 Tiếp tế cần: {supplyItems.join(', ')}
-                        </Text>
-                      )}
-
-                      <View style={styles.sosItemFooter}>
-                        <Text style={styles.sosTimeText}>
-                          {sos.sent_at ? new Date(sos.sent_at).toLocaleString('vi-VN') : ''}
-                        </Text>
-                        {!!phone && (
-                          <TouchableOpacity
-                            style={styles.sosCallBtn}
-                            onPress={() => Linking.openURL(`tel:${phone}`)}
-                          >
-                            <MaterialCommunityIcons name="phone" size={14} color="#FFF" />
-                            <Text style={styles.sosCallText}>{phone}</Text>
-                          </TouchableOpacity>
-                        )}
-                      </View>
+                    <View key={sos.id || index} style={styles.sosItemCard}>
+                      <SosInfo
+                        title={`${index + 1}. ${getEmergencyTypeLabel(sos.emergency_type)}`}
+                        people={sos.people_count}
+                        meta={[
+                          sMeta.label,
+                          vMeta.label,
+                          tMeta?.label,
+                          sos.sent_at && new Date(sos.sent_at).toLocaleString('vi-VN'),
+                        ]}
+                        address={address
+                          ? `${address}${sosDistance ? ` (cách ${sosDistance})` : ''}`
+                          : (sosDistance && `Cách bạn ${sosDistance}`)}
+                        note={`${senderName}: ${cleanNote || 'chưa có mô tả chi tiết.'}`}
+                        supplies={supplyItems.join(', ')}
+                        warning={sos.fake_sos_warning}
+                      />
                     </View>
                   );
                 })
@@ -562,14 +507,14 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary },
   content: { paddingBottom: 100, gap: RSPACING.md },
 
-  mapHeader: { height: 220, position: 'relative', overflow: 'hidden', backgroundColor: '#1E293B' },
+  mapHeader: { height: 220, position: 'relative', overflow: 'hidden', backgroundColor: P.slate800 },
   zoneVisual: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', paddingBottom: 40 },
   zoneCenterPin: {
     width: 34,
     height: 34,
     borderRadius: 17,
     borderWidth: 2,
-    borderColor: '#FFF',
+    borderColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -577,9 +522,9 @@ const styles = StyleSheet.create({
     width: 12,
     height: 12,
     borderRadius: 6,
-    backgroundColor: '#EF4444',
+    backgroundColor: P.red600,
     borderWidth: 2,
-    borderColor: '#FFF',
+    borderColor: P.white,
   },
   levelBadge: {
     position: 'absolute',
@@ -592,7 +537,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
   },
-  levelBadgeText: { color: '#FFF', fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
+  levelBadgeText: { color: P.white, fontSize: 12, fontWeight: '800' },
   distanceBadge: {
     position: 'absolute',
     top: 14,
@@ -605,7 +550,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
   },
-  distanceBadgeText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
+  distanceBadgeText: { color: P.white, fontSize: 12, fontWeight: '700' },
   zoneNameOverlay: {
     position: 'absolute',
     bottom: 0,
@@ -615,10 +560,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     backgroundColor: 'rgba(15, 23, 42, 0.84)',
   },
-  zoneNameText: { color: '#FFF', fontSize: 19, fontWeight: '800', lineHeight: 24 },
-  coordSub: { color: '#CBD5E1', fontSize: 11, marginTop: 3, fontWeight: '500' },
+  zoneNameText: { color: P.white, fontSize: 19, fontWeight: '800', lineHeight: 24 },
+  coordSub: { color: P.slate300, fontSize: 12, marginTop: 3, fontWeight: '500' },
 
-  errorBanner: { marginHorizontal: 16, padding: 12, borderRadius: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5' },
+  errorBanner: { marginHorizontal: 16, padding: 12, borderRadius: 10, backgroundColor: P.red50, borderWidth: 1, borderColor: P.red300 },
   errorBannerText: { color: RCOLORS.primary, fontSize: 13, fontWeight: '600' },
 
   demandCard: {
@@ -628,15 +573,15 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...RSHADOWS.card,
   },
   demandTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  demandLabel: { fontSize: 11, fontWeight: '700', color: RCOLORS.textSecondary, letterSpacing: 0.6 },
+  demandLabel: { fontSize: 12, fontWeight: '700', color: RCOLORS.textSecondary },
   demandNumber: { fontSize: 24, fontWeight: '900', color: RCOLORS.textPrimary, marginTop: 2 },
-  demandDistance: { fontSize: 12, fontWeight: '700', color: RCOLORS.bgBlue, marginTop: 4 },
   sosMini: {
-    backgroundColor: RCOLORS.primary,
+    borderWidth: 1,
+    borderColor: P.slate300,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
@@ -644,68 +589,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  sosMiniText: { color: '#FFF', fontSize: 13, fontWeight: '800' },
+  sosMiniText: { color: RCOLORS.action, fontSize: 13, fontWeight: '700' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'flex-end' },
   sosModalSheet: {
     maxHeight: '84%',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     overflow: 'hidden',
     paddingTop: 8,
   },
-  sosModalHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 6 },
+  sosModalHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: P.slate300, alignSelf: 'center', marginBottom: 6 },
   sosModalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: P.slate200,
   },
   sosModalTitle: { fontSize: 16, fontWeight: '800', color: RCOLORS.textPrimary },
   sosModalSub: { fontSize: 12, color: RCOLORS.textSecondary, marginTop: 2 },
-  sosModalCloseBtn: { padding: 6, borderRadius: 999, backgroundColor: '#F1F5F9' },
+  sosModalCloseBtn: { padding: 6, borderRadius: 999, backgroundColor: P.slate100 },
   sosList: { width: '100%', flexGrow: 0, flexShrink: 1 },
   sosListContent: { padding: 14, gap: 12, paddingBottom: 28 },
   sosEmptyBox: { padding: 32, alignItems: 'center', gap: 8 },
   sosEmptyText: { fontSize: 13, color: RCOLORS.textSecondary },
   sosItemCard: {
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
     borderRadius: 14,
     padding: 14,
-    gap: 8,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    ...RSHADOWS.card,
+    borderColor: P.slate200,
   },
-  sosItemCardWarn: { borderColor: '#FCA5A5', backgroundColor: '#FFFBFB' },
-  sosItemTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  sosItemIndex: { fontSize: 13, fontWeight: '900', color: RCOLORS.primary },
-  sosItemName: { flex: 1, fontSize: 15, fontWeight: '800', color: RCOLORS.textPrimary },
-  sosItemPeople: { fontSize: 12, fontWeight: '700', color: '#475569' },
-  sosBadgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  sosBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  sosBadgeText: { fontSize: 11, fontWeight: '700' },
-  sosWarnBox: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 8, padding: 8 },
-  sosWarnText: { fontSize: 12, fontWeight: '700', color: '#991B1B' },
-  sosInfoLine: { fontSize: 12, color: '#334155', lineHeight: 18 },
-  sosNoteLine: { fontSize: 13, color: '#0F172A', lineHeight: 19, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 8 },
-  sosSupplyLine: { fontSize: 12, fontWeight: '700', color: RCOLORS.primary },
-  sosItemFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
-  sosTimeText: { fontSize: 11, color: RCOLORS.textHint },
-  sosCallBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#16A34A', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  sosCallText: { fontSize: 12, fontWeight: '800', color: '#FFF' },
 
   typeChipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  typeChip: { backgroundColor: '#EFF6FF', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: '#BFDBFE' },
-  typeChipText: { fontSize: 11, fontWeight: '700', color: '#1D4ED8' },
+  typeChip: { backgroundColor: P.slate100, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  typeChipText: { fontSize: 12, fontWeight: '600', color: P.slate700 },
 
-  noteBox: { backgroundColor: '#F8FAFC', padding: 12, borderRadius: 10, gap: 4, borderWidth: 1, borderColor: '#E2E8F0' },
+  noteBox: { backgroundColor: P.slate50, padding: 12, borderRadius: 10, gap: 4, borderWidth: 1, borderColor: P.slate200 },
   demandUrgent: { fontSize: 12, fontWeight: '800', color: RCOLORS.primary },
-  demandDesc: { fontSize: 13, color: '#334155', lineHeight: 19 },
+  demandDesc: { fontSize: 13, color: P.slate700, lineHeight: 19 },
 
   personnelCard: {
     marginHorizontal: RLAYOUT.screenPadding,
@@ -714,31 +640,31 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...RSHADOWS.card,
   },
   personnelTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  personnelHeaderTitle: { fontSize: 12, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5 },
+  personnelHeaderTitle: { fontSize: 12, fontWeight: '800', color: RCOLORS.textSecondary },
   personnelSubTitle: { fontSize: 14, fontWeight: '700', color: RCOLORS.textPrimary, marginTop: 2 },
   personnelStatus: { borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, alignItems: 'center' },
   personnelStatusText: { fontSize: 12, fontWeight: '900' },
 
-  progressBarBg: { height: 8, backgroundColor: '#F1F5F9', borderRadius: 999, overflow: 'hidden' },
+  progressBarBg: { height: 8, backgroundColor: P.slate100, borderRadius: 999, overflow: 'hidden' },
   progressBarFill: { height: '100%', borderRadius: 999 },
 
   needBreakdown: { gap: 8, marginTop: 2 },
-  needRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  needRoleName: { fontSize: 13, fontWeight: '600', color: '#334155' },
-  needStatusText: { fontSize: 12, color: '#64748B', fontWeight: '600' },
+  needRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: P.slate100 },
+  needRoleName: { fontSize: 13, fontWeight: '600', color: P.slate700 },
+  needStatusText: { fontSize: 12, color: P.slate500, fontWeight: '600' },
 
   stickyFooter: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: P.slate200,
     paddingHorizontal: 16,
     paddingVertical: 12,
     flexDirection: 'row',
@@ -748,27 +674,27 @@ const styles = StyleSheet.create({
     height: 48,
     paddingHorizontal: 16,
     borderRadius: 12,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  navFooterText: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  navFooterText: { fontSize: 14, fontWeight: '700', color: P.slate900 },
   joinButton: {
     flex: 1,
     height: 48,
-    backgroundColor: RCOLORS.primary,
+    backgroundColor: RCOLORS.action,
     borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    ...RSHADOWS.redGlow,
+    ...RSHADOWS.card,
   },
-  joinText: { color: '#FFF', fontSize: 14, fontWeight: '800', letterSpacing: 0.4 },
+  joinText: { color: P.white, fontSize: 14, fontWeight: '800' },
 });
 
 export default ZoneDetailScreen;

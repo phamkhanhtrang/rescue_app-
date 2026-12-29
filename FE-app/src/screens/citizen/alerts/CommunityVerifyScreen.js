@@ -15,13 +15,15 @@ import CustomModal from '../../../components/common/CustomModal';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const VERIFY_OPTIONS = [
-  { id: 'CONFIRM_DANGER', label: 'Đúng, đang nguy hiểm', icon: 'alert-circle', color: '#DC2626', bg: '#FEF2F2' },
-  { id: 'WORSENED', label: 'Đang nặng thêm', icon: 'trending-up', color: '#EA580C', bg: '#FFF7ED' },
-  { id: 'RECEDING', label: 'Nước đang rút (còn ngập nhẹ)', icon: 'trending-down', color: '#D97706', bg: '#FFFBEB' },
-  { id: 'CLEARED', label: 'Đường đã thông', icon: 'checkmark-circle', color: '#16A34A', bg: '#F0FDF4' },
-  { id: 'FALSE_REPORT', label: 'Báo cáo sai', icon: 'close-circle', color: '#64748B', bg: '#F8FAFC' },
+  { id: 'CONFIRM_DANGER', label: 'Đúng, đang nguy hiểm', icon: 'alert-circle', color: P.red600, bg: P.red50 },
+  { id: 'WORSENED', label: 'Đang nặng thêm', icon: 'trending-up', color: P.orange600, bg: P.amber50 },
+  { id: 'RECEDING', label: 'Nước đang rút (còn ngập nhẹ)', icon: 'trending-down', color: P.amber600, bg: P.amber50 },
+  { id: 'CLEARED', label: 'Đường đã thông', icon: 'checkmark-circle', color: P.green600, bg: P.green50 },
+  { id: 'FALSE_REPORT', label: 'Báo cáo sai', icon: 'close-circle', color: P.slate500, bg: P.slate50 },
 ];
 
 const WATER_QUICK_OPTIONS = [
@@ -74,20 +76,20 @@ const getVerdictMeta = (verdict) => {
   switch (verdict) {
     case 'CONFIRM_DANGER':
     case 'TRUE':
-      return { label: 'Đang nguy hiểm', color: '#DC2626', bg: '#FEE2E2' };
+      return { label: 'Đang nguy hiểm', color: P.red600, bg: P.red50 };
     case 'WORSENED':
     case 'STILL_DANGER':
-      return { label: 'Đang nặng thêm', color: '#EA580C', bg: '#FFEDD5' };
+      return { label: 'Đang nặng thêm', color: P.orange600, bg: P.amber100 };
     case 'RECEDING':
-      return { label: 'Nước đang rút', color: '#D97706', bg: '#FEF3C7' };
+      return { label: 'Nước đang rút', color: P.amber600, bg: P.amber100 };
     case 'CLEARED':
     case 'RESCUED':
-      return { label: 'Đường đã thông', color: '#15803D', bg: '#DCFCE7' };
+      return { label: 'Đường đã thông', color: P.green700, bg: P.green100 };
     case 'FALSE_REPORT':
     case 'FALSE':
-      return { label: 'Báo cáo sai', color: '#475569', bg: '#E2E8F0' };
+      return { label: 'Báo cáo sai', color: P.slate600, bg: P.slate200 };
     default:
-      return { label: verdict, color: '#334155', bg: '#F1F5F9' };
+      return { label: verdict, color: P.slate700, bg: P.slate100 };
   }
 };
 
@@ -100,8 +102,9 @@ export default function CommunityVerifyScreen({ navigation, route }) {
 
   const [reportData, setReportData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [userGps, setUserGps] = useState(null);
-  const [selectedVerdict, setSelectedVerdict] = useState('CONFIRM_DANGER');
+  const [selectedVerdict, setSelectedVerdict] = useState(null);
   const [note, setNote] = useState('');
   const [waterLevelCm, setWaterLevelCm] = useState(null);
   const [votePhoto, setVotePhoto] = useState(null);
@@ -130,7 +133,9 @@ export default function CommunityVerifyScreen({ navigation, route }) {
   }, []);
 
   const fetchDetail = useCallback(async () => {
+    setLoadError('');
     if (!targetId) {
+      setLoadError('Không tìm thấy báo cáo này.');
       setLoading(false);
       return;
     }
@@ -152,6 +157,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
       }
     } catch (e) {
       console.log('Fetch verify detail error:', e);
+      setLoadError(e?.status === 404 ? 'Báo cáo này không còn nữa.' : 'Kiểm tra kết nối mạng rồi thử lại.');
     } finally {
       setLoading(false);
     }
@@ -249,6 +255,16 @@ export default function CommunityVerifyScreen({ navigation, route }) {
       return;
     }
 
+    if (!selectedVerdict) {
+      setModalConfig({
+        visible: true,
+        type: 'info',
+        title: 'Chưa chọn tình hình',
+        message: 'Hãy chọn đúng tình hình bạn đang thấy trước khi gửi.',
+      });
+      return;
+    }
+
     if (isSameAsActiveVote) {
       setModalConfig({
         visible: true,
@@ -338,10 +354,28 @@ export default function CommunityVerifyScreen({ navigation, route }) {
   if (loading) {
     return (
       <ScreenSafeArea style={styles.safe}>
-        <SentinelHeader title="Chi tiết & Vote" showBack onBack={() => navigation.goBack()} />
+        <SentinelHeader title="Chi tiết báo cáo" showBack onBack={() => navigation.goBack()} />
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
+          <ActivityIndicator size="large" color={COLORS.action} />
           <Text style={styles.loadingText}>Đang tải thông tin...</Text>
+        </View>
+      </ScreenSafeArea>
+    );
+  }
+
+  if (!reportData) {
+    return (
+      <ScreenSafeArea style={styles.safe}>
+        <SentinelHeader title="Chi tiết báo cáo" showBack onBack={() => navigation.goBack()} />
+        <View style={[styles.centerBox, styles.errorBox]}>
+          <Ionicons name="cloud-offline-outline" size={40} color={P.slate400} />
+          <Text style={styles.errorTitle}>Không tải được báo cáo</Text>
+          <Text style={styles.errorText}>{loadError || 'Vui lòng thử lại.'}</Text>
+          {!!targetId && (
+            <TouchableOpacity style={styles.retryBtn} onPress={fetchDetail} activeOpacity={0.85}>
+              <Text style={styles.retryBtnText}>Thử lại</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScreenSafeArea>
     );
@@ -375,7 +409,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
       ? Math.round(haversineMeters(userGps.latitude, userGps.longitude, centerLat, centerLng))
       : null;
 
-  const statusColor = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVerified ? '#DC2626' : '#EA580C';
+  const statusColor = isCleared ? P.green600 : isReceding ? P.amber600 : isVerified ? P.red600 : P.orange600;
   const statusLabel = isCleared
     ? 'Đường đã thông'
     : isReceding
@@ -392,7 +426,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <SentinelHeader title="Chi tiết & Vote" showBack onBack={() => navigation.goBack()} />
+      <SentinelHeader title="Chi tiết báo cáo" showBack onBack={() => navigation.goBack()} />
 
       <ScrollView
         contentContainerStyle={styles.content}
@@ -407,9 +441,9 @@ export default function CommunityVerifyScreen({ navigation, route }) {
               <View style={[styles.pill, { backgroundColor: `${statusColor}18` }]}>
                 <Text style={[styles.pillText, { color: statusColor }]}>{statusLabel}</Text>
               </View>
-              <View style={[styles.pill, { backgroundColor: '#E0F2FE' }]}>
-                <Ionicons name="people" size={12} color="#0369A1" />
-                <Text style={[styles.pillText, { color: '#0369A1' }]}>{totalVotes} vote</Text>
+              <View style={[styles.pill, { backgroundColor: P.blue50 }]}>
+                <Ionicons name="people" size={12} color={P.blue700} />
+                <Text style={[styles.pillText, { color: P.blue700 }]}>{totalVotes} vote</Text>
               </View>
               {distFromUserM !== null && (
                 <Text style={styles.distText}>
@@ -450,7 +484,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
                 >
                   {hasSegment && (
                     <>
-                      <Polyline coordinates={roadPoly} strokeColor="#FFFFFF" strokeWidth={9} />
+                      <Polyline coordinates={roadPoly} strokeColor={P.white} strokeWidth={9} />
                       <Polyline coordinates={roadPoly} strokeColor={statusColor} strokeWidth={6} />
                     </>
                   )}
@@ -460,7 +494,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
                         <Ionicons
                           name={isCleared ? 'checkmark' : 'warning'}
                           size={15}
-                          color="#FFFFFF"
+                          color={P.white}
                         />
                       </View>
                       <View style={styles.pinBadge}>
@@ -486,33 +520,33 @@ export default function CommunityVerifyScreen({ navigation, route }) {
               <View style={styles.ratioBlock}>
                 <View style={styles.ratioBar}>
                   {summary.confirm_count > 0 && (
-                    <View style={{ flex: summary.confirm_count / sumTotal, backgroundColor: '#DC2626' }} />
+                    <View style={{ flex: summary.confirm_count / sumTotal, backgroundColor: P.red600 }} />
                   )}
                   {summary.receding_count > 0 && (
-                    <View style={{ flex: summary.receding_count / sumTotal, backgroundColor: '#D97706' }} />
+                    <View style={{ flex: summary.receding_count / sumTotal, backgroundColor: P.amber600 }} />
                   )}
                   {summary.cleared_count > 0 && (
-                    <View style={{ flex: summary.cleared_count / sumTotal, backgroundColor: '#16A34A' }} />
+                    <View style={{ flex: summary.cleared_count / sumTotal, backgroundColor: P.green600 }} />
                   )}
                   {summary.false_count > 0 && (
-                    <View style={{ flex: summary.false_count / sumTotal, backgroundColor: '#94A3B8' }} />
+                    <View style={{ flex: summary.false_count / sumTotal, backgroundColor: P.slate400 }} />
                   )}
                 </View>
                 <View style={styles.ratioLegend}>
-                  <Text style={styles.ratioItem}>🔴 Nguy hiểm ({summary.confirm_count || 0})</Text>
-                  <Text style={styles.ratioItem}>🟠 Đang rút ({summary.receding_count || 0})</Text>
-                  <Text style={styles.ratioItem}>🟢 Đã thông ({summary.cleared_count || 0})</Text>
+                  <Text style={styles.ratioItem}><Ico name="circle" size={10} color={P.red600} /> Nguy hiểm ({summary.confirm_count || 0})</Text>
+                  <Text style={styles.ratioItem}><Ico name="circle" size={10} color={P.amber600} /> Đang rút ({summary.receding_count || 0})</Text>
+                  <Text style={styles.ratioItem}><Ico name="circle" size={10} color={P.green600} /> Đã thông ({summary.cleared_count || 0})</Text>
                 </View>
               </View>
             )}
 
             {isStaff && (
               <TouchableOpacity
-                style={[styles.staffBtn, reportData.is_hidden && { backgroundColor: '#0284C7' }]}
+                style={[styles.staffBtn, reportData.is_hidden && { backgroundColor: P.blue700 }]}
                 onPress={handleAdminToggleHide}
                 disabled={submitting}
               >
-                <Ionicons name={reportData.is_hidden ? 'eye-outline' : 'eye-off-outline'} size={16} color="#FFF" />
+                <Ionicons name={reportData.is_hidden ? 'eye-outline' : 'eye-off-outline'} size={16} color={P.white} />
                 <Text style={styles.staffBtnText}>
                   {reportData.is_hidden ? 'Hiện lại trên bản đồ' : 'Ẩn khỏi bản đồ (Quản trị)'}
                 </Text>
@@ -527,7 +561,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
 
           {!userToken && !userInfo ? (
             <View style={styles.loginReqBox}>
-              <Ionicons name="lock-closed-outline" size={20} color="#B45309" />
+              <Ionicons name="lock-closed-outline" size={20} color={P.amber700} />
               <Text style={styles.loginReqText}>
                 Bạn cần đăng nhập tài khoản để vote xác nhận (mỗi tài khoản 1 phiếu tại mỗi vị trí).
               </Text>
@@ -536,7 +570,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
             <>
               {myActiveVote ? (
                 <View style={styles.myVoteBanner}>
-                  <Ionicons name="checkmark-done-circle" size={18} color="#0369A1" />
+                  <Ionicons name="checkmark-done-circle" size={18} color={P.blue700} />
                   <Text style={styles.myVoteText}>
                     Phiếu hiện tại của bạn: <Text style={{ fontWeight: '800' }}>{getVerdictMeta(myActiveVote).label}</Text>. Bạn có thể chọn trạng thái khác nếu tình hình đã thay đổi.
                   </Text>
@@ -563,7 +597,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
                       }}
                       activeOpacity={0.85}
                     >
-                      <Ionicons name={opt.icon} size={20} color={active ? opt.color : '#64748B'} />
+                      <Ionicons name={opt.icon} size={20} color={active ? opt.color : P.slate500} />
                       <Text style={[styles.optionText, active && { color: opt.color, fontWeight: '700' }]}>
                         {opt.label}
                       </Text>
@@ -589,7 +623,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
                           style={[styles.waterChip, active && styles.waterChipActive]}
                           onPress={() => setWaterLevelCm(active ? null : w.cm)}
                         >
-                          <Text style={[styles.waterChipText, active && { color: '#FFF' }]}>{w.label}</Text>
+                          <Text style={[styles.waterChipText, active && { color: P.white }]}>{w.label}</Text>
                         </TouchableOpacity>
                       );
                     })}
@@ -599,11 +633,11 @@ export default function CommunityVerifyScreen({ navigation, route }) {
 
               <View style={styles.photoRow}>
                 <TouchableOpacity style={styles.photoBtn} onPress={() => handlePickPhoto(true)}>
-                  <Ionicons name="camera-outline" size={16} color="#0284C7" />
+                  <Ionicons name="camera-outline" size={16} color={P.blue700} />
                   <Text style={styles.photoBtnText}>Chụp ảnh</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.photoBtn} onPress={() => handlePickPhoto(false)}>
-                  <Ionicons name="images-outline" size={16} color="#0284C7" />
+                  <Ionicons name="images-outline" size={16} color={P.blue700} />
                   <Text style={styles.photoBtnText}>Chọn ảnh</Text>
                 </TouchableOpacity>
               </View>
@@ -614,7 +648,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
                     <Image source={{ uri: votePhoto.uri }} style={styles.votePhoto} resizeMode="cover" />
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.removePhotoBtn} onPress={() => setVotePhoto(null)}>
-                    <Ionicons name="close-circle" size={22} color="#DC2626" />
+                    <Ionicons name="close-circle" size={22} color={P.red600} />
                   </TouchableOpacity>
                 </View>
               )}
@@ -622,7 +656,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
               <TextInput
                 style={styles.noteInput}
                 placeholder="Ghi chú ngắn (tùy chọn)..."
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={P.slate400}
                 multiline
                 numberOfLines={2}
                 value={note}
@@ -632,20 +666,22 @@ export default function CommunityVerifyScreen({ navigation, route }) {
               <TouchableOpacity
                 style={[
                   styles.submitBtn,
-                  (submitting || isSameAsActiveVote) && { backgroundColor: '#94A3B8' },
+                  (submitting || isSameAsActiveVote || !selectedVerdict) && { backgroundColor: P.slate400 },
                 ]}
                 onPress={handleSubmit}
                 disabled={submitting || isSameAsActiveVote}
               >
                 {submitting ? (
-                  <ActivityIndicator color="#FFF" />
+                  <ActivityIndicator color={P.white} />
                 ) : (
                   <Text style={styles.submitBtnText}>
-                    {isSameAsActiveVote
-                      ? 'ĐÃ VOTE TRẠNG THÁI NÀY'
+                    {!selectedVerdict
+                      ? 'Chọn tình hình ở trên'
+                      : isSameAsActiveVote
+                      ? 'Đã vote trạng thái này'
                       : myActiveVote
-                        ? 'CẬP NHẬT TRẠNG THÁI VOTE'
-                        : 'GỬI VOTE XÁC NHẬN'}
+                        ? 'Cập nhật trạng thái vote'
+                        : 'Gửi vote xác nhận'}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -730,7 +766,7 @@ export default function CommunityVerifyScreen({ navigation, route }) {
             style={{ position: 'absolute', top: 44, right: 18, zIndex: 10, padding: 8, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.18)' }}
             onPress={() => setPreviewImageUrl(null)}
           >
-            <Ionicons name="close" size={26} color="#FFFFFF" />
+            <Ionicons name="close" size={26} color={P.white} />
           </TouchableOpacity>
           {previewImageUrl ? (
             <Image
@@ -746,16 +782,28 @@ export default function CommunityVerifyScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F8FAFC' },
+  safe: { flex: 1, backgroundColor: P.slate50 },
   centerBox: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { marginTop: 10, color: '#64748B', fontSize: 13 },
+  errorBox: { padding: 24, gap: 8 },
+  errorTitle: { color: P.slate900, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  errorText: { color: P.slate500, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  retryBtn: {
+    marginTop: 8,
+    minHeight: 48,
+    paddingHorizontal: 28,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.action,
+    justifyContent: 'center',
+  },
+  retryBtnText: { color: P.white, fontSize: 15, fontWeight: '700' },
+  loadingText: { marginTop: 10, color: P.slate500, fontSize: 13 },
   content: { padding: SPACING.base, paddingBottom: 36, gap: 14 },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RADIUS.md,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...SHADOWS.card,
   },
   topRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 },
@@ -767,17 +815,17 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: RADIUS.full,
   },
-  pillText: { fontSize: 11, fontWeight: '700' },
-  distText: { fontSize: 11, fontWeight: '600', color: '#475569' },
-  timeRight: { marginLeft: 'auto', fontSize: 11, color: '#64748B' },
-  title: { fontSize: 17, fontWeight: '800', color: '#0F172A', marginBottom: 4 },
-  address: { fontSize: 13, color: '#0369A1', fontWeight: '600', marginBottom: 4 },
-  passabilityTag: { fontSize: 12, color: '#475569', fontWeight: '600', marginBottom: 10 },
+  pillText: { fontSize: 12, fontWeight: '700' },
+  distText: { fontSize: 12, fontWeight: '600', color: P.slate600 },
+  timeRight: { marginLeft: 'auto', fontSize: 12, color: P.slate500 },
+  title: { fontSize: 17, fontWeight: '800', color: P.slate900, marginBottom: 4 },
+  address: { fontSize: 13, color: P.blue700, fontWeight: '600', marginBottom: 4 },
+  passabilityTag: { fontSize: 12, color: P.slate600, fontWeight: '600', marginBottom: 10 },
   miniMapWrap: {
     borderRadius: RADIUS.sm,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
     marginTop: 6,
     marginBottom: 10,
   },
@@ -788,7 +836,7 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: 15,
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -799,39 +847,39 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderWidth: 1.5,
-    borderColor: '#FFFFFF',
+    borderColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 2,
   },
-  pinBadgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
+  pinBadgeText: { color: P.white, fontSize: 11, fontWeight: '800' },
   miniMapCaption: {
-    fontSize: 11,
-    color: '#475569',
-    backgroundColor: '#F8FAFC',
+    fontSize: 12,
+    color: P.slate600,
+    backgroundColor: P.slate50,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: P.slate200,
   },
   mainPhoto: { width: '100%', height: 170, borderRadius: RADIUS.sm, marginBottom: 10 },
-  descText: { fontSize: 13, color: '#334155', lineHeight: 19, marginBottom: 10 },
+  descText: { fontSize: 13, color: P.slate700, lineHeight: 19, marginBottom: 10 },
   ratioBlock: { marginTop: 4 },
   ratioBar: {
     height: 8,
     borderRadius: 4,
     overflow: 'hidden',
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
     marginBottom: 6,
   },
   ratioLegend: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
-  ratioItem: { fontSize: 11, color: '#475569', fontWeight: '600' },
+  ratioItem: { fontSize: 12, color: P.slate600, fontWeight: '600' },
   staffBtn: {
     marginTop: 12,
-    backgroundColor: '#334155',
+    backgroundColor: P.slate700,
     borderRadius: RADIUS.sm,
     paddingVertical: 10,
     flexDirection: 'row',
@@ -839,32 +887,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  staffBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A', marginBottom: 10 },
+  staffBtnText: { color: P.white, fontSize: 12, fontWeight: '700' },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: P.slate900, marginBottom: 10 },
   loginReqBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#FFFBEB',
+    backgroundColor: P.amber50,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: P.amber200,
     borderRadius: RADIUS.sm,
     padding: 12,
   },
-  loginReqText: { flex: 1, fontSize: 13, color: '#92400E', fontWeight: '600' },
+  loginReqText: { flex: 1, fontSize: 13, color: P.amber700, fontWeight: '600' },
   myVoteBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#F0F9FF',
+    backgroundColor: P.blue50,
     borderWidth: 1,
-    borderColor: '#BAE6FD',
+    borderColor: P.blue200,
     borderRadius: RADIUS.sm,
     padding: 10,
     marginBottom: 10,
   },
-  myVoteText: { flex: 1, fontSize: 12, color: '#0369A1', lineHeight: 17 },
-  voteHint: { fontSize: 12, color: '#64748B', marginBottom: 10, lineHeight: 17 },
+  myVoteText: { flex: 1, fontSize: 12, color: P.blue700, lineHeight: 17 },
+  voteHint: { fontSize: 12, color: P.slate500, marginBottom: 10, lineHeight: 17 },
   optionsList: { gap: 8, marginBottom: 12 },
   optionRow: {
     flexDirection: 'row',
@@ -874,28 +922,28 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: RADIUS.sm,
     borderWidth: 1.2,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
+    borderColor: P.slate200,
+    backgroundColor: P.white,
   },
-  optionText: { flex: 1, fontSize: 13, fontWeight: '600', color: '#334155' },
+  optionText: { flex: 1, fontSize: 13, fontWeight: '600', color: P.slate700 },
   currentTag: {
-    backgroundColor: '#E0F2FE',
+    backgroundColor: P.blue50,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: RADIUS.full,
   },
-  currentTagText: { fontSize: 10, fontWeight: '700', color: '#0369A1' },
-  subLabel: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 6 },
+  currentTagText: { fontSize: 12, fontWeight: '700', color: P.blue700 },
+  subLabel: { fontSize: 12, fontWeight: '700', color: P.slate600, marginBottom: 6 },
   waterChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: RADIUS.full,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#F8FAFC',
+    borderColor: P.slate300,
+    backgroundColor: P.slate50,
   },
-  waterChipActive: { backgroundColor: '#0284C7', borderColor: '#0284C7' },
-  waterChipText: { fontSize: 12, fontWeight: '600', color: '#334155' },
+  waterChipActive: { backgroundColor: P.blue700, borderColor: P.blue700 },
+  waterChipText: { fontSize: 12, fontWeight: '600', color: P.slate700 },
   photoRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
   photoBtn: {
     flex: 1,
@@ -906,58 +954,58 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: '#BAE6FD',
-    backgroundColor: '#F0F9FF',
+    borderColor: P.blue200,
+    backgroundColor: P.blue50,
   },
-  photoBtnText: { fontSize: 12, fontWeight: '700', color: '#0284C7' },
+  photoBtnText: { fontSize: 12, fontWeight: '700', color: P.blue700 },
   votePhotoWrap: {
     position: 'relative',
     marginBottom: 10,
     borderRadius: RADIUS.sm,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
   },
   votePhoto: { width: '100%', height: 150 },
   removePhotoBtn: {
     position: 'absolute',
     top: 6,
     right: 6,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 12,
   },
   noteInput: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
     borderRadius: RADIUS.sm,
     padding: 10,
     fontSize: 13,
-    color: '#0F172A',
+    color: P.slate900,
     minHeight: 60,
     textAlignVertical: 'top',
     marginBottom: 12,
   },
   submitBtn: {
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
     borderRadius: RADIUS.sm,
     paddingVertical: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  submitBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', letterSpacing: 0.4 },
-  emptyText: { fontSize: 13, color: '#64748B' },
+  submitBtnText: { color: P.white, fontSize: 13, fontWeight: '800' },
+  emptyText: { fontSize: 13, color: P.slate500 },
   logItem: {
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: P.slate100,
   },
   logHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  logUser: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  logTime: { fontSize: 11, color: '#64748B' },
+  logUser: { fontSize: 13, fontWeight: '700', color: P.slate900 },
+  logTime: { fontSize: 12, color: P.slate500 },
   logBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  logWater: { fontSize: 11, fontWeight: '700', color: '#0284C7' },
-  oldTag: { fontSize: 10, color: '#64748B', fontStyle: 'italic' },
-  logNote: { fontSize: 12, color: '#334155', lineHeight: 17 },
+  logWater: { fontSize: 12, fontWeight: '700', color: P.blue700 },
+  oldTag: { fontSize: 12, color: P.slate500, fontStyle: 'italic' },
+  logNote: { fontSize: 12, color: P.slate700, lineHeight: 17 },
   logPhoto: { width: '100%', height: 130, borderRadius: RADIUS.sm, marginTop: 6 },
 });

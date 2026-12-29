@@ -8,6 +8,10 @@
  *   stopAdvertising(slot): Promise<void>
  *   startScan(): Promise<boolean>     → sự kiện 'onPacket' { hex, rssi }
  *   stopScan(): Promise<void>
+ *   startBeaconService(): Promise<boolean>  → giữ phao chạy nền; sự kiện 'onLocation' { lat, lng }
+ *   stopBeaconService(): Promise<void>
+ *   setBeaconFault(reason): Promise<void>    → '' = đang phát; đổi nội dung thông báo thường trực
+ *   showBeaconAlert(tag, title, text), clearBeaconAlert(tag), clearBeaconAlerts(): Promise<void>
  */
 import { requireOptionalNativeModule } from 'expo';
 

@@ -24,34 +24,35 @@ import {
   requestSinglePermission,
   openAppSettings,
 } from '../../services/permissionService';
+import { P } from '../../constants/palette';
 
 
 const PALETTES = {
   light: {
     overlay: 'rgba(15, 23, 42, 0.62)',
-    card: '#FFFFFF',
-    border: '#E2E8F0',
-    title: '#0F172A',
-    subtitle: '#475569',
-    rowBg: '#F8FAFC',
-    rowBorder: '#E2E8F0',
-    cancelBg: '#F1F5F9',
-    cancelText: '#475569',
-    primaryBg: '#1D4ED8',
-    settingsBg: '#DC2626',
+    card: P.white,
+    border: P.slate200,
+    title: P.slate900,
+    subtitle: P.slate600,
+    rowBg: P.slate50,
+    rowBorder: P.slate200,
+    cancelBg: P.slate100,
+    cancelText: P.slate600,
+    primaryBg: P.blue700,
+    settingsBg: P.red600,
   },
   dark: {
     overlay: 'rgba(2, 6, 23, 0.78)',
-    card: '#111827',
+    card: P.slate900,
     border: 'rgba(56, 189, 248, 0.28)',
-    title: '#F8FAFC',
-    subtitle: '#94A3B8',
-    rowBg: '#0B1120',
+    title: P.slate50,
+    subtitle: P.slate400,
+    rowBg: P.night,
     rowBorder: 'rgba(255, 255, 255, 0.08)',
-    cancelBg: '#1E293B',
-    cancelText: '#CBD5E1',
-    primaryBg: '#0284C7',
-    settingsBg: '#DC2626',
+    cancelBg: P.slate800,
+    cancelText: P.slate300,
+    primaryBg: P.blue700,
+    settingsBg: P.red600,
   },
 };
 
@@ -169,7 +170,7 @@ const PermissionPromptModal = ({
             <MaterialCommunityIcons
               name={singleMeta ? singleMeta.icon : 'shield-check-outline'}
               size={30}
-              color={singleMeta ? singleMeta.color : '#38BDF8'}
+              color={singleMeta ? singleMeta.color : P.sky400}
             />
           </View>
 
@@ -182,7 +183,7 @@ const PermissionPromptModal = ({
               const meta = PERMISSION_META[perm.key] || {
                 title: perm.key,
                 icon: 'shield-outline',
-                color: '#38BDF8',
+                color: P.sky400,
                 reason: '',
               };
               const isBusy = busyKey === perm.key || (busyKey === 'ALL' && !perm.granted);
@@ -192,10 +193,10 @@ const PermissionPromptModal = ({
                 ? 'Mở Cài đặt'
                 : 'Cấp quyền';
               const statusColor = perm.granted
-                ? '#22C55E'
+                ? P.green600
                 : perm.status === 'blocked'
-                ? '#EF4444'
-                : '#F59E0B';
+                ? P.red600
+                : P.amber600;
 
               return (
                 <TouchableOpacity
@@ -257,7 +258,7 @@ const PermissionPromptModal = ({
               activeOpacity={0.85}
             >
               {busyKey === 'ALL' ? (
-                <ActivityIndicator size="small" color="#FFF" />
+                <ActivityIndicator size="small" color={P.white} />
               ) : (
                 <Text style={styles.btnPrimaryText}>
                   {allGranted
@@ -292,7 +293,7 @@ const styles = StyleSheet.create({
     flexGrow: 0,
     borderRadius: 24,
     borderWidth: 1,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.28,
     shadowRadius: 20,
@@ -345,7 +346,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   permReason: {
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 15,
     marginTop: 1,
   },
@@ -358,7 +359,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   statusText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
   },
   btnRow: {
@@ -386,7 +387,7 @@ const styles = StyleSheet.create({
   btnPrimaryText: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: P.white,
   },
 });
 

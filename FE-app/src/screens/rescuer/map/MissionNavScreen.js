@@ -1,14 +1,7 @@
 /**
  * src/screens/rescuer/map/MissionNavScreen.js
- * ─────────────────────────────────────────────────────────────────────────────
- * Hệ thống Dẫn đường Tác chiến Thực thụ (Turn-by-Turn 3D Navigation):
- *  - Bảng chỉ dẫn ngã rẽ trên cùng (Top Maneuver Banner) + bước kế tiếp.
- *  - Camera 3D tự xoay theo hướng di chuyển (Heading-up, pitch 50°) & nút Về tâm.
- *  - Hiển thị tốc độ (km/h), giờ đến dự kiến (ETA clock), quãng đường còn lại.
- *  - Vẽ trực quan các điểm ngập/chướng ngại vật đang được tuyến đường né tránh.
- *  - Hỗ trợ đọc chỉ dẫn giọng nói tiếng Việt (tùy chọn bật/tắt).
- *  - Danh sách toàn bộ các bước rẽ (Step-by-step drawer) + dự phòng Google Maps.
- * ─────────────────────────────────────────────────────────────────────────────
+ * Dẫn đường tới điểm cứu nạn: thẻ chỉ dẫn rẽ ở trên, bản đồ toàn màn hình, bảng thông số ở dưới.
+ * Điểm ngập hoặc bị chặn chỉ vẽ một ghim nhỏ cho mỗi chỗ để không che bản đồ.
  */
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
@@ -17,7 +10,7 @@ import {
   Linking, ActivityIndicator, Modal, ScrollView, StatusBar,
 } from 'react-native';
 import ScreenSafeArea, { useScreenTopInset } from '../../../components/common/ScreenSafeArea';
-import MapView, { Marker, Polyline, Circle, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import * as Location from 'expo-location';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -26,17 +19,14 @@ import { RCOLORS, RSHADOWS } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import {
   formatZoneDisplayName,
-  calculateDistanceKm,
   formatDistanceMeters,
 } from '../../../utils/rescuerFormatters';
+import { advanceStep, groupHazards, metersBetween } from '../../../utils/navHazards';
+import { P } from '../../../constants/palette';
 
-let Speech = null;
-try {
-  Speech = require('expo-speech');
-} catch (_) {
-  Speech = null;
-}
-
+const NAV_PITCH = 45;
+const NAV_ZOOM = 16.8;
+const REROUTE_MS = 20000;
 
 const getManeuverIcon = (maneuverType, modifier) => {
   if (maneuverType === 'arrive') return 'flag-checkered';
@@ -72,30 +62,34 @@ const MissionNavScreen = ({ navigation, route }) => {
   const { targetLat, targetLng, zoneName = 'Vùng cứu hộ khẩn cấp' } = route?.params ?? {};
 
   const [currentPos, setCurrentPos] = useState(null);
-  const [heading, setHeading] = useState(0);
   const [speedKmh, setSpeedKmh] = useState(0);
   const [distance, setDistance] = useState(null);
   const [etaSeconds, setEtaSeconds] = useState(null);
-  const [etaText, setEtaText] = useState('Đang tính...');
   const [routeError, setRouteError] = useState('');
   const [routePath, setRoutePath] = useState([]);
+  const [isStraight, setIsStraight] = useState(false);
   const [steps, setSteps] = useState([]);
   const [activeStepIdx, setActiveStepIdx] = useState(0);
   const [hazards, setHazards] = useState([]);
-  const [hazardsDetected, setHazardsDetected] = useState(0);
   const [googleMapsUrl, setGoogleMapsUrl] = useState(null);
   const [mapType, setMapType] = useState('standard');
   const [followMode, setFollowMode] = useState(true);
-  const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [showStepsModal, setShowStepsModal] = useState(false);
-  const [hudHeight, setHudHeight] = useState(201);
+  const [hudHeight, setHudHeight] = useState(170);
+  const [bannerHeight, setBannerHeight] = useState(110);
   const topInset = useScreenTopInset();
   const [isRouting, setIsRouting] = useState(false);
   const [modalState, setModalState] = useState({ visible: false, type: 'warning', title: '', message: '' });
 
   const mapRef = useRef(null);
   const lastRouteFetchRef = useRef(0);
-  const lastSpokenStepRef = useRef(-1);
+  // Hàm nhận GPS sống suốt màn hình nên phải đọc giá trị mới nhất qua ref.
+  const followRef = useRef(true);
+  const headingRef = useRef(0);
+  const posRef = useRef(null);
+  const stepsRef = useRef([]);
+  const stepIdxRef = useRef(0);
+  const hasRouteRef = useRef(false);
 
   const targetCoords = useMemo(() => ({
     latitude: Number(targetLat),
@@ -107,237 +101,151 @@ const MissionNavScreen = ({ navigation, route }) => {
     Number.isFinite(targetCoords.latitude) && Math.abs(targetCoords.latitude) <= 90 &&
     Number.isFinite(targetCoords.longitude) && Math.abs(targetCoords.longitude) <= 180;
 
-  const speakInstruction = (text) => {
-    if (!voiceEnabled || !Speech || !text) return;
-    try {
-      Speech.stop();
-      Speech.speak(text, { language: 'vi-VN', rate: 1.0 });
-    } catch (_) {}
+  const changeFollow = (value) => {
+    followRef.current = value;
+    setFollowMode(value);
   };
 
-  const fetchRouteFromServer = async (startPos, fitOverview = false) => {
+  const moveCamera = (center, duration) => mapRef.current?.animateCamera(
+    { center, pitch: NAV_PITCH, heading: headingRef.current, zoom: NAV_ZOOM },
+    { duration }
+  );
+
+  const syncStep = (index) => {
+    stepIdxRef.current = index;
+    setActiveStepIdx(index);
+  };
+
+  // Chưa có tuyến thật: chỉ kẻ hướng thẳng tới đích, vẽ nét đứt và nói rõ đó không phải đường đi.
+  const showStraightLine = (startPos, message) => {
+    const meters = Math.round(metersBetween(startPos, targetCoords));
+    setDistance(meters);
+    setEtaSeconds(null);
+    setRoutePath([startPos, targetCoords]);
+    setIsStraight(true);
+    stepsRef.current = [];
+    setSteps([]);
+    syncStep(0);
+    setRouteError(message);
+  };
+
+  const fetchRouteFromServer = async (startPos) => {
+    lastRouteFetchRef.current = Date.now();
+    setIsRouting(true);
     try {
-      setIsRouting(true);
       const response = await API.rescueOperations.getRoute(
         { lat: startPos.latitude, lng: startPos.longitude },
         { lat: targetCoords.latitude, lng: targetCoords.longitude }
       );
+      if (response?.status !== 'success' || !(response.path?.length > 1)) throw new Error('no route');
 
-      if (response && response.status === 'success' && Array.isArray(response.path) && response.path.length > 1) {
-        setRouteError('');
-        setRoutePath(response.path);
-        setSteps(Array.isArray(response.steps) ? response.steps : []);
-        setActiveStepIdx(0);
-        setHazards(Array.isArray(response.hazards) ? response.hazards : []);
-        setHazardsDetected(response.hazards_detected || 0);
-        setGoogleMapsUrl(response.google_maps_url || null);
-
-        const distM = response.distance_meters || 0;
-        const sec = response.eta_seconds || 0;
-        setDistance(distM);
-        setEtaSeconds(sec);
-
-        const mins = Math.max(1, Math.ceil(sec / 60));
-        setEtaText(`${mins} phút`);
-
-        if (fitOverview && mapRef.current && response.path.length > 0) {
-          mapRef.current.fitToCoordinates(response.path, {
-            edgePadding: { top: 150, right: 40, bottom: 260, left: 40 },
-            animated: true,
-          });
-        }
-      } else {
-        fallbackDistanceAndEta(startPos);
+      setHazards(Array.isArray(response.hazards) ? response.hazards : []);
+      const nextSteps = Array.isArray(response.steps) ? response.steps : [];
+      // Máy chủ mất kết nối dịch vụ bản đồ thì trả đường thẳng, không có bước rẽ nào.
+      if (nextSteps.length === 0) {
+        if (hasRouteRef.current) setRouteError('Chưa cập nhật được tuyến, đang dùng tuyến đã tải.');
+        else showStraightLine(startPos, 'Chưa có tuyến đường. Nét đứt chỉ là hướng thẳng tới điểm đến.');
+        return;
       }
+      hasRouteRef.current = true;
+      setRouteError('');
+      setIsStraight(false);
+      setRoutePath(response.path);
+      stepsRef.current = nextSteps;
+      setSteps(nextSteps);
+      syncStep(advanceStep(nextSteps, 0, posRef.current || startPos));
+      setGoogleMapsUrl(response.google_maps_url || null);
+      setDistance(response.distance_meters || 0);
+      setEtaSeconds(response.eta_seconds || 0);
     } catch (_) {
-      fallbackDistanceAndEta(startPos);
+      if (hasRouteRef.current) setRouteError('Chưa cập nhật được tuyến, đang dùng tuyến đã tải.');
+      else showStraightLine(startPos, 'Chưa tải được tuyến đường. Nét đứt chỉ là hướng thẳng tới điểm đến.');
     } finally {
       setIsRouting(false);
     }
   };
 
-  const fallbackDistanceAndEta = (startPos) => {
-    const km = calculateDistanceKm(
-      startPos.latitude,
-      startPos.longitude,
-      targetCoords.latitude,
-      targetCoords.longitude
-    ) || 0;
-    const distM = Math.round(km * 1000);
-    setDistance(distM);
-    const approxSecs = Math.max(120, Math.ceil((km / 25) * 3600));
-    setEtaSeconds(approxSecs);
-    setEtaText(`~${Math.ceil(approxSecs / 60)} phút`);
-    setRoutePath([
-      { latitude: startPos.latitude, longitude: startPos.longitude },
-      { latitude: targetCoords.latitude, longitude: targetCoords.longitude },
-    ]);
-    setSteps([
-      {
-        instruction: 'Di chuyển thẳng về hướng điểm cứu nạn',
-        road_name: cleanDisplayName,
-        distance_meters: distM,
-        duration_seconds: approxSecs,
-        maneuver_type: 'depart',
-        modifier: 'straight',
-        location: targetCoords,
-      },
-    ]);
-  };
-
-  // Cập nhật bước rẽ hiện tại dựa trên vị trí GPS
-  const updateActiveStepByLocation = (pos) => {
-    if (!steps || steps.length === 0) return;
-    let bestIdx = activeStepIdx;
-    for (let i = activeStepIdx; i < steps.length; i++) {
-      const st = steps[i];
-      if (!st?.location) continue;
-      const dKm = calculateDistanceKm(
-        pos.latitude,
-        pos.longitude,
-        st.location.latitude,
-        st.location.longitude
-      );
-      if (dKm != null && dKm * 1000 <= 35 && i + 1 < steps.length) {
-        bestIdx = i + 1;
-      } else {
-        break;
-      }
-    }
-    if (bestIdx !== activeStepIdx) {
-      setActiveStepIdx(bestIdx);
-      if (lastSpokenStepRef.current !== bestIdx) {
-        lastSpokenStepRef.current = bestIdx;
-        speakInstruction(steps[bestIdx]?.instruction);
-      }
-    }
-  };
-
   useEffect(() => {
+    if (!validTarget) return undefined;
     let subscription;
     let cancelled = false;
-    if (!validTarget) return;
+    hasRouteRef.current = false;
+
+    const onPosition = ({ coords }) => {
+      if (cancelled) return;
+      const position = { latitude: coords.latitude, longitude: coords.longitude };
+      posRef.current = position;
+      setCurrentPos(position);
+      setSpeedKmh(coords.speed > 0 ? Math.round(coords.speed * 3.6) : 0);
+      if (Number.isFinite(coords.heading) && coords.heading >= 0) headingRef.current = coords.heading;
+
+      const next = advanceStep(stepsRef.current, stepIdxRef.current, position);
+      if (next !== stepIdxRef.current) syncStep(next);
+      if (followRef.current) moveCamera(position, 650);
+      if (Date.now() - lastRouteFetchRef.current > REROUTE_MS) fetchRouteFromServer(position);
+    };
 
     const startNav = async () => {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (cancelled) return;
       if (status !== 'granted') {
-        setRouteError('Cần cấp quyền vị trí GPS để định vị và dẫn đường.');
+        setRouteError('Cần bật quyền vị trí để dẫn đường.');
         return;
       }
-
+      lastRouteFetchRef.current = 0;
       const last = await Location.getLastKnownPositionAsync();
-      if (last && !cancelled) {
-        setCurrentPos(last.coords);
-        lastRouteFetchRef.current = Date.now();
-        fetchRouteFromServer(last.coords, false);
-      }
-
+      if (last) onPosition(last);
       subscription = await Location.watchPositionAsync(
-        {
-          accuracy: Location.Accuracy.BestForNavigation,
-          distanceInterval: 8,
-          timeInterval: 2000,
-        },
-        (loc) => {
-          if (cancelled) return;
-          const { latitude, longitude, heading: gpsHeading, speed } = loc.coords;
-          const nextPos = { latitude, longitude };
-          setCurrentPos(nextPos);
-
-          if (Number.isFinite(gpsHeading) && gpsHeading >= 0) {
-            setHeading(gpsHeading);
-          }
-          if (Number.isFinite(speed) && speed >= 0) {
-            setSpeedKmh(Math.round(speed * 3.6));
-          }
-
-          updateActiveStepByLocation(nextPos);
-
-          // Tự động giữ camera 3D theo hướng di chuyển khi đang bật followMode
-          if (followMode && mapRef.current) {
-            mapRef.current.animateCamera(
-              {
-                center: nextPos,
-                pitch: 50,
-                heading: Number.isFinite(gpsHeading) && gpsHeading >= 0 ? gpsHeading : heading,
-                zoom: 17.2,
-              },
-              { duration: 650 }
-            );
-          }
-
-          const now = Date.now();
-          if (now - lastRouteFetchRef.current > 20000) {
-            lastRouteFetchRef.current = now;
-            fetchRouteFromServer(nextPos, false);
-          }
-        }
+        { accuracy: Location.Accuracy.BestForNavigation, distanceInterval: 8, timeInterval: 2000 },
+        onPosition
       );
       if (cancelled) subscription.remove();
     };
 
-    startNav().catch(() => setRouteError('Chưa nhận được tín hiệu GPS hiện tại.'));
+    startNav().catch(() => { if (!cancelled) setRouteError('Chưa nhận được tín hiệu GPS.'); });
     return () => {
       cancelled = true;
       subscription?.remove();
-      if (Speech) {
-        try { Speech.stop(); } catch (_) {}
-      }
     };
-  }, [validTarget, followMode]);
+  }, [validTarget, targetLat, targetLng]);
+
+  const hazardPoints = useMemo(
+    () => (validTarget ? groupHazards(hazards, isStraight ? [] : routePath, targetCoords) : []),
+    [hazards, routePath, isStraight, validTarget, targetCoords]
+  );
+  const hazardsOnRoute = hazardPoints.filter(h => h.onRoute).length;
 
   const cleanDisplayName = formatZoneDisplayName(zoneName);
   const currentStep = steps[activeStepIdx] || null;
   const nextStep = steps[activeStepIdx + 1] || null;
 
-  const distToNextTurn = useMemo(() => {
-    if (!currentPos || !currentStep?.location) {
-      return currentStep?.distance_meters ?? distance;
-    }
-    const km = calculateDistanceKm(
-      currentPos.latitude,
-      currentPos.longitude,
-      currentStep.location.latitude,
-      currentStep.location.longitude
-    );
-    return km != null ? Math.round(km * 1000) : currentStep?.distance_meters;
-  }, [currentPos, currentStep, distance]);
+  const distToNextTurn = currentPos && currentStep?.location
+    ? Math.round(metersBetween(currentPos, currentStep.location))
+    : distance;
 
   const resumeFollowMode = () => {
-    setFollowMode(true);
-    if (mapRef.current && currentPos) {
-      mapRef.current.animateCamera(
-        {
-          center: currentPos,
-          pitch: 50,
-          heading,
-          zoom: 17.2,
-        },
-        { duration: 500 }
-      );
-    }
+    changeFollow(true);
+    if (currentPos) moveCamera(currentPos, 500);
   };
 
   const fitOverview = () => {
-    setFollowMode(false);
-    if (mapRef.current && currentPos) {
-      const pts = routePath.length > 1 ? routePath : [currentPos, targetCoords];
-      mapRef.current.fitToCoordinates(pts, {
-        edgePadding: { top: 150, right: 45, bottom: 260, left: 45 },
-        animated: true,
-      });
-    }
+    changeFollow(false);
+    const points = routePath.length > 1 ? routePath : [currentPos, targetCoords].filter(Boolean);
+    mapRef.current?.fitToCoordinates(points, {
+      edgePadding: { top: 40, right: 60, bottom: 40, left: 40 },
+      animated: true,
+    });
   };
 
-  const toggleVoice = () => {
-    const next = !voiceEnabled;
-    setVoiceEnabled(next);
-    if (next && currentStep?.instruction) {
-      speakInstruction(currentStep.instruction);
-    } else if (!next && Speech) {
-      try { Speech.stop(); } catch (_) {}
-    }
+  const openGoogleMaps = () => {
+    const url = googleMapsUrl
+      || `https://www.google.com/maps/dir/?api=1&destination=${targetCoords.latitude},${targetCoords.longitude}&travelmode=driving`;
+    Linking.openURL(url).catch(() => setModalState({
+      visible: true,
+      type: 'warning',
+      title: 'Không thể mở Google Maps',
+      message: 'Vui lòng kiểm tra ứng dụng Google Maps trên thiết bị.',
+    }));
   };
 
   if (!validTarget) {
@@ -345,7 +253,7 @@ const MissionNavScreen = ({ navigation, route }) => {
       <ScreenSafeArea style={styles.safe}>
         <View style={styles.invalidHeader}>
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backCircleBtn}>
-            <MaterialCommunityIcons name="arrow-left" size={22} color="#0F172A" />
+            <MaterialCommunityIcons name="arrow-left" size={22} color={P.slate900} />
           </TouchableOpacity>
           <Text style={styles.invalidTitle}>Dẫn đường nhiệm vụ</Text>
         </View>
@@ -368,7 +276,7 @@ const MissionNavScreen = ({ navigation, route }) => {
         style={styles.map}
         mapType={mapType}
         initialCamera={{
-          center: currentPos || targetCoords,
+          center: targetCoords,
           pitch: 45,
           heading: 0,
           zoom: 16,
@@ -376,71 +284,66 @@ const MissionNavScreen = ({ navigation, route }) => {
         showsUserLocation
         showsMyLocationButton={false}
         showsCompass={false}
-        showsTraffic
-        onPanDrag={() => {
-          if (followMode) setFollowMode(false);
-        }}
+        mapPadding={{ top: topInset + bannerHeight + 6, right: 0, bottom: hudHeight + 12, left: 0 }}
+        onPanDrag={() => { if (followRef.current) changeFollow(false); }}
       >
-        {/* Vẽ vùng ngập / chướng ngại vật dọc tuyến */}
-        {hazards.map((h, idx) => (
-          <React.Fragment key={`hz-${idx}`}>
-            <Circle
-              center={{ latitude: Number(h.lat), longitude: Number(h.lng) }}
-              radius={Number(h.radius || 120)}
-              fillColor={h.severity >= 4 ? 'rgba(183, 19, 26, 0.22)' : 'rgba(234, 88, 12, 0.18)'}
-              strokeColor={h.severity >= 4 ? '#B7131A' : '#EA580C'}
-              strokeWidth={1.5}
-            />
-          </React.Fragment>
+        {/* Điểm ngập / bị chặn: mỗi chỗ một ghim nhỏ, không vẽ vòng tròn vì chồng nhau che hết bản đồ */}
+        {hazardPoints.map(h => (
+          <Marker
+            key={`${h.latitude},${h.longitude},${h.onRoute}`}
+            coordinate={{ latitude: h.latitude, longitude: h.longitude }}
+            anchor={{ x: 0.5, y: 0.5 }}
+            title={h.severity >= 4 ? 'Đường bị chặn hoặc rất nguy hiểm' : 'Điểm ngập'}
+            description={h.onRoute ? 'Tuyến đường đi qua chỗ này' : 'Tuyến đường không đi qua chỗ này'}
+          >
+            <View
+              collapsable={false}
+              style={[styles.hazardPin, { backgroundColor: h.severity >= 4 ? P.red700 : P.amber600 }]}
+            >
+              <MaterialCommunityIcons name="exclamation-thick" size={14} color={P.white} />
+            </View>
+          </Marker>
         ))}
 
         {/* Điểm đích cứu nạn */}
         <Marker coordinate={targetCoords} title={cleanDisplayName} anchor={{ x: 0.5, y: 0.5 }}>
           <View style={styles.targetMarkerOuter}>
             <View style={styles.targetMarkerInner}>
-              <MaterialCommunityIcons name="flag-checkered" size={20} color="#FFF" />
+              <MaterialCommunityIcons name="flag-checkered" size={20} color={P.white} />
             </View>
           </View>
         </Marker>
 
-        {/* Tuyến đường 2 lớp (viền đậm + lõi xanh sáng chuẩn Navigation) */}
-        {routePath.length > 1 && (
+        {/* Tuyến đường 2 lớp; nét đứt khi chỉ là hướng thẳng, chưa có đường đi */}
+        {routePath.length > 1 && !isStraight && (
           <>
-            <Polyline
-              coordinates={routePath}
-              strokeColor="#1E3A8A"
-              strokeWidth={9}
-              lineCap="round"
-              lineJoin="round"
-            />
-            <Polyline
-              coordinates={routePath}
-              strokeColor="#3B82F6"
-              strokeWidth={5}
-              lineCap="round"
-              lineJoin="round"
-            />
+            <Polyline coordinates={routePath} strokeColor={P.blue800} strokeWidth={10} lineCap="round" lineJoin="round" />
+            <Polyline coordinates={routePath} strokeColor={P.blue700} strokeWidth={6} lineCap="round" lineJoin="round" />
           </>
+        )}
+        {routePath.length > 1 && isStraight && (
+          <Polyline coordinates={routePath} strokeColor={P.slate600} strokeWidth={3} lineDashPattern={[12, 10]} />
         )}
       </MapView>
 
       {/* ── TOP MANEUVER BANNER (CHỈ DẪN NGÃ RẼ THỰC THỤ) ───────────────── */}
       <View style={[styles.topOverlay, { top: topInset + 6 }]} pointerEvents="box-none">
-        <View style={styles.maneuverCard}>
+        <View style={styles.maneuverCard} onLayout={event => setBannerHeight(event.nativeEvent.layout.height)}>
           <View style={styles.maneuverTopRow}>
             <TouchableOpacity
               onPress={() => navigation.goBack()}
               style={styles.navBackBtn}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Quay lại"
             >
-              <MaterialCommunityIcons name="arrow-left" size={22} color="#E2E8F0" />
+              <MaterialCommunityIcons name="arrow-left" size={22} color={P.slate200} />
             </TouchableOpacity>
 
             <View style={styles.maneuverIconBox}>
               <MaterialCommunityIcons
                 name={getManeuverIcon(currentStep?.maneuver_type, currentStep?.modifier)}
                 size={34}
-                color="#FFFFFF"
+                color={P.white}
               />
             </View>
 
@@ -457,16 +360,6 @@ const MissionNavScreen = ({ navigation, route }) => {
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.voiceBtn, voiceEnabled && styles.voiceBtnActive]}
-              onPress={toggleVoice}
-            >
-              <MaterialCommunityIcons
-                name={voiceEnabled ? 'volume-high' : 'volume-off'}
-                size={20}
-                color="#FFF"
-              />
-            </TouchableOpacity>
           </View>
 
           {nextStep ? (
@@ -475,7 +368,7 @@ const MissionNavScreen = ({ navigation, route }) => {
               <MaterialCommunityIcons
                 name={getManeuverIcon(nextStep.maneuver_type, nextStep.modifier)}
                 size={15}
-                color="#93C5FD"
+                color={P.blue200}
               />
               <Text style={styles.nextStepText} numberOfLines={1}>
                 {nextStep.instruction}
@@ -485,7 +378,7 @@ const MissionNavScreen = ({ navigation, route }) => {
 
           {routeError ? (
             <View style={styles.routeWarnBar}>
-              <MaterialCommunityIcons name="alert-circle" size={14} color="#FDE047" />
+              <MaterialCommunityIcons name="alert-circle" size={16} color={P.amber200} />
               <Text style={styles.routeWarnText}>{routeError}</Text>
             </View>
           ) : null}
@@ -496,30 +389,32 @@ const MissionNavScreen = ({ navigation, route }) => {
       <View style={[styles.fabContainer, { bottom: hudHeight + 24 }]}>
         <TouchableOpacity
           style={styles.fabBtn}
-          onPress={() => setMapType(prev => (prev === 'standard' ? 'satellite' : 'standard'))}
+          accessibilityLabel="Đổi kiểu bản đồ"
+          onPress={() => setMapType(prev => (prev === 'standard' ? 'hybrid' : 'standard'))}
           activeOpacity={0.85}
         >
           <MaterialCommunityIcons
-            name={mapType === 'satellite' ? 'map-outline' : 'satellite-variant'}
+            name={mapType === 'hybrid' ? 'map-outline' : 'satellite-variant'}
             size={21}
-            color="#0F172A"
+            color={P.slate900}
           />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.fabBtn} onPress={fitOverview} activeOpacity={0.85}>
-          <MaterialCommunityIcons name="routes" size={21} color="#0F172A" />
+        <TouchableOpacity style={styles.fabBtn} accessibilityLabel="Xem cả tuyến" onPress={fitOverview} activeOpacity={0.85}>
+          <MaterialCommunityIcons name="routes" size={21} color={P.slate900} />
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.fabBtn}
+          accessibilityLabel="Tải lại tuyến"
           disabled={!currentPos || isRouting}
-          onPress={() => currentPos && fetchRouteFromServer(currentPos, false)}
+          onPress={() => currentPos && fetchRouteFromServer(currentPos)}
           activeOpacity={0.85}
         >
           {isRouting ? (
-            <ActivityIndicator size="small" color="#1D4ED8" />
+            <ActivityIndicator size="small" color={P.blue700} />
           ) : (
-            <MaterialCommunityIcons name="refresh" size={21} color="#1D4ED8" />
+            <MaterialCommunityIcons name="refresh" size={21} color={P.blue700} />
           )}
         </TouchableOpacity>
       </View>
@@ -527,7 +422,7 @@ const MissionNavScreen = ({ navigation, route }) => {
       {/* Nút Về tâm 3D khi người dùng kéo bản đồ ra chỗ khác */}
       {!followMode && (
         <TouchableOpacity style={[styles.recenterPill, { bottom: hudHeight + 24 }]} onPress={resumeFollowMode} activeOpacity={0.9}>
-          <MaterialCommunityIcons name="navigation-variant" size={18} color="#FFF" />
+          <MaterialCommunityIcons name="navigation-variant" size={18} color={P.white} />
           <Text style={styles.recenterPillText}>Tiếp tục dẫn đường</Text>
         </TouchableOpacity>
       )}
@@ -546,10 +441,15 @@ const MissionNavScreen = ({ navigation, route }) => {
             <Text style={styles.destName} numberOfLines={1}>{cleanDisplayName}</Text>
           </View>
 
-          {hazardsDetected > 0 && (
+          {hazardsOnRoute > 0 ? (
+            <View style={[styles.hazardAvoidBadge, styles.hazardOnRouteBadge]}>
+              <MaterialCommunityIcons name="alert" size={14} color={P.amber700} />
+              <Text style={[styles.hazardAvoidText, { color: P.amber700 }]}>Qua {hazardsOnRoute} điểm ngập</Text>
+            </View>
+          ) : hazardPoints.length > 0 && !isStraight && (
             <View style={styles.hazardAvoidBadge}>
-              <MaterialCommunityIcons name="shield-check" size={14} color="#16A34A" />
-              <Text style={styles.hazardAvoidText}>Né {hazardsDetected} ngập</Text>
+              <MaterialCommunityIcons name="shield-check" size={14} color={P.green600} />
+              <Text style={styles.hazardAvoidText}>Né {hazardPoints.length} điểm ngập</Text>
             </View>
           )}
         </View>
@@ -557,18 +457,18 @@ const MissionNavScreen = ({ navigation, route }) => {
         {/* Hàng chỉ số ETA / Giờ đến / Quãng đường */}
         <View style={styles.metricsRow}>
           <View style={styles.metricItem}>
-            <Text style={styles.metricPrimary}>{etaText}</Text>
-            <Text style={styles.metricLabel}>THỜI GIAN</Text>
+            <Text style={styles.metricPrimary}>{etaSeconds != null ? `${Math.max(1, Math.ceil(etaSeconds / 60))} phút` : '--'}</Text>
+            <Text style={styles.metricLabel}>Thời gian</Text>
           </View>
           <View style={styles.metricDivider} />
           <View style={styles.metricItem}>
             <Text style={styles.metricDark}>{formatArrivalClock(etaSeconds)}</Text>
-            <Text style={styles.metricLabel}>DỰ KIẾN ĐẾN</Text>
+            <Text style={styles.metricLabel}>Dự kiến đến</Text>
           </View>
           <View style={styles.metricDivider} />
           <View style={styles.metricItem}>
             <Text style={styles.metricDark}>{formatDistanceMeters(distance)}</Text>
-            <Text style={styles.metricLabel}>CÒN LẠI</Text>
+            <Text style={styles.metricLabel}>{isStraight ? 'Chim bay' : 'Còn lại'}</Text>
           </View>
         </View>
 
@@ -579,32 +479,15 @@ const MissionNavScreen = ({ navigation, route }) => {
             onPress={() => setShowStepsModal(true)}
             activeOpacity={0.85}
           >
-            <MaterialCommunityIcons name="format-list-numbered" size={19} color="#0F172A" />
             <Text style={styles.stepsTriggerText}>Chặng ({steps.length})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.extMapsBtn}
-            onPress={() => {
-              let url = googleMapsUrl;
-              if (!url && currentPos && validTarget) {
-                url = `https://www.google.com/maps/dir/?api=1&origin=${currentPos.latitude},${currentPos.longitude}&destination=${targetCoords.latitude},${targetCoords.longitude}&travelmode=driving`;
-              }
-              if (url) {
-                Linking.openURL(url).catch(() => {
-                  setModalState({
-                    visible: true,
-                    type: 'warning',
-                    title: 'Không thể mở Google Maps',
-                    message: 'Vui lòng kiểm tra ứng dụng Google Maps trên thiết bị.',
-                  });
-                });
-              }
-            }}
+            onPress={openGoogleMaps}
             activeOpacity={0.85}
           >
-            <MaterialCommunityIcons name="google-maps" size={19} color="#1D4ED8" />
-            <Text style={styles.extMapsText}>G-Maps</Text>
+            <Text style={styles.extMapsText}>Google Maps</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -612,8 +495,7 @@ const MissionNavScreen = ({ navigation, route }) => {
             onPress={() => navigation.navigate('MissionsTab', { screen: 'ActiveMissionScreen' })}
             activeOpacity={0.88}
           >
-            <MaterialCommunityIcons name="check-circle" size={19} color="#FFF" />
-            <Text style={styles.arriveBtnText}>TÁC CHIẾN</Text>
+            <Text style={styles.arriveBtnText}>Vào nhiệm vụ</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -631,7 +513,7 @@ const MissionNavScreen = ({ navigation, route }) => {
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Chi tiết lộ trình ({steps.length} chặng)</Text>
               <TouchableOpacity onPress={() => setShowStepsModal(false)}>
-                <MaterialCommunityIcons name="close" size={24} color="#64748B" />
+                <MaterialCommunityIcons name="close" size={24} color={P.slate500} />
               </TouchableOpacity>
             </View>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
@@ -646,11 +528,11 @@ const MissionNavScreen = ({ navigation, route }) => {
                       <MaterialCommunityIcons
                         name={getManeuverIcon(st.maneuver_type, st.modifier)}
                         size={20}
-                        color={isActive ? '#FFF' : '#1E293B'}
+                        color={isActive ? P.white : P.slate800}
                       />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.stepInstruction, isActive && { color: '#1D4ED8', fontWeight: '800' }]}>
+                      <Text style={[styles.stepInstruction, isActive && { color: P.blue700, fontWeight: '800' }]}>
                         {st.instruction}
                       </Text>
                       <Text style={styles.stepSub}>
@@ -679,8 +561,8 @@ const MissionNavScreen = ({ navigation, route }) => {
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0F172A' },
-  safe: { flex: 1, backgroundColor: '#F8FAFC' },
+  root: { flex: 1, backgroundColor: P.slate900 },
+  safe: { flex: 1, backgroundColor: P.slate50 },
   map: { ...StyleSheet.absoluteFillObject },
 
   invalidHeader: {
@@ -688,19 +570,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     gap: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: P.slate200,
   },
   backCircleBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  invalidTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
+  invalidTitle: { fontSize: 16, fontWeight: '700', color: P.slate900 },
   errorBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 },
   errorBoxText: { fontSize: 15, color: RCOLORS.primary, textAlign: 'center', fontWeight: '600' },
 
@@ -712,11 +594,11 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   maneuverCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderRadius: 18,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: P.slate800,
     ...RSHADOWS.elevated,
   },
   maneuverTopRow: {
@@ -738,7 +620,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 12,
-    backgroundColor: '#1D4ED8',
+    backgroundColor: P.blue700,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -747,58 +629,47 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   maneuverDistance: {
-    color: '#FFFFFF',
-    fontSize: 22,
+    color: P.white,
+    fontSize: 24,
     fontWeight: '900',
     letterSpacing: -0.3,
   },
   maneuverInstruction: {
-    color: '#CBD5E1',
-    fontSize: 14,
+    color: P.slate200,
+    fontSize: 16,
     fontWeight: '600',
-    lineHeight: 19,
-  },
-  voiceBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  voiceBtnActive: {
-    backgroundColor: '#16A34A',
+    lineHeight: 21,
   },
   nextStepBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#1E293B',
+    backgroundColor: P.slate800,
     paddingHorizontal: 14,
     paddingVertical: 7,
   },
   nextStepLabel: {
-    color: '#94A3B8',
+    color: P.slate400,
     fontSize: 12,
     fontWeight: '700',
   },
   nextStepText: {
     flex: 1,
-    color: '#E2E8F0',
-    fontSize: 12,
+    color: P.slate200,
+    fontSize: 13,
     fontWeight: '600',
   },
   routeWarnBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#7F1D1D',
+    backgroundColor: P.slate800,
     paddingHorizontal: 14,
     paddingVertical: 6,
   },
   routeWarnText: {
-    color: '#FEF08A',
-    fontSize: 11,
+    color: P.amber200,
+    fontSize: 13,
     fontWeight: '600',
     flex: 1,
   },
@@ -820,7 +691,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: '#FFF',
+    borderColor: P.white,
+  },
+
+  hazardPin: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 2,
+    borderColor: P.white,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   // FABs
@@ -831,20 +712,20 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   fabBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#FFFFFF',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...RSHADOWS.card,
   },
   recenterPill: {
     position: 'absolute',
     left: 14,
-    backgroundColor: '#1D4ED8',
+    backgroundColor: P.blue700,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 999,
@@ -854,7 +735,7 @@ const styles = StyleSheet.create({
     ...RSHADOWS.elevated,
   },
   recenterPillText: {
-    color: '#FFF',
+    color: P.white,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -865,12 +746,12 @@ const styles = StyleSheet.create({
     bottom: 12,
     left: 12,
     right: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 20,
     padding: 14,
     gap: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...RSHADOWS.elevated,
   },
   hudTopStrip: {
@@ -879,56 +760,57 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   speedBadge: {
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 4,
     alignItems: 'center',
     minWidth: 52,
   },
-  speedNum: { color: '#FFF', fontSize: 16, fontWeight: '900', lineHeight: 18 },
-  speedUnit: { color: '#94A3B8', fontSize: 9, fontWeight: '700' },
+  speedNum: { color: P.white, fontSize: 16, fontWeight: '900', lineHeight: 18 },
+  speedUnit: { color: P.slate400, fontSize: 12, fontWeight: '700' },
   destinationPill: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
     gap: 6,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   destDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: RCOLORS.primary },
-  destName: { flex: 1, fontSize: 13, fontWeight: '700', color: '#0F172A' },
+  destName: { flex: 1, fontSize: 13, fontWeight: '700', color: P.slate900 },
   hazardAvoidBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#F0FDF4',
+    backgroundColor: P.green50,
     borderWidth: 1,
-    borderColor: '#BBF7D0',
+    borderColor: P.green200,
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 10,
   },
-  hazardAvoidText: { fontSize: 11, fontWeight: '800', color: '#15803D' },
+  hazardOnRouteBadge: { backgroundColor: P.amber50, borderColor: P.amber200 },
+  hazardAvoidText: { fontSize: 12, fontWeight: '800', color: P.green700 },
 
   metricsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: 12,
     paddingVertical: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   metricItem: { flex: 1, alignItems: 'center', gap: 2 },
-  metricPrimary: { fontSize: 18, fontWeight: '900', color: '#16A34A' },
-  metricDark: { fontSize: 18, fontWeight: '900', color: '#0F172A' },
-  metricLabel: { fontSize: 10, fontWeight: '700', color: '#64748B', letterSpacing: 0.4 },
-  metricDivider: { width: 1, height: 28, backgroundColor: '#CBD5E1' },
+  metricPrimary: { fontSize: 20, fontWeight: '900', color: P.slate900 },
+  metricDark: { fontSize: 20, fontWeight: '900', color: P.slate900 },
+  metricLabel: { fontSize: 12, fontWeight: '700', color: P.slate500 },
+  metricDivider: { width: 1, height: 28, backgroundColor: P.slate300 },
 
   hudActionsRow: {
     flexDirection: 'row',
@@ -936,41 +818,41 @@ const styles = StyleSheet.create({
   },
   stepsTriggerBtn: {
     flex: 1,
-    height: 44,
+    height: 48,
     borderRadius: 12,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  stepsTriggerText: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
+  stepsTriggerText: { fontSize: 13, fontWeight: '700', color: P.slate900 },
   extMapsBtn: {
     flex: 1,
-    height: 44,
+    height: 48,
     borderRadius: 12,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
+    borderColor: P.blue200,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  extMapsText: { fontSize: 13, fontWeight: '700', color: '#1D4ED8' },
+  extMapsText: { fontSize: 13, fontWeight: '700', color: P.blue700 },
   arriveBtn: {
     flex: 1.25,
-    height: 44,
+    height: 48,
     borderRadius: 12,
-    backgroundColor: RCOLORS.primary,
+    backgroundColor: RCOLORS.action,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  arriveBtnText: { fontSize: 13, fontWeight: '800', color: '#FFF', letterSpacing: 0.3 },
+  arriveBtnText: { fontSize: 13, fontWeight: '800', color: P.white },
 
   // Steps Modal
   modalBackdrop: {
@@ -979,7 +861,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   stepsSheet: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: '72%',
@@ -990,7 +872,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#CBD5E1',
+    backgroundColor: P.slate300,
     alignSelf: 'center',
     marginBottom: 12,
   },
@@ -1000,17 +882,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 14,
   },
-  sheetTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
+  sheetTitle: { fontSize: 17, fontWeight: '800', color: P.slate900 },
   stepRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: P.slate100,
   },
   stepRowActive: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
     marginHorizontal: -10,
     paddingHorizontal: 10,
     borderRadius: 12,
@@ -1020,15 +902,15 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepIconWrapActive: {
-    backgroundColor: '#1D4ED8',
+    backgroundColor: P.blue700,
   },
-  stepInstruction: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  stepSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  stepInstruction: { fontSize: 14, fontWeight: '700', color: P.slate900 },
+  stepSub: { fontSize: 12, color: P.slate500, marginTop: 2 },
 });
 
 export default MissionNavScreen;

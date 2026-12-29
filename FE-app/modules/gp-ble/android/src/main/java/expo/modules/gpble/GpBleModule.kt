@@ -34,7 +34,7 @@ class GpBleModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GpBle")
 
-    Events("onPacket", "onScanFailed")
+    Events("onPacket", "onScanFailed", "onLocation")
 
     Function("getState") {
       currentState()
@@ -56,7 +56,39 @@ class GpBleModule : Module() {
       stopScan()
     }
 
+    AsyncFunction("startBeaconService") { promise: Promise ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        promise.resolve(false)
+      } else {
+        BeaconService.onLocation = { lat, lng -> sendEvent("onLocation", mapOf("lat" to lat, "lng" to lng)) }
+        BeaconService.start(context) { ok -> promise.resolve(ok) }
+      }
+    }
+
+    AsyncFunction("stopBeaconService") {
+      BeaconService.onLocation = null
+      appContext.reactContext?.applicationContext?.let { BeaconService.stop(it) }
+    }
+
+    AsyncFunction("setBeaconFault") { reason: String ->
+      BeaconService.setFault(reason.ifEmpty { null })
+    }
+
+    AsyncFunction("showBeaconAlert") { tag: String, title: String, text: String ->
+      appContext.reactContext?.applicationContext?.let { BeaconService.showAlert(it, tag, title, text) }
+    }
+
+    AsyncFunction("clearBeaconAlert") { tag: String ->
+      appContext.reactContext?.applicationContext?.let { BeaconService.clearAlert(it, tag) }
+    }
+
+    AsyncFunction("clearBeaconAlerts") {
+      appContext.reactContext?.applicationContext?.let { BeaconService.clearAlerts(it) }
+    }
+
     OnDestroy {
+      BeaconService.onLocation = null
       stopScan()
       advertiseCallbacks.keys.toList().forEach { stopAdvertising(it) }
     }

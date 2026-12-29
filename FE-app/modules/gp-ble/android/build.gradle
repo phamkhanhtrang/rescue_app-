@@ -16,3 +16,8 @@ android {
     abortOnError false
   }
 }
+
+dependencies {
+  // HeadlessJsTaskService của BeaconService
+  implementation 'com.facebook.react:react-android'
+}

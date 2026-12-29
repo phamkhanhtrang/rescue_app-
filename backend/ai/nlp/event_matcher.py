@@ -78,7 +78,7 @@ def find_matching_sos(text: str, phone=None, lat=None, lng=None, hours: int = 24
 
     if lat is not None and lng is not None:
         for sos in recent:
-            if sos.status in OPEN_STATUSES and ratios[sos.pk] >= NEAR_TEXT_THRESHOLD and haversine_m(
+            if sos.location_lat is not None and sos.status in OPEN_STATUSES and ratios[sos.pk] >= NEAR_TEXT_THRESHOLD and haversine_m(
                     float(lat), float(lng), float(sos.location_lat), float(sos.location_lng)) <= NEAR_DISTANCE_M:
                 return sos, 'nearby_text'
 

@@ -4,10 +4,16 @@
  * Tầng truyền tải gói tin 0xGP. Hai bản cài đặt có cùng giao diện:
  *
  *   prepare()                       → { ok, reason }   xin quyền, kiểm tra Bluetooth
+ *   getStatus()                     → { ok, reason }   trạng thái ngay lúc này, không xin quyền
  *   advertise(slot, hex, { fast })  → phát lặp lại một gói tin cho tới khi dừng
  *   stopAdvertise(slot)
- *   startScan(onPacket)             → onPacket({ hex, rssi })   rssi = null khi mô phỏng
+ *   startScan(onPacket, onError)    → onPacket({ hex, rssi })   rssi = null khi mô phỏng
  *   stopScan()
+ *   startBackground(onLocation)     → true nếu máy giữ được phao chạy nền; onLocation(lat, lng) khi app ở nền
+ *   stopBackground()
+ *   setBackgroundFault(reason)      → thông báo thường trực: null = đang phát, khác null = lý do chưa phát được
+ *   showAlert(tag, title, text)     → thông báo có chuông, chỉ khi app không mở; cùng tag thì thay bản cũ
+ *   clearAlert(tag)
  *
  * - NativeBleTransport: sóng BLE thật qua module modules/gp-ble (Android, bản build riêng).
  * - SimulatedTransport: giả lập "không gian vô tuyến" qua máy chủ, dùng cho Expo Go,
@@ -15,7 +21,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { Platform, PermissionsAndroid } from 'react-native';
+import { AppState, Platform, PermissionsAndroid } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import GpBle from '../../modules/gp-ble';
 import { BASE_URL } from './apiClient';
@@ -49,6 +55,9 @@ const NativeBleTransport = {
   name: 'BLE',
   isSimulated: false,
   scanSubscription: null,
+  errorSubscription: null,
+  locationSubscription: null,
+  appStateSubscription: null,
 
   async prepare() {
     try {
@@ -61,11 +70,18 @@ const NativeBleTransport = {
       if (denied) {
         return { ok: false, reason: 'Cần cấp quyền Bluetooth ("Thiết bị ở gần") và Vị trí để phát / quét tín hiệu cứu nạn.' };
       }
-      const state = GpBle.getState();
-      if (state !== 'READY') return { ok: false, reason: STATE_MESSAGES[state] || 'Bluetooth chưa sẵn sàng.' };
-      return { ok: true };
+      return this.getStatus();
     } catch (e) {
       return { ok: false, reason: e?.message || 'Không khởi tạo được Bluetooth.' };
+    }
+  },
+
+  getStatus() {
+    try {
+      const state = GpBle.getState();
+      return state === 'READY' ? { ok: true } : { ok: false, reason: STATE_MESSAGES[state] || 'Bluetooth chưa sẵn sàng.' };
+    } catch (e) {
+      return { ok: false, reason: 'Không đọc được trạng thái Bluetooth.' };
     }
   },
 
@@ -77,8 +93,11 @@ const NativeBleTransport = {
     await GpBle.stopAdvertising(slot);
   },
 
-  async startScan(onPacket) {
+  async startScan(onPacket, onError) {
     await this.stopScan();
+    this.errorSubscription = GpBle.addListener('onScanFailed', (event) => {
+      onError?.(`Điện thoại không quét được Bluetooth (mã lỗi ${event?.code ?? '?'}).`);
+    });
     this.scanSubscription = GpBle.addListener('onPacket', (event) => {
       onPacket({ hex: event.hex, rssi: typeof event.rssi === 'number' ? event.rssi : null });
     });
@@ -87,6 +106,8 @@ const NativeBleTransport = {
     } catch (e) {
       this.scanSubscription.remove();
       this.scanSubscription = null;
+      this.errorSubscription.remove();
+      this.errorSubscription = null;
       throw e;
     }
   },
@@ -96,7 +117,46 @@ const NativeBleTransport = {
       this.scanSubscription.remove();
       this.scanSubscription = null;
     }
+    if (this.errorSubscription) {
+      this.errorSubscription.remove();
+      this.errorSubscription = null;
+    }
     await GpBle.stopScan();
+  },
+
+  async startBackground(onLocation) {
+    if (!GpBle.startBeaconService) return false; // bản cài cũ chưa có dịch vụ chạy nền
+    this.locationSubscription?.remove();
+    // expo-location ngừng cập nhật khi app xuống nền, lúc đó mới cần vị trí từ dịch vụ.
+    this.locationSubscription = GpBle.addListener('onLocation', ({ lat, lng }) => {
+      if (AppState.currentState !== 'active') onLocation(lat, lng);
+    });
+    // Mở app là đã thấy mọi việc trên màn hình: dọn các thông báo đang treo.
+    this.appStateSubscription?.remove();
+    this.appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') GpBle.clearBeaconAlerts?.().catch(() => {});
+    });
+    return GpBle.startBeaconService();
+  },
+
+  async stopBackground() {
+    this.locationSubscription?.remove();
+    this.locationSubscription = null;
+    this.appStateSubscription?.remove();
+    this.appStateSubscription = null;
+    await GpBle.stopBeaconService?.();
+  },
+
+  async setBackgroundFault(reason) {
+    await GpBle.setBeaconFault?.(reason || '');
+  },
+
+  async showAlert(tag, title, text) {
+    if (AppState.currentState !== 'active') await GpBle.showBeaconAlert?.(tag, title, text);
+  },
+
+  async clearAlert(tag) {
+    await GpBle.clearBeaconAlert?.(tag);
   },
 };
 
@@ -131,6 +191,10 @@ const SimulatedTransport = {
   polling: false,
 
   async prepare() {
+    return { ok: true };
+  },
+
+  getStatus() {
     return { ok: true };
   },
 

@@ -5,6 +5,8 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, SafeAreaView } from 'react-native';
 import { useAuth } from '../../context/AuthContext';
+import Ico from '../../components/common/Ico';
+import { P } from '../../constants/palette';
 
 const LoginScreen = ({ navigation }) => {
   const { signIn } = useAuth();
@@ -24,7 +26,7 @@ const LoginScreen = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.container}>
       <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-        <Text>← Quay lại</Text>
+        <Text><Ico name="arrow-left" /> Quay lại</Text>
       </TouchableOpacity>
       <Text style={styles.title}>Đăng nhập</Text>
       <TextInput
@@ -49,12 +51,12 @@ const LoginScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 24, backgroundColor: '#FFF' },
+  container: { flex: 1, padding: 24, backgroundColor: P.white },
   backButton: { marginBottom: 24 },
   title: { fontSize: 26, fontWeight: 'bold', marginBottom: 32 },
-  input: { borderWidth: 1, borderColor: '#DDD', borderRadius: 10, padding: 14, marginBottom: 16, fontSize: 16 },
-  button: { backgroundColor: '#1565C0', padding: 16, borderRadius: 10, alignItems: 'center' },
-  buttonText: { color: '#FFF', fontSize: 16, fontWeight: '600' },
+  input: { borderWidth: 1, borderColor: P.slate300, borderRadius: 10, padding: 14, marginBottom: 16, fontSize: 16 },
+  button: { backgroundColor: P.blue700, padding: 16, borderRadius: 10, alignItems: 'center' },
+  buttonText: { color: P.white, fontSize: 16, fontWeight: '600' },
 });
 
 export default LoginScreen;

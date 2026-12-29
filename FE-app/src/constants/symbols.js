@@ -38,13 +38,8 @@ export const EMERGENCY_TYPE = {
   FOOD: { label: 'Lương thực / Tiếp tế', icon: '🍽️' },
   SUPPLY: { label: 'Lương thực / Tiếp tế', icon: '🍽️' },
   FIRE: { label: 'Hỏa hoạn', icon: '🔥' },
-  BLE: { label: 'Cứu nạn ngoại tuyến BLE', icon: '📡' },
+  BLE: { label: 'Phao Bluetooth', icon: '📡' },
   OTHER: { label: 'Khác', icon: 'ℹ️' },
-};
-
-export const getEmergencyTypeWithIcon = (type) => {
-  const meta = EMERGENCY_TYPE[String(type || '').toUpperCase()];
-  return meta ? `${meta.icon} ${meta.label}` : type;
 };
 
 export const HAZARD_ICON = {

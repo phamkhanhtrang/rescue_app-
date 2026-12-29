@@ -18,6 +18,8 @@ import usePendingAction from '../../../hooks/usePendingAction';
 import { RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const ROLES = [
   {
@@ -113,11 +115,10 @@ const JoinConfirmScreen = ({ navigation, route }) => {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <RescuerHeader showBack onBack={() => navigation.goBack()} showAvatar={false} />
+      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Tham gia cứu hộ" showAvatar={false} />
 
       <ScrollView contentContainerStyle={styles.content}>
 
-        <Text style={styles.pageTitle}>Tham gia cứu hộ</Text>
         <Text style={styles.pageDesc}>
           Bạn đang đăng ký tham gia <Text style={styles.boldText}>{zoneName}</Text>. Hãy chọn đúng vai trò theo nguồn lực thực tế của đội.
         </Text>
@@ -136,7 +137,7 @@ const JoinConfirmScreen = ({ navigation, route }) => {
                 <MaterialCommunityIcons
                   name={role.icon}
                   size={24}
-                  color="#666"
+                  color={P.slate500}
                 />
                 <View style={styles.roleInfo}>
                   <Text style={[styles.roleTitle, active && styles.roleTitleActive]}>{role.title}</Text>
@@ -144,7 +145,7 @@ const JoinConfirmScreen = ({ navigation, route }) => {
                 </View>
                 {active && (
                   <View style={styles.roleCheck}>
-                    <Text style={styles.roleCheckText}>✓</Text>
+                    <Text style={styles.roleCheckText}><Ico name="check" size={13} /></Text>
                   </View>
                 )}
               </TouchableOpacity>
@@ -154,13 +155,13 @@ const JoinConfirmScreen = ({ navigation, route }) => {
 
         {/* Confirm button */}
         <TouchableOpacity
-          style={[styles.confirmButton, isFull && { backgroundColor: '#9E9E9E', shadowColor: 'transparent', elevation: 0 }]}
+          style={[styles.confirmButton, isFull && { backgroundColor: P.slate400, shadowColor: 'transparent', elevation: 0 }]}
           disabled={joining}
           accessibilityState={{ busy: joining, disabled: joining }}
           onPress={handleConfirm}
         >
           {joining && <ActivityIndicator size="small" color={RCOLORS.textWhite} />}
-          <Text style={styles.confirmText}>{joining ? 'Đang tham gia…' : isFull ? 'ĐÃ ĐỦ ĐỘI' : 'XÁC NHẬN THAM GIA  →'}</Text>
+          <Text style={styles.confirmText}>{joining ? 'Đang tham gia…' : isFull ? 'Đã đủ đội' : 'Xác nhận tham gia'}</Text>
         </TouchableOpacity>
 
       </ScrollView>
@@ -181,24 +182,23 @@ const JoinConfirmScreen = ({ navigation, route }) => {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: RCOLORS.bgApp },
   content: { padding: RLAYOUT.screenPadding, paddingBottom: 40, gap: RSPACING.md },
-  aiBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#E3F2FD', alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: RRADIUS.full },
-  aiBadgeText: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.bgBlue, letterSpacing: 0.5 },
-  pageTitle: { fontSize: RFONTS.xxl, fontWeight: RFONTS.black, color: RCOLORS.textPrimary },
+  aiBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: P.blue50, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: RRADIUS.full },
+  aiBadgeText: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.bgBlue },
   pageDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 18 },
   boldText: { fontWeight: RFONTS.bold, color: RCOLORS.textPrimary },
 
   roleList: { gap: RSPACING.md },
   roleCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, padding: RSPACING.base, flexDirection: 'row', alignItems: 'flex-start', gap: RSPACING.md, borderWidth: 2, borderColor: RCOLORS.border, ...RSHADOWS.card },
-  roleCardActive: { borderColor: RCOLORS.primary, backgroundColor: RCOLORS.primaryLight },
+  roleCardActive: { borderColor: RCOLORS.action, backgroundColor: P.blue50 },
   roleInfo: { flex: 1 },
   roleTitle: { fontSize: RFONTS.base, fontWeight: RFONTS.bold, color: RCOLORS.textPrimary },
-  roleTitleActive: { color: RCOLORS.primary },
+  roleTitleActive: { color: RCOLORS.action },
   roleDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, marginTop: 3, lineHeight: 16 },
-  roleCheck: { width: 24, height: 24, borderRadius: 12, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center' },
+  roleCheck: { width: 24, height: 24, borderRadius: 12, backgroundColor: RCOLORS.action, alignItems: 'center', justifyContent: 'center' },
   roleCheckText: { color: RCOLORS.textWhite, fontSize: RFONTS.sm, fontWeight: RFONTS.bold },
 
-  confirmButton: { backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, paddingVertical: RSPACING.base + 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, ...RSHADOWS.redGlow },
-  confirmText: { color: RCOLORS.textWhite, fontSize: RFONTS.lg, fontWeight: RFONTS.black, letterSpacing: 0.5 },
+  confirmButton: { backgroundColor: RCOLORS.action, borderRadius: RRADIUS.md, paddingVertical: RSPACING.base + 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, ...RSHADOWS.card },
+  confirmText: { color: RCOLORS.textWhite, fontSize: RFONTS.lg, fontWeight: RFONTS.black },
 });
 
 export default JoinConfirmScreen;

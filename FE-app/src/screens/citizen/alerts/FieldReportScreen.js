@@ -15,26 +15,29 @@ import CustomModal from '../../../components/common/CustomModal';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
+import Ico from '../../../components/common/Ico';
+import { getHazardIconName } from '../../../constants/icons';
+import { P } from '../../../constants/palette';
 
 const HAZARD_TYPES = [
-  { id: 'FLOOD', label: 'Ngập lụt', icon: '🌊', color: '#0284C7', bg: '#EFF6FF' },
-  { id: 'FALLEN_TREE', label: 'Cây đổ', icon: '🌲', color: '#15803D', bg: '#F0FDF4' },
-  { id: 'LANDSLIDE', label: 'Sạt lở', icon: '⛰️', color: '#B45309', bg: '#FFFBEB' },
-  { id: 'POWER_LINE', label: 'Dây điện đứt', icon: '⚡', color: '#DC2626', bg: '#FEF2F2' },
-  { id: 'ROAD_BLOCKED', label: 'Đường bị chặn', icon: '🚧', color: '#7C3AED', bg: '#F5F3FF' },
+  { id: 'FLOOD', label: 'Ngập lụt', icon: '🌊', color: P.blue700, bg: P.blue50 },
+  { id: 'FALLEN_TREE', label: 'Cây đổ', icon: '🌲', color: P.green700, bg: P.green50 },
+  { id: 'LANDSLIDE', label: 'Sạt lở', icon: '⛰️', color: P.amber700, bg: P.amber50 },
+  { id: 'POWER_LINE', label: 'Dây điện đứt', icon: '⚡', color: P.red600, bg: P.red50 },
+  { id: 'ROAD_BLOCKED', label: 'Đường bị chặn', icon: '🚧', color: P.purple600, bg: P.purple50 },
 ];
 
 const WATER_LEVELS = [
-  { cm: 15, label: 'Mắt cá (~15cm)', desc: 'Xe máy đi chậm được', color: '#16A34A' },
-  { cm: 45, label: 'Ngang gối (~45cm)', desc: 'Xe máy dễ chết máy', color: '#D97706' },
-  { cm: 80, label: 'Ngang yên (~80cm)', desc: 'Chỉ xe gầm cao / xuồng', color: '#DC2626' },
-  { cm: 120, label: 'Ngập sâu (>120cm)', desc: 'Nguy hiểm, cấm qua', color: '#7F1D1D' },
+  { cm: 15, label: 'Mắt cá (~15cm)', desc: 'Xe máy đi chậm được', color: P.green600 },
+  { cm: 45, label: 'Ngang gối (~45cm)', desc: 'Xe máy dễ chết máy', color: P.amber600 },
+  { cm: 80, label: 'Ngang yên (~80cm)', desc: 'Chỉ xe gầm cao / xuồng', color: P.red600 },
+  { cm: 120, label: 'Ngập sâu (>120cm)', desc: 'Nguy hiểm, cấm qua', color: P.red900 },
 ];
 
 const PASSABILITY_OPTIONS = [
-  { id: 'MOTORBIKE_OK', label: 'Xe máy qua được', icon: 'bicycle-outline', color: '#16A34A' },
-  { id: 'HIGH_CLEARANCE_ONLY', label: 'Chỉ ô tô gầm cao', icon: 'car-outline', color: '#D97706' },
-  { id: 'IMPASSABLE', label: 'Không thể đi qua', icon: 'ban-outline', color: '#DC2626' },
+  { id: 'MOTORBIKE_OK', label: 'Xe máy qua được', icon: 'bicycle-outline', color: P.green600 },
+  { id: 'HIGH_CLEARANCE_ONLY', label: 'Chỉ ô tô gầm cao', icon: 'car-outline', color: P.amber600 },
+  { id: 'IMPASSABLE', label: 'Không thể đi qua', icon: 'ban-outline', color: P.red600 },
 ];
 
 const haversineMeters = (lat1, lng1, lat2, lng2) => {
@@ -55,9 +58,9 @@ export default function FieldReportScreen({ navigation, route }) {
   const initialAddressParam = route?.params?.initialAddress || '';
 
   const [reportScope, setReportScope] = useState('POINT'); // 'POINT' | 'SEGMENT'
-  const [hazardType, setHazardType] = useState('FLOOD');
-  const [waterLevelCm, setWaterLevelCm] = useState(45);
-  const [passability, setPassability] = useState('HIGH_CLEARANCE_ONLY');
+  const [hazardType, setHazardType] = useState(null);
+  const [waterLevelCm, setWaterLevelCm] = useState(null);
+  const [passability, setPassability] = useState('');
 
   const [userGps, setUserGps] = useState(null);
   const [pointCoord, setPointCoord] = useState(initialCoordsParam);
@@ -411,6 +414,18 @@ export default function FieldReportScreen({ navigation, route }) {
       return;
     }
 
+    if (!hazardType || (hazardType === 'FLOOD' && waterLevelCm === null)) {
+      setModalConfig({
+        visible: true,
+        type: 'warning',
+        title: hazardType ? 'Chưa chọn mức nước' : 'Chưa chọn loại sự cố',
+        message: hazardType
+          ? 'Hãy ước lượng mức nước ở bước 2 để người khác biết có đi qua được không.'
+          : 'Hãy chọn loại sự cố bạn đang thấy ở bước 2.',
+      });
+      return;
+    }
+
     try {
       setSubmitting(true);
       const reporterName = userInfo?.full_name || userInfo?.username || 'Người dân';
@@ -484,7 +499,7 @@ export default function FieldReportScreen({ navigation, route }) {
     }
   };
 
-  const activeHazardObj = HAZARD_TYPES.find((h) => h.id === hazardType) || HAZARD_TYPES[0];
+  const activeHazardObj = HAZARD_TYPES.find((h) => h.id === hazardType) || { icon: '📍', color: P.slate600 };
   const mapCenter = pointCoord || startCoord || userGps || { latitude: 16.0544, longitude: 108.2022 };
   const segmentMid = roadGeometry.length >= 2 ? roadGeometry[Math.floor(roadGeometry.length / 2)] : null;
 
@@ -499,7 +514,7 @@ export default function FieldReportScreen({ navigation, route }) {
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           {!userToken && !userInfo && (
             <View style={styles.authWarnBox}>
-              <Ionicons name="lock-closed-outline" size={18} color="#B45309" />
+              <Ionicons name="lock-closed-outline" size={18} color={P.amber700} />
               <Text style={styles.authWarnText}>
                 Bạn cần đăng nhập tài khoản để gửi báo cáo và vote xác nhận.
               </Text>
@@ -519,7 +534,7 @@ export default function FieldReportScreen({ navigation, route }) {
                 <Ionicons
                   name="location"
                   size={16}
-                  color={reportScope === 'POINT' ? '#FFF' : '#475569'}
+                  color={reportScope === 'POINT' ? P.white : P.slate600}
                 />
                 <Text style={[styles.scopeTabText, reportScope === 'POINT' && styles.scopeTabTextActive]}>
                   1 Điểm hiện tại
@@ -534,7 +549,7 @@ export default function FieldReportScreen({ navigation, route }) {
                 <Ionicons
                   name="git-commit-outline"
                   size={16}
-                  color={reportScope === 'SEGMENT' ? '#FFF' : '#475569'}
+                  color={reportScope === 'SEGMENT' ? P.white : P.slate600}
                 />
                 <Text style={[styles.scopeTabText, reportScope === 'SEGMENT' && styles.scopeTabTextActive]}>
                   Đoạn đường (A → B)
@@ -551,7 +566,7 @@ export default function FieldReportScreen({ navigation, route }) {
                     ? 'Tên đường / mốc gần nhất (tùy chọn)...'
                     : 'Nhập tên đường để tìm nhanh...'
                 }
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={P.slate400}
                 value={address}
                 onChangeText={setAddress}
                 returnKeyType={reportScope === 'SEGMENT' ? 'search' : 'done'}
@@ -560,10 +575,10 @@ export default function FieldReportScreen({ navigation, route }) {
               {reportScope === 'POINT' ? (
                 <TouchableOpacity style={styles.gpsBtn} onPress={fetchLocation}>
                   {locLoading ? (
-                    <ActivityIndicator size="small" color="#0284C7" />
+                    <ActivityIndicator size="small" color={P.blue700} />
                   ) : (
                     <>
-                      <Ionicons name="locate" size={16} color="#0284C7" />
+                      <Ionicons name="locate" size={16} color={P.blue700} />
                       <Text style={styles.gpsBtnText}>GPS</Text>
                     </>
                   )}
@@ -575,9 +590,9 @@ export default function FieldReportScreen({ navigation, route }) {
                   disabled={roadPreviewLoading}
                 >
                   {roadPreviewLoading ? (
-                    <ActivityIndicator size="small" color="#FFF" />
+                    <ActivityIndicator size="small" color={P.white} />
                   ) : (
-                    <Ionicons name="search" size={17} color="#FFF" />
+                    <Ionicons name="search" size={17} color={P.white} />
                   )}
                 </TouchableOpacity>
               )}
@@ -608,7 +623,7 @@ export default function FieldReportScreen({ navigation, route }) {
                   <>
                     {roadGeometry.length >= 2 && (
                       <>
-                        <Polyline coordinates={roadGeometry} strokeColor="#FFFFFF" strokeWidth={10} />
+                        <Polyline coordinates={roadGeometry} strokeColor={P.white} strokeWidth={10} />
                         <Polyline coordinates={roadGeometry} strokeColor={activeHazardObj.color} strokeWidth={6} />
                       </>
                     )}
@@ -687,7 +702,7 @@ export default function FieldReportScreen({ navigation, route }) {
                 }
                 activeOpacity={0.85}
               >
-                <Ionicons name="navigate-circle" size={22} color="#0369A1" />
+                <Ionicons name="navigate-circle" size={22} color={P.blue700} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.dupTitle}>
                     Đã có báo cáo gần đây (cách {nearbyDuplicate._distM}m · {nearbyDuplicate.total_votes || nearbyDuplicate.report_count || 1} vote)
@@ -696,7 +711,7 @@ export default function FieldReportScreen({ navigation, route }) {
                     Bấm để mở bản đồ, zoom tới điểm này và vote xác nhận.
                   </Text>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color="#0369A1" />
+                <Ionicons name="chevron-forward" size={18} color={P.blue700} />
               </TouchableOpacity>
             )}
           </View>
@@ -718,7 +733,7 @@ export default function FieldReportScreen({ navigation, route }) {
                     onPress={() => setHazardType(h.id)}
                     activeOpacity={0.85}
                   >
-                    <Text style={{ fontSize: 16 }}>{h.icon}</Text>
+                    <Ico name={getHazardIconName(h.id)} size={18} color={h.color} />
                     <Text style={[styles.hazardChipText, active && { color: h.color, fontWeight: '700' }]}>
                       {h.label}
                     </Text>
@@ -757,7 +772,7 @@ export default function FieldReportScreen({ navigation, route }) {
             )}
 
             <View style={styles.subBlock}>
-              <Text style={styles.subLabel}>Khả năng di chuyển</Text>
+              <Text style={styles.subLabel}>Khả năng di chuyển (nếu biết)</Text>
               <View style={styles.chipWrap}>
                 {PASSABILITY_OPTIONS.map((p) => {
                   const active = passability === p.id;
@@ -768,10 +783,10 @@ export default function FieldReportScreen({ navigation, route }) {
                         styles.passChip,
                         active && { borderColor: p.color, backgroundColor: `${p.color}14` },
                       ]}
-                      onPress={() => setPassability(p.id)}
+                      onPress={() => setPassability(active ? '' : p.id)}
                       activeOpacity={0.85}
                     >
-                      <Ionicons name={p.icon} size={15} color={active ? p.color : '#64748B'} />
+                      <Ionicons name={p.icon} size={15} color={active ? p.color : P.slate500} />
                       <Text style={[styles.passChipText, active && { color: p.color, fontWeight: '700' }]}>
                         {p.label}
                       </Text>
@@ -788,11 +803,11 @@ export default function FieldReportScreen({ navigation, route }) {
 
             <View style={styles.photoRow}>
               <TouchableOpacity style={styles.photoBtn} onPress={handleTakePhoto}>
-                <Ionicons name="camera-outline" size={18} color="#0284C7" />
+                <Ionicons name="camera-outline" size={18} color={P.blue700} />
                 <Text style={styles.photoBtnText}>Chụp ảnh</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.photoBtn} onPress={handlePickFromGallery}>
-                <Ionicons name="images-outline" size={18} color="#0284C7" />
+                <Ionicons name="images-outline" size={18} color={P.blue700} />
                 <Text style={styles.photoBtnText}>Chọn ảnh</Text>
               </TouchableOpacity>
             </View>
@@ -801,7 +816,7 @@ export default function FieldReportScreen({ navigation, route }) {
               <View style={styles.photoPreviewWrap}>
                 <Image source={{ uri: photo.uri }} style={styles.photoPreview} resizeMode="cover" />
                 <TouchableOpacity style={styles.removePhotoBtn} onPress={() => setPhoto(null)}>
-                  <Ionicons name="close-circle" size={24} color="#DC2626" />
+                  <Ionicons name="close-circle" size={24} color={P.red600} />
                 </TouchableOpacity>
               </View>
             )}
@@ -809,7 +824,7 @@ export default function FieldReportScreen({ navigation, route }) {
             <TextInput
               style={styles.noteInput}
               placeholder="Ghi chú thêm: Nước chảy xiết, kẹt xe, cây đổ..."
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor={P.slate400}
               multiline
               numberOfLines={3}
               value={description}
@@ -827,12 +842,12 @@ export default function FieldReportScreen({ navigation, route }) {
             activeOpacity={0.85}
           >
             {submitting ? (
-              <ActivityIndicator color="#FFF" />
+              <ActivityIndicator color={P.white} />
             ) : (
               <>
-                <Ionicons name="paper-plane" size={18} color="#FFF" />
+                <Ionicons name="paper-plane" size={18} color={P.white} />
                 <Text style={styles.submitBtnText}>
-                  {reportScope === 'SEGMENT' ? 'GỬI BÁO CÁO ĐOẠN ĐƯỜNG' : 'GỬI BÁO CÁO TẠI ĐIỂM NÀY'}
+                  {reportScope === 'SEGMENT' ? 'Gửi báo cáo đoạn đường' : 'Gửi báo cáo tại điểm này'}
                 </Text>
               </>
             )}
@@ -854,36 +869,36 @@ export default function FieldReportScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F8FAFC' },
+  safe: { flex: 1, backgroundColor: P.slate50 },
   content: { padding: SPACING.base, paddingBottom: 24, gap: 14 },
   authWarnBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FFFBEB',
+    backgroundColor: P.amber50,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: P.amber200,
     borderRadius: RADIUS.sm,
     padding: 12,
   },
-  authWarnText: { flex: 1, fontSize: 13, color: '#92400E', fontWeight: '600' },
+  authWarnText: { flex: 1, fontSize: 13, color: P.amber700, fontWeight: '600' },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RADIUS.md,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...SHADOWS.card,
   },
   sectionTitle: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
     marginBottom: 12,
   },
   scopeTabs: {
     flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     borderRadius: RADIUS.sm,
     padding: 4,
     gap: 6,
@@ -899,35 +914,35 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm - 2,
   },
   scopeTabActive: {
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
   },
-  scopeTabText: { fontSize: 13, fontWeight: '700', color: '#475569' },
-  scopeTabTextActive: { color: '#FFFFFF' },
+  scopeTabText: { fontSize: 13, fontWeight: '700', color: P.slate600 },
+  scopeTabTextActive: { color: P.white },
   addressRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   addressInput: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
     borderRadius: RADIUS.sm,
     paddingHorizontal: 12,
     paddingVertical: 9,
     fontSize: 13,
-    color: '#0F172A',
+    color: P.slate900,
   },
   gpsBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
     borderWidth: 1,
-    borderColor: '#BAE6FD',
+    borderColor: P.blue200,
     borderRadius: RADIUS.sm,
     paddingHorizontal: 12,
   },
-  gpsBtnText: { fontSize: 13, fontWeight: '700', color: '#0284C7' },
+  gpsBtnText: { fontSize: 13, fontWeight: '700', color: P.blue700 },
   searchBtn: {
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
     borderRadius: RADIUS.sm,
     paddingHorizontal: 14,
     alignItems: 'center',
@@ -937,7 +952,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
   },
   map: { width: '100%', height: 220 },
   pinMarker: {
@@ -945,7 +960,7 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     borderWidth: 2.5,
-    borderColor: '#FFFFFF',
+    borderColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 4,
@@ -954,42 +969,42 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#0F172A',
+    backgroundColor: P.slate900,
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  endPointText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  endPointText: { color: P.white, fontSize: 12, fontWeight: '800' },
   mapHintBar: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: P.slate200,
   },
-  mapHintText: { fontSize: 12, color: '#475569', lineHeight: 17 },
+  mapHintText: { fontSize: 12, color: P.slate600, lineHeight: 17 },
   segmentQuickActions: { flexDirection: 'row', gap: 8, marginTop: 6 },
   miniActionBtn: {
-    backgroundColor: '#E0F2FE',
+    backgroundColor: P.blue50,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
   },
-  miniActionText: { fontSize: 11, fontWeight: '700', color: '#0369A1' },
+  miniActionText: { fontSize: 12, fontWeight: '700', color: P.blue700 },
   dupBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     marginTop: 10,
-    backgroundColor: '#F0F9FF',
+    backgroundColor: P.blue50,
     borderWidth: 1,
-    borderColor: '#7DD3FC',
+    borderColor: P.sky300,
     borderRadius: RADIUS.sm,
     padding: 10,
   },
-  dupTitle: { fontSize: 12, fontWeight: '700', color: '#0369A1' },
-  dupSub: { fontSize: 11, color: '#0284C7', marginTop: 2 },
+  dupTitle: { fontSize: 12, fontWeight: '700', color: P.blue700 },
+  dupSub: { fontSize: 12, color: P.blue700, marginTop: 2 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   hazardChip: {
     flexDirection: 'row',
@@ -999,12 +1014,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: RADIUS.full,
     borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
+    borderColor: P.slate200,
+    backgroundColor: P.white,
   },
-  hazardChipText: { fontSize: 13, fontWeight: '600', color: '#334155' },
+  hazardChipText: { fontSize: 13, fontWeight: '600', color: P.slate700 },
   subBlock: { marginTop: 14 },
-  subLabel: { fontSize: 13, fontWeight: '700', color: '#334155', marginBottom: 8 },
+  subLabel: { fontSize: 13, fontWeight: '700', color: P.slate700, marginBottom: 8 },
   waterGrid: { gap: 8 },
   waterItem: {
     flexDirection: 'row',
@@ -1013,12 +1028,12 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: RADIUS.sm,
     borderWidth: 1.2,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
+    borderColor: P.slate200,
+    backgroundColor: P.white,
   },
   waterDot: { width: 10, height: 10, borderRadius: 5 },
-  waterItemTitle: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  waterItemDesc: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  waterItemTitle: { fontSize: 13, fontWeight: '700', color: P.slate900 },
+  waterItemDesc: { fontSize: 12, color: P.slate500, marginTop: 1 },
   passChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1027,10 +1042,10 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: RADIUS.sm,
     borderWidth: 1.2,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
+    borderColor: P.slate200,
+    backgroundColor: P.white,
   },
-  passChipText: { fontSize: 12, fontWeight: '600', color: '#475569' },
+  passChipText: { fontSize: 12, fontWeight: '600', color: P.slate600 },
   photoRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
   photoBtn: {
     flex: 1,
@@ -1041,46 +1056,46 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: '#BAE6FD',
-    backgroundColor: '#F0F9FF',
+    borderColor: P.blue200,
+    backgroundColor: P.blue50,
   },
-  photoBtnText: { fontSize: 13, fontWeight: '700', color: '#0284C7' },
+  photoBtnText: { fontSize: 13, fontWeight: '700', color: P.blue700 },
   photoPreviewWrap: {
     position: 'relative',
     marginBottom: 10,
     borderRadius: RADIUS.sm,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
   },
   photoPreview: { width: '100%', height: 160 },
   removePhotoBtn: {
     position: 'absolute',
     top: 8,
     right: 8,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 12,
   },
   noteInput: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
     borderRadius: RADIUS.sm,
     padding: 12,
     fontSize: 13,
-    color: '#0F172A',
+    color: P.slate900,
     minHeight: 74,
     textAlignVertical: 'top',
   },
   bottomBar: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     paddingHorizontal: SPACING.base,
     paddingVertical: 12,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: P.slate200,
   },
   submitBtn: {
-    backgroundColor: '#EA580C',
+    backgroundColor: P.orange600,
     borderRadius: RADIUS.sm,
     paddingVertical: 14,
     flexDirection: 'row',
@@ -1088,5 +1103,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  submitBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', letterSpacing: 0.4 },
+  submitBtnText: { color: P.white, fontSize: 14, fontWeight: '800' },
 });

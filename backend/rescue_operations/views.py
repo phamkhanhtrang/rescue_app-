@@ -1713,7 +1713,7 @@ def safety_check(request):
 # ─── BLE OFFLINE BULK SYNC (STORE-AND-FORWARD) ───────────────
 
 BLE_SYNC_MAX_PACKETS = 200
-BLE_SEVERITY_LABELS = {1: 'Cần hỗ trợ', 2: 'Ngập sâu / hết lương thực', 3: 'Nguy kịch'}
+BLE_SEVERITY_LABELS = {1: 'Cần hỗ trợ', 2: 'Khẩn cấp', 3: 'Nguy kịch'}
 
 
 def _reverse_geocode_address(lat, lng):
@@ -1763,6 +1763,52 @@ def _resolve_ble_citizen(item, actor):
     return matched, contact_name, contact_phone, address
 
 
+# App giữ tin chưa gửi tới khi có mạng, có thể nhiều ngày; phao phát lại tối đa 24 giờ.
+BLE_MAX_PACKET_AGE_SECONDS = 30 * 24 * 3600
+BLE_LATE_NOTE_SECONDS = 3600  # tin tới trễ hơn mức này thì ghi rõ cho người trực
+BLE_MAX_MINUTES_ACTIVE = 24 * 60
+# Độ tin của vị trí: GPS của chính phao > vị trí máy nghe được phao > chưa rõ.
+BLE_LOCATION_RANK = {'UNKNOWN': 0, 'NEARBY': 1, 'GPS': 2}
+
+
+def _finite_number(value):
+    import math
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _ble_location(packet, item):
+    """(lat, lng, nguồn). Phao chưa có GPS thì lấy vị trí máy nghe được nó (trong tầm vài chục mét)."""
+    if packet['lat'] is not None:
+        return packet['lat'], packet['lng'], 'GPS'
+    lat, lng = _finite_number(item.get('heard_lat')), _finite_number(item.get('heard_lng'))
+    if lat is None or lng is None or abs(lat) > 90 or abs(lng) > 180 or (lat == 0 and lng == 0):
+        return None, None, 'UNKNOWN'
+    return round(lat, 6), round(lng, 6), 'NEARBY'
+
+
+def _ble_packet_is_stale(needs, packet, observed_at):
+    """
+    Gói này được nghe trước gói đã lưu? So thời điểm nghe được; app bản cũ không gửi tuổi gói
+    thì so số phút từ lúc bật phao nằm sẵn trong gói.
+    """
+    from django.utils.dateparse import parse_datetime
+    from .ble_protocol import PacketError, decode_sos_packet
+    try:
+        saved_at = parse_datetime(str(needs.get('ble_observed_at') or ''))
+    except ValueError:
+        saved_at = None
+    if observed_at is not None and saved_at is not None:
+        return observed_at < saved_at
+    try:
+        return packet['minutes_active'] < decode_sos_packet(needs.get('raw_hex'))['minutes_active']
+    except PacketError:
+        return False
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def bulk_offline_sync(request):
@@ -1772,9 +1818,17 @@ def bulk_offline_sync(request):
     Bất kỳ máy nào (kể cả người dân chưa đăng nhập) cũng được chuyển tiếp gói SOS, nhưng
     SOS tạo ra luôn ở trạng thái chờ xử lý và chưa xác minh. Chỉ tài khoản cứu hộ / quản trị
     đã đăng nhập mới được đánh dấu RESOLVED. Mỗi phao cứu sinh chỉ tạo đúng một SOS.
+
+    CANCELLED = chủ phao báo đã an toàn. ID phao phát công khai qua sóng nên không đủ để hủy:
+    phải kèm owner_secret khớp với ID, hoặc là tài khoản đã gửi SOS đó.
+
+    Trường tùy chọn của mỗi gói: age_seconds (gói được nghe cách đây bao lâu, để gói cũ tới muộn
+    không ghi đè dữ liệu mới), heard_lat / heard_lng (vị trí máy nghe được, dùng khi phao chưa có GPS).
     """
+    from datetime import timedelta, timezone as dt_timezone
     from django.db import IntegrityError, transaction
-    from .ble_protocol import PacketError, decode_sos_packet, request_key_for
+    from django.utils import timezone
+    from .ble_protocol import PacketError, decode_sos_packet, request_key_for, sos_id_from_secret
     from .flow import event, operator
 
     device_id = str(request.data.get('device_id') or 'UNKNOWN_DEVICE')[:64]
@@ -1799,11 +1853,24 @@ def bulk_offline_sync(request):
 
         wants_resolved = str(item.get('status', 'PENDING')).upper() == 'RESOLVED'
         resolve = wants_resolved and can_resolve
+        wants_cancel = str(item.get('status', '')).upper() == 'CANCELLED'
+        has_secret = wants_cancel and sos_id_from_secret(item.get('owner_secret')) == packet['sos_id']
+        cancel_ignored = False
         note_extra = str(item.get('note') or '').strip()[:500]
         try:
             rssi = int(item.get('rssi'))
         except (TypeError, ValueError):
             rssi = None
+
+        age = _finite_number(item.get('age_seconds'))
+        observed_at = None
+        if age is not None:
+            observed_at = timezone.now() - timedelta(seconds=min(max(age, 0), BLE_MAX_PACKET_AGE_SECONDS))
+        late_note = ''
+        if observed_at is not None and age >= BLE_LATE_NOTE_SECONDS:
+            heard_vn = observed_at.astimezone(dt_timezone(timedelta(hours=7)))  # giờ Việt Nam; máy chủ chạy UTC
+            late_note = f"Tin tới trễ do mất mạng, nghe được phao lúc {heard_vn:%H:%M %d/%m/%Y}. "
+        lat, lng, location_kind = _ble_location(packet, item)
 
         ble_meta = {
             'has_elderly': packet['has_elderly'],
@@ -1815,26 +1882,32 @@ def bulk_offline_sync(request):
             'carrier_device': device_id,
             'synced_offline': True,
             'raw_hex': packet['hex'],
+            'ble_observed_at': observed_at.isoformat() if observed_at else None,
         }
         key = request_key_for(packet['sos_id'])
         matched_user, contact_name, contact_phone, resolved_addr = _resolve_ble_citizen(item, actor)
+        if wants_cancel and not has_secret and not SOSSignal.objects.filter(request_key=key).exists():
+            rejected.append({'index': idx, 'reason': 'Không xác nhận được chủ phao để hủy SOS.'})
+            continue
 
         try:
             with transaction.atomic():
                 action = None
                 sos_signal = SOSSignal.objects.select_for_update().filter(request_key=key).first()
                 if sos_signal is None:
-                    if not resolved_addr:
-                        resolved_addr = _reverse_geocode_address(packet['lat'], packet['lng'])
+                    if not resolved_addr and not wants_cancel:
+                        resolved_addr = _reverse_geocode_address(lat, lng)
                     try:
                         with transaction.atomic():
                             sos_signal = SOSSignal.objects.create(
                                 request_key=key,
                                 citizen=matched_user,
                                 signal_type='SOS',
-                                status='RESOLVED' if resolve else 'PENDING',
-                                location_lat=packet['lat'],
-                                location_lng=packet['lng'],
+                                # Hủy trước khi SOS lên tới máy chủ: vẫn ghi lại để máy khác
+                                # chuyển tiếp gói cũ sau này không mở ra một SOS mới.
+                                status='CANCELLED' if wants_cancel else 'RESOLVED' if resolve else 'PENDING',
+                                location_lat=lat,
+                                location_lng=lng,
                                 address=resolved_addr,
                                 contact_name=contact_name,
                                 contact_phone=contact_phone,
@@ -1842,17 +1915,24 @@ def bulk_offline_sync(request):
                                 emergency_type='Cứu nạn Ngoại tuyến BLE',
                                 note=(
                                     f"[BLE Offline Grid] BLE_SOS_ID:{packet['sos_id']}. "
-                                    f"Mức độ: {BLE_SEVERITY_LABELS[packet['severity']]}. {note_extra}"
+                                    f"Mức độ: {BLE_SEVERITY_LABELS[packet['severity']]}. {late_note}{note_extra}"
                                 ).strip(),
                                 location_source='BLE_OFFLINE',
                                 verification_status='VERIFIED' if resolve else 'UNVERIFIED',
-                                supplies_needed=ble_meta,
+                                supplies_needed={**ble_meta, 'ble_location': location_kind},
                             )
+                            if observed_at is not None:
+                                # Thời điểm cầu cứu là lúc bật phao, không phải lúc máy chuyển tiếp có mạng.
+                                sos_signal.sent_at = observed_at - timedelta(
+                                    minutes=min(packet['minutes_active'], BLE_MAX_MINUTES_ACTIVE))
+                                sos_signal.save(update_fields=['sent_at'])
                         action = 'CREATED'
-                        created_any = True
+                        created_any = created_any or not wants_cancel
                         event(sos_signal, 'CREATED', f'Tiếp nhận SOS qua BLE ngoại tuyến (thiết bị chuyển tiếp: {device_id}).', actor)
                         if resolve:
                             event(sos_signal, 'RESOLVED', note_extra or 'Đã cứu nạn (ghi nhận ngoại tuyến).', actor)
+                        if wants_cancel:
+                            event(sos_signal, 'CANCEL', 'Người gửi báo đã an toàn và tắt phao Bluetooth.', actor)
                     except IntegrityError:
                         # Một máy khác vừa đồng bộ cùng phao này.
                         sos_signal = SOSSignal.objects.select_for_update().get(request_key=key)
@@ -1860,14 +1940,31 @@ def bulk_offline_sync(request):
                 if action is None:
                     if sos_signal.status in ('RESOLVED', 'CANCELLED'):
                         action = 'UNCHANGED'
+                    elif wants_cancel:
+                        is_owner = actor is not None and sos_signal.citizen_id == actor.pk
+                        if has_secret or is_owner:
+                            sos_signal.status = 'CANCELLED'
+                            sos_signal.save(update_fields=['status'])
+                            event(sos_signal, 'CANCEL', 'Người gửi báo đã an toàn và tắt phao Bluetooth.', actor)
+                            action = 'CANCELLED'
+                        else:
+                            action, cancel_ignored = 'UNCHANGED', True
                     else:
-                        sos_signal.location_lat = packet['lat']
-                        sos_signal.location_lng = packet['lng']
-                        sos_signal.people_count = packet['people_count']
                         needs = sos_signal.supplies_needed or {}
                         if isinstance(needs, list):
                             needs = {'supply_types': needs}
-                        sos_signal.supplies_needed = {**needs, **ble_meta}
+                        stale = _ble_packet_is_stale(needs, packet, observed_at)
+                        saved_kind = needs.get('ble_location') or ('GPS' if sos_signal.location_lat is not None else 'UNKNOWN')
+                        rank, saved_rank = BLE_LOCATION_RANK[location_kind], BLE_LOCATION_RANK.get(saved_kind, 0)
+                        if rank > saved_rank or (rank == saved_rank and not stale):
+                            sos_signal.location_lat, sos_signal.location_lng = lat, lng
+                            saved_kind = location_kind
+                        if not stale:
+                            sos_signal.people_count = packet['people_count']
+                            # App bản cũ không gửi tuổi gói: giữ mốc thời gian đã biết.
+                            needs = {**needs, **ble_meta,
+                                     'ble_observed_at': ble_meta['ble_observed_at'] or needs.get('ble_observed_at')}
+                        sos_signal.supplies_needed = {**needs, 'ble_location': saved_kind}
                         if matched_user and not sos_signal.citizen:
                             sos_signal.citizen = matched_user
                         if contact_name and not sos_signal.contact_name:
@@ -1875,7 +1972,8 @@ def bulk_offline_sync(request):
                         if contact_phone and not sos_signal.contact_phone:
                             sos_signal.contact_phone = contact_phone
                         if not sos_signal.address:
-                            sos_signal.address = resolved_addr or _reverse_geocode_address(packet['lat'], packet['lng'])
+                            sos_signal.address = resolved_addr or _reverse_geocode_address(
+                                sos_signal.location_lat, sos_signal.location_lng)
                         if resolve:
                             sos_signal.status = 'RESOLVED'
                             sos_signal.verification_status = 'VERIFIED'
@@ -1895,10 +1993,11 @@ def bulk_offline_sync(request):
             'ble_sos_id': packet['sos_id'],
             'action': action,
             'status': sos_signal.status,
-            'lat': packet['lat'],
-            'lng': packet['lng'],
+            'lat': lat,
+            'lng': lng,
             'people_count': packet['people_count'],
             'resolve_ignored': wants_resolved and not can_resolve,
+            'cancel_ignored': cancel_ignored,
         })
 
     if created_any:

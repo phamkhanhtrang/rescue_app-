@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { readableContent } from '../../../constants/layout';
+import { APP_VERSION } from '../../../constants/app';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -16,6 +17,8 @@ import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
 import CustomModal from '../../../components/common/CustomModal';
 import { useAuth } from '../../../context/AuthContext';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const ProfileScreen = ({ navigation }) => {
   const { userInfo, signOut, updateUserInfo } = useAuth();
@@ -227,7 +230,7 @@ const ProfileScreen = ({ navigation }) => {
     showModal({
       type: 'confirm',
       title: 'Đăng xuất tài khoản?',
-      message: 'Bạn có chắc chắn muốn đăng xuất khỏi ứng dụng SENTINEL không?',
+      message: 'Bạn có chắc chắn muốn đăng xuất khỏi Cứu trợ 24/7 không?',
       confirmText: 'Đăng xuất',
       cancelText: 'Hủy',
       onConfirm: signOut,
@@ -246,7 +249,7 @@ const ProfileScreen = ({ navigation }) => {
         {/* Error / Loading State */}
         {!profileReady && (
           <View style={styles.stateBanner}>
-            <ActivityIndicator size="small" color={COLORS.primary} />
+            <ActivityIndicator size="small" color={COLORS.action} />
             <Text style={styles.stateBannerText}>
               {profileError ? `Lỗi: ${profileError}` : 'Đang đồng bộ hồ sơ cứu hộ...'}
             </Text>
@@ -266,7 +269,7 @@ const ProfileScreen = ({ navigation }) => {
             ) : (
               <View style={styles.avatarFallback}>
                 <Text style={styles.avatarInitial}>
-                  {name ? name.trim().charAt(0).toUpperCase() : '👤'}
+                  {name ? name.trim().charAt(0).toUpperCase() : <Ico name="account-outline" size={36} />}
                 </Text>
               </View>
             )}
@@ -275,24 +278,19 @@ const ProfileScreen = ({ navigation }) => {
               onPress={() => setAvatarModalVisible(true)}
               activeOpacity={0.8}
             >
-              <Text style={styles.avatarEditIcon}>📷</Text>
+              <Text style={styles.avatarEditIcon}><Ico name="camera-outline" size={14} /></Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.headerInfo}>
-            <Text style={styles.userName}>{name || 'Công dân Sentinel'}</Text>
+            <Text style={styles.userName}>{name || 'Chưa cập nhật tên'}</Text>
             <Text style={styles.userPhone}>{phone || 'Chưa cập nhật SĐT'}</Text>
-
-            <View style={styles.verifiedBadge}>
-              <View style={styles.verifiedDot} />
-              <Text style={styles.verifiedText}>TÀI KHOẢN ĐÃ XÁC MINH SĐT</Text>
-            </View>
           </View>
         </View>
 
         {/* ── 2. Menu Section: Thông tin cứu trợ & Y tế ───────────────────── */}
         <View style={styles.sectionWrap}>
-          <Text style={styles.sectionHeaderTitle}>HỒ SƠ CỨU TRỢ & Y TẾ</Text>
+          <Text style={styles.sectionHeaderTitle}>Hồ sơ cứu trợ & y tế</Text>
 
           <View style={styles.menuCard}>
             {/* Mục 1: Thông tin cá nhân & Định danh */}
@@ -301,8 +299,8 @@ const ProfileScreen = ({ navigation }) => {
               onPress={() => setPersonalInfoModalVisible(true)}
               activeOpacity={0.7}
             >
-              <View style={[styles.menuIconWrap, { backgroundColor: '#EFF6FF' }]}>
-                <Ionicons name="person-outline" size={19} color="#1D4ED8" />
+              <View style={[styles.menuIconWrap, { backgroundColor: P.blue50 }]}>
+                <Ionicons name="person-outline" size={19} color={P.blue700} />
               </View>
               <View style={styles.menuTextWrap}>
                 <Text style={styles.menuItemTitle}>Thông tin cá nhân & CCCD</Text>
@@ -321,8 +319,8 @@ const ProfileScreen = ({ navigation }) => {
               onPress={() => setMedicalModalVisible(true)}
               activeOpacity={0.7}
             >
-              <View style={[styles.menuIconWrap, { backgroundColor: '#FFF1F2' }]}>
-                <Ionicons name="medical-outline" size={19} color="#E11D48" />
+              <View style={[styles.menuIconWrap, { backgroundColor: P.red50 }]}>
+                <Ionicons name="medical-outline" size={19} color={P.red600} />
               </View>
               <View style={styles.menuTextWrap}>
                 <Text style={styles.menuItemTitle}>Hồ sơ sức khỏe & Dị ứng</Text>
@@ -341,8 +339,8 @@ const ProfileScreen = ({ navigation }) => {
               onPress={() => setEmergencyModalVisible(true)}
               activeOpacity={0.7}
             >
-              <View style={[styles.menuIconWrap, { backgroundColor: '#FFF3E0' }]}>
-                <Text style={styles.menuEmoji}>🆘</Text>
+              <View style={[styles.menuIconWrap, { backgroundColor: P.amber50 }]}>
+                <Text style={styles.menuEmoji}><Ico name="lifebuoy" size={20} /></Text>
               </View>
               <View style={styles.menuTextWrap}>
                 <Text style={styles.menuItemTitle}>Người liên hệ khẩn cấp</Text>
@@ -357,7 +355,7 @@ const ProfileScreen = ({ navigation }) => {
 
         {/* ── 3. Menu Section: Hoạt động & Bảo mật ──────────────────────────── */}
         <View style={styles.sectionWrap}>
-          <Text style={styles.sectionHeaderTitle}>HOẠT ĐỘNG & BẢO MẬT</Text>
+          <Text style={styles.sectionHeaderTitle}>Hoạt động & bảo mật</Text>
 
           <View style={styles.menuCard}>
             {/* Lịch sử yêu cầu SOS */}
@@ -366,8 +364,8 @@ const ProfileScreen = ({ navigation }) => {
               onPress={() => navigation.navigate('SOSRequestsScreen')}
               activeOpacity={0.7}
             >
-              <View style={[styles.menuIconWrap, { backgroundColor: '#F0FDF4' }]}>
-                <Ionicons name="time-outline" size={19} color="#16A34A" />
+              <View style={[styles.menuIconWrap, { backgroundColor: P.green50 }]}>
+                <Ionicons name="time-outline" size={19} color={P.green600} />
               </View>
               <View style={styles.menuTextWrap}>
                 <Text style={styles.menuItemTitle}>Yêu cầu cứu trợ đã gửi</Text>
@@ -384,8 +382,8 @@ const ProfileScreen = ({ navigation }) => {
               onPress={() => navigation.navigate('Password', { mode: 'change' })}
               activeOpacity={0.7}
             >
-              <View style={[styles.menuIconWrap, { backgroundColor: '#FAF5FF' }]}>
-                <Ionicons name="lock-closed-outline" size={19} color="#7C3AED" />
+              <View style={[styles.menuIconWrap, { backgroundColor: P.purple50 }]}>
+                <Ionicons name="lock-closed-outline" size={19} color={P.purple600} />
               </View>
               <View style={styles.menuTextWrap}>
                 <Text style={styles.menuItemTitle}>Tài khoản & Mật khẩu</Text>
@@ -403,10 +401,10 @@ const ProfileScreen = ({ navigation }) => {
             onPress={handleSignOut}
             activeOpacity={0.8}
           >
-            <Ionicons name="log-out-outline" size={18} color="#DC2626" />
+            <Ionicons name="log-out-outline" size={18} color={P.red600} />
             <Text style={styles.signOutText}>Đăng xuất tài khoản</Text>
           </TouchableOpacity>
-          <Text style={styles.versionText}>Sentinel Rescue Platform v2.4 · Bảo mật mã hóa</Text>
+          <Text style={styles.versionText}>Cứu trợ 24/7 · Phiên bản {APP_VERSION}</Text>
         </View>
       </ScrollView>
 
@@ -430,7 +428,7 @@ const ProfileScreen = ({ navigation }) => {
                 <Text style={styles.sheetSubtitle}>Hỗ trợ đội cứu trợ xác minh thông tin nhanh</Text>
               </View>
               <TouchableOpacity onPress={() => setPersonalInfoModalVisible(false)}>
-                <Text style={styles.closeBtnText}>✕</Text>
+                <Text style={styles.closeBtnText}><Ico name="close" size={18} /></Text>
               </TouchableOpacity>
             </View>
 
@@ -498,9 +496,9 @@ const ProfileScreen = ({ navigation }) => {
                 activeOpacity={0.85}
               >
                 {loading ? (
-                  <ActivityIndicator color="#FFF" size="small" />
+                  <ActivityIndicator color={P.white} size="small" />
                 ) : (
-                  <Text style={styles.saveActionText}>LƯU THÔNG TIN CÁ NHÂN</Text>
+                  <Text style={styles.saveActionText}>Lưu thông tin cá nhân</Text>
                 )}
               </TouchableOpacity>
             </ScrollView>
@@ -528,7 +526,7 @@ const ProfileScreen = ({ navigation }) => {
                 <Text style={styles.sheetSubtitle}>Bác sĩ và cứu thương nắm thông tin khi cấp cứu</Text>
               </View>
               <TouchableOpacity onPress={() => setMedicalModalVisible(false)}>
-                <Text style={styles.closeBtnText}>✕</Text>
+                <Text style={styles.closeBtnText}><Ico name="close" size={18} /></Text>
               </TouchableOpacity>
             </View>
 
@@ -538,7 +536,7 @@ const ProfileScreen = ({ navigation }) => {
               contentContainerStyle={styles.sheetScroll}
             >
               <View style={styles.alertNoteBox}>
-                <Text style={styles.alertNoteTitle}>💡 Lưu ý quan trọng:</Text>
+                <Text style={styles.alertNoteTitle}><Ico name="lightbulb-on-outline" /> Lưu ý quan trọng:</Text>
                 <Text style={styles.alertNoteText}>
                   Nếu bạn hoặc người thân có tiền sử bệnh tim mạch, hen suyễn, tiểu đường, dị ứng thuốc (Penicillin, Aspirin...) hoặc đang mang thai, hãy ghi rõ dưới đây.
                 </Text>
@@ -566,9 +564,9 @@ const ProfileScreen = ({ navigation }) => {
                 activeOpacity={0.85}
               >
                 {loading ? (
-                  <ActivityIndicator color="#FFF" size="small" />
+                  <ActivityIndicator color={P.white} size="small" />
                 ) : (
-                  <Text style={styles.saveActionText}>LƯU HỒ SƠ Y TẾ</Text>
+                  <Text style={styles.saveActionText}>Lưu hồ sơ y tế</Text>
                 )}
               </TouchableOpacity>
             </ScrollView>
@@ -596,7 +594,7 @@ const ProfileScreen = ({ navigation }) => {
                 <Text style={styles.sheetSubtitle}>Đội cứu hộ sẽ liên lạc xác nhận khi mất kết nối</Text>
               </View>
               <TouchableOpacity onPress={() => setEmergencyModalVisible(false)}>
-                <Text style={styles.closeBtnText}>✕</Text>
+                <Text style={styles.closeBtnText}><Ico name="close" size={18} /></Text>
               </TouchableOpacity>
             </View>
 
@@ -638,9 +636,9 @@ const ProfileScreen = ({ navigation }) => {
                 activeOpacity={0.85}
               >
                 {loading ? (
-                  <ActivityIndicator color="#FFF" size="small" />
+                  <ActivityIndicator color={P.white} size="small" />
                 ) : (
-                  <Text style={styles.saveActionText}>LƯU NGƯỜI LIÊN HỆ</Text>
+                  <Text style={styles.saveActionText}>Lưu người liên hệ</Text>
                 )}
               </TouchableOpacity>
             </ScrollView>
@@ -673,7 +671,7 @@ const ProfileScreen = ({ navigation }) => {
               onPress={handlePickAvatarCamera}
               activeOpacity={0.8}
             >
-              <Text style={styles.avatarPickerEmoji}>📸</Text>
+              <Text style={styles.avatarPickerEmoji}><Ico name="camera-outline" size={26} /></Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.avatarPickerOptionTitle}>Chụp ảnh mới</Text>
                 <Text style={styles.avatarPickerOptionDesc}>Sử dụng camera của thiết bị</Text>
@@ -685,7 +683,7 @@ const ProfileScreen = ({ navigation }) => {
               onPress={handlePickAvatarGallery}
               activeOpacity={0.8}
             >
-              <Text style={styles.avatarPickerEmoji}>🖼️</Text>
+              <Text style={styles.avatarPickerEmoji}><Ico name="image-outline" size={26} /></Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.avatarPickerOptionTitle}>Chọn từ thư viện ảnh</Text>
                 <Text style={styles.avatarPickerOptionDesc}>Tải ảnh sẵn có từ album</Text>
@@ -720,7 +718,7 @@ const ProfileScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
   },
   content: {
     padding: LAYOUT.screenPadding,
@@ -732,7 +730,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
     padding: 10,
     borderRadius: RADIUS.md,
   },
@@ -744,18 +742,18 @@ const styles = StyleSheet.create({
   retryText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#1565C0',
+    color: P.blue700,
   },
 
   // ── Header Card ──────────────────────────────────────────────────────────
   headerCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RADIUS.lg,
     padding: SPACING.lg,
     alignItems: 'center',
     ...SHADOWS.card,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: P.slate100,
   },
   avatarContainer: {
     position: 'relative',
@@ -765,22 +763,22 @@ const styles = StyleSheet.create({
     width: 90,
     height: 90,
     borderRadius: 45,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
   },
   avatarFallback: {
     width: 90,
     height: 90,
     borderRadius: 45,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
   },
   avatarInitial: {
     fontSize: 34,
     fontWeight: '800',
-    color: COLORS.primary,
+    color: COLORS.action,
   },
   avatarEditBadge: {
     position: 'absolute',
@@ -789,14 +787,15 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.action,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: P.white,
     elevation: 3,
   },
   avatarEditIcon: {
+    color: COLORS.textWhite,
     fontSize: 14,
   },
   headerInfo: {
@@ -806,36 +805,12 @@ const styles = StyleSheet.create({
   userName: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#1E293B',
+    color: P.slate800,
   },
   userPhone: {
     fontSize: 13,
-    color: '#64748B',
+    color: P.slate500,
     fontWeight: '600',
-  },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
-    marginTop: 6,
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-  },
-  verifiedDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#10B981',
-  },
-  verifiedText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#065F46',
-    letterSpacing: 0.4,
   },
 
   // ── Menu Sections ────────────────────────────────────────────────────────
@@ -843,18 +818,17 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sectionHeaderTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#64748B',
-    letterSpacing: 1,
+    color: P.slate500,
     marginLeft: 4,
   },
   menuCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RADIUS.lg,
     ...SHADOWS.card,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: P.slate100,
     overflow: 'hidden',
   },
   menuItem: {
@@ -872,6 +846,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   menuEmoji: {
+    color: COLORS.statusOrange,
     fontSize: 20,
   },
   menuTextWrap: {
@@ -880,21 +855,21 @@ const styles = StyleSheet.create({
   menuItemTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1E293B',
+    color: P.slate800,
   },
   menuItemSubtitle: {
     fontSize: 12,
-    color: '#64748B',
+    color: P.slate500,
     marginTop: 2,
   },
   menuArrow: {
     fontSize: 20,
-    color: '#94A3B8',
+    color: P.slate400,
     fontWeight: '600',
   },
   itemDivider: {
     height: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     marginLeft: 64,
   },
 
@@ -904,11 +879,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#FEF2F2',
+    backgroundColor: P.red50,
     borderRadius: RADIUS.md,
     paddingVertical: 14,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: P.red200,
   },
   signOutEmoji: {
     fontSize: 16,
@@ -916,11 +891,11 @@ const styles = StyleSheet.create({
   signOutText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#DC2626',
+    color: P.red600,
   },
   versionText: {
-    fontSize: 11,
-    color: '#94A3B8',
+    fontSize: 12,
+    color: P.slate400,
     textAlign: 'center',
     marginTop: 8,
   },
@@ -932,7 +907,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: '85%',
@@ -944,21 +919,21 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     padding: SPACING.lg,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: P.slate100,
   },
   sheetTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
   },
   sheetSubtitle: {
     fontSize: 12,
-    color: '#64748B',
+    color: P.slate500,
     marginTop: 2,
   },
   closeBtnText: {
     fontSize: 18,
-    color: '#64748B',
+    color: P.slate500,
     padding: 4,
     fontWeight: '700',
   },
@@ -973,56 +948,55 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#334155',
+    color: P.slate700,
   },
   inputField: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: RADIUS.md,
     borderWidth: 1.5,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     paddingHorizontal: SPACING.md,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#0F172A',
+    color: P.slate900,
   },
 
   alertNoteBox: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
     borderRadius: RADIUS.md,
     padding: SPACING.md,
     borderLeftWidth: 4,
-    borderLeftColor: '#3B82F6',
+    borderLeftColor: P.blue700,
     gap: 4,
   },
   alertNoteTitle: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#1D4ED8',
+    color: P.blue700,
   },
   alertNoteText: {
     fontSize: 12,
-    color: '#1E40AF',
+    color: P.blue800,
     lineHeight: 18,
   },
 
   saveActionBtn: {
-    backgroundColor: '#1D4ED8',
+    backgroundColor: P.blue700,
     borderRadius: RADIUS.md,
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 8,
     elevation: 3,
-    shadowColor: '#1D4ED8',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 4,
   },
   saveActionText: {
-    color: '#FFFFFF',
+    color: P.white,
     fontSize: 14,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
 
   // ── Avatar Picker Modal ──────────────────────────────────────────────────
@@ -1032,7 +1006,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   avatarPickerSheet: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: SPACING.lg,
@@ -1041,24 +1015,24 @@ const styles = StyleSheet.create({
   avatarPickerTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
     marginBottom: 4,
   },
   avatarPickerSubtitle: {
     fontSize: 12,
-    color: '#64748B',
+    color: P.slate500,
     marginBottom: SPACING.md,
   },
   avatarPickerOption: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: SPACING.md,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: RADIUS.md,
     marginBottom: SPACING.sm,
     gap: SPACING.md,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   avatarPickerEmoji: {
     fontSize: 26,
@@ -1066,11 +1040,11 @@ const styles = StyleSheet.create({
   avatarPickerOptionTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1E293B',
+    color: P.slate800,
   },
   avatarPickerOptionDesc: {
     fontSize: 12,
-    color: '#64748B',
+    color: P.slate500,
     marginTop: 2,
   },
   avatarPickerCancel: {
@@ -1078,12 +1052,12 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.md,
     alignItems: 'center',
     borderRadius: RADIUS.md,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
   },
   avatarPickerCancelText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#475569',
+    color: P.slate600,
   },
 });
 

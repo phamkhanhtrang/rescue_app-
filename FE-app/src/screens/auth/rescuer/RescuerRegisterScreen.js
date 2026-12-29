@@ -31,30 +31,33 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import API from '../../../services/api';
 import CustomModal from '../../../components/common/CustomModal';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
+import { PROVINCES } from '../../../constants/provinces';
 
 const C = {
-  bg:           '#0B1220',
-  bgCard:       '#111E30',
-  bgInput:      '#0F1B2D',
-  primary:      '#B7131A',
-  primaryDark:  '#8B0E13',
-  primaryGlow:  'rgba(183,19,26,0.2)',
-  blue:         '#1D4ED8',
-  teal:         '#0F766E',
-  white:        '#FFFFFF',
+  bg:           P.night,
+  bgCard:       P.slate900,
+  bgInput:      P.slate900,
+  primary:      P.blue700,
+  primaryDark:  P.blue800,
+  primaryGlow:  'rgba(29,78,216,0.2)',
+  link:         P.sky400,
+  blue:         P.blue700,
+  teal:         P.green700,
+  white:        P.white,
   textWhite:    'rgba(255,255,255,0.95)',
   textDim:      'rgba(255,255,255,0.55)',
   textHint:     'rgba(255,255,255,0.3)',
   border:       'rgba(255,255,255,0.10)',
-  borderFocus:  '#B7131A',
-  error:        '#FF5252',
-  green:        '#43A047',
+  borderFocus:  P.sky400,
+  error:        P.red400,
+  green:        P.green600,
   greenGlow:    'rgba(67,160,71,0.2)',
 };
 
 const SPECIALTY_LABELS = { SEARCH_RESCUE: 'Tìm kiếm & cứu nạn', MEDICAL: 'Y tế & Sơ cứu', LOGISTICS: 'Hậu cần & Tiếp tế' };
 const SPECIALTIES = Object.keys(SPECIALTY_LABELS);
-const PROVINCES   = ['Hà Nội', 'TP. Hồ Chí Minh', 'Đà Nẵng', 'Cần Thơ', 'Quảng Ngãi', 'Khác'];
 const TOTAL_STEPS = 3;
 
 // ── Step Progress Bar ──────────────────────────────────────────────────────────
@@ -64,8 +67,8 @@ const StepBar = ({ current }) => (
       <React.Fragment key={s}>
         <View style={[spStyles.dot, s <= current && spStyles.dotActive, s === current && spStyles.dotCurrent]}>
           {s < current
-            ? <Text style={spStyles.check}>✓</Text>
-            : <Text style={spStyles.num}>{SPECIALTY_LABELS[s]}</Text>
+            ? <Text style={spStyles.check}><Ico name="check" size={13} /></Text>
+            : <Text style={[spStyles.num, s === current && { color: C.link }]}>{s}</Text>
           }
         </View>
         {s < 3 && <View style={[spStyles.line, s < current && spStyles.lineActive]} />}
@@ -77,10 +80,10 @@ const StepBar = ({ current }) => (
 const spStyles = StyleSheet.create({
   container: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 0 },
   dot: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: C.border },
-  dotActive: { backgroundColor: 'rgba(229,57,53,0.15)', borderColor: C.primary },
-  dotCurrent: { shadowColor: C.primary, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 8, elevation: 4 },
+  dotActive: { backgroundColor: 'rgba(56,189,248,0.15)', borderColor: C.primary },
+  dotCurrent: { shadowColor: P.black, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6, elevation: 3 },
   num: { color: C.textDim, fontSize: 12, fontWeight: '700' },
-  check: { color: C.primary, fontSize: 13, fontWeight: '900' },
+  check: { color: C.link, fontSize: 13, fontWeight: '900' },
   line: { flex: 1, height: 2, backgroundColor: C.border, maxWidth: 50 },
   lineActive: { backgroundColor: C.primary },
 });
@@ -88,9 +91,9 @@ const spStyles = StyleSheet.create({
 // ── DarkField ─────────────────────────────────────────────────────────────────
 const DarkField = ({ label, icon, placeholder, value, onChange, keyboard, secure, suffix, focused, onFocus, onBlur, hint }) => (
   <View style={dfStyles.group}>
-    <Text style={dfStyles.label}>◈  {label}</Text>
+    <Text style={dfStyles.label}>{label}</Text>
     <View style={[dfStyles.wrap, focused && dfStyles.wrapFocus]}>
-      {icon && <Text style={dfStyles.icon}>{icon}</Text>}
+      {icon && <Ico name={icon} size={18} color={C.textDim} />}
       <TextInput
         style={dfStyles.input}
         placeholder={placeholder}
@@ -111,12 +114,11 @@ const DarkField = ({ label, icon, placeholder, value, onChange, keyboard, secure
 
 const dfStyles = StyleSheet.create({
   group: { gap: 6 },
-  label: { fontSize: 10, fontWeight: '800', color: C.textDim, letterSpacing: 1 },
+  label: { fontSize: 12, fontWeight: '800', color: C.textDim },
   wrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.bgInput, borderRadius: 12, borderWidth: 1.5, borderColor: C.border, paddingHorizontal: 14, gap: 8, height: 52 },
   wrapFocus: { borderColor: C.borderFocus },
-  icon: { fontSize: 16 },
   input: { flex: 1, fontSize: 14, color: C.textWhite },
-  hint: { fontSize: 10, color: C.textHint },
+  hint: { fontSize: 12, color: C.textHint },
 });
 
 // ── RescuerRegisterScreen ─────────────────────────────────────────────────────
@@ -246,12 +248,11 @@ export default function RescuerRegisterScreen({ navigation }) {
   const toggleSpec = (s) => setSpecs([s]);
   const f = (key) => ({ focused: focused === key, onFocus: () => setFocused(key), onBlur: () => setFocused(null) });
 
-  const STEP_LABELS = ['THÔNG TIN CÁ NHÂN', 'THÔNG TIN ĐỘI', 'XÁC THỰC & BẢO MẬT'];
+  const STEP_LABELS = ['Thông tin cá nhân', 'Thông tin đội', 'Xác thực & bảo mật'];
 
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="light-content" backgroundColor={C.bg} />
-      <View style={styles.bgGlow} />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
@@ -259,10 +260,10 @@ export default function RescuerRegisterScreen({ navigation }) {
           {/* ── Header ─────────────────────────────────────────────────────── */}
           <View style={styles.header}>
             <TouchableOpacity style={styles.backBtn} onPress={() => step > 1 ? setStep(s => s - 1) : navigation.goBack()}>
-              <Text style={styles.backIcon}>←</Text>
+              <Text style={styles.backIcon}><Ico name="arrow-left" size={18} /></Text>
             </TouchableOpacity>
             <View style={styles.headerCenter}>
-              <Text style={styles.headerTitle}>ĐĂNG KÝ ĐỘI CỨU HỘ</Text>
+              <Text style={styles.headerTitle}>Đăng ký đội cứu hộ</Text>
               <Text style={styles.headerSub}>{STEP_LABELS[step - 1]}</Text>
             </View>
             <View style={styles.stepCounter}>
@@ -280,15 +281,15 @@ export default function RescuerRegisterScreen({ navigation }) {
             {step === 1 && (
               <>
                 <View style={styles.stepHeading}>
-                  <Text style={styles.stepHeadingIcon}>🧑‍🚒</Text>
+                  <Text style={styles.stepHeadingIcon}><Ico name="account-hard-hat" size={32} /></Text>
                   <View>
                     <Text style={styles.stepTitle}>Thông tin cá nhân</Text>
                     <Text style={styles.stepDesc}>Để xác minh danh tính của bạn trong đội</Text>
                   </View>
                 </View>
-                <DarkField label="HỌ VÀ TÊN ĐẦY ĐỦ" icon="🧑" placeholder="Nguyễn Văn A" value={name} onChange={setName} {...f('name')} />
-                <DarkField label="SỐ ĐIỆN THOẠI" icon="📱" placeholder="0901 234 567" value={phone} onChange={setPhone} keyboard="phone-pad" {...f('phone')} />
-                <DarkField label="EMAIL (TÙY CHỌN)" icon="✉️" placeholder="email@rescue.gov.vn" value={email} onChange={setEmail} keyboard="email-address" {...f('email')} />
+                <DarkField label="Họ và tên đầy đủ" icon="account-outline" placeholder="Nguyễn Văn A" value={name} onChange={setName} {...f('name')} />
+                <DarkField label="Số điện thoại" icon="cellphone" placeholder="0901 234 567" value={phone} onChange={setPhone} keyboard="phone-pad" {...f('phone')} />
+                <DarkField label="Email (tùy chọn)" icon="email-outline" placeholder="email@rescue.gov.vn" value={email} onChange={setEmail} keyboard="email-address" {...f('email')} />
               </>
             )}
 
@@ -296,43 +297,43 @@ export default function RescuerRegisterScreen({ navigation }) {
             {step === 2 && (
               <>
                 <View style={styles.stepHeading}>
-                  <Text style={styles.stepHeadingIcon}>🚒</Text>
+                  <Text style={styles.stepHeadingIcon}><Ico name="fire-truck" size={32} /></Text>
                   <View>
                     <Text style={styles.stepTitle}>Thông tin đội cứu hộ</Text>
                     <Text style={styles.stepDesc}>Để Ban Chỉ Huy phân công nhiệm vụ phù hợp</Text>
                   </View>
                 </View>
 
-                <DarkField label="ĐƠN VỊ / TỔ CHỨC" icon="🏛" placeholder="PCCC Q1 / UBND TP.HCM / ..." value={unit} onChange={setUnit} {...f('unit')} hint="Tên cơ quan chủ quản của đội bạn" />
-                <DarkField label="SỐ HIỆU ĐỘI (TÙY CHỌN)" icon="🔖" placeholder="TEAM-01" value={teamId} onChange={setTeamId} hint="Thông tin tự khai, không tự cấp quyền vào đội" {...f('tid')} keyboard="default" autoCapitalize="characters" />
+                <DarkField label="Đơn vị / tổ chức" icon="office-building-outline" placeholder="PCCC Q1 / UBND TP.HCM / ..." value={unit} onChange={setUnit} {...f('unit')} hint="Tên cơ quan chủ quản của đội bạn" />
+                <DarkField label="Số hiệu đội (tùy chọn)" icon="tag-outline" placeholder="TEAM-01" value={teamId} onChange={setTeamId} hint="Thông tin tự khai, không tự cấp quyền vào đội" {...f('tid')} keyboard="default" autoCapitalize="characters" />
 
                 {/* Province picker */}
                 <View style={dfStyles.group}>
-                  <Text style={dfStyles.label}>◈  TỈNH / THÀNH PHỐ HOẠT ĐỘNG</Text>
+                  <Text style={dfStyles.label}>Tỉnh / thành phố hoạt động</Text>
                   <TouchableOpacity
                     style={[dfStyles.wrap, focused === 'prov' && dfStyles.wrapFocus]}
                     onPress={() => { setShowProv(s => !s); setFocused('prov'); }}
                   >
-                    <Text style={dfStyles.icon}>📍</Text>
+                    <Ico name="map-marker-outline" size={18} color={C.textDim} />
                     <Text style={[dfStyles.input, !province && { color: C.textHint }]}>
                       {province || 'Chọn địa bàn hoạt động...'}
                     </Text>
-                    <Text style={{ color: C.textHint, fontSize: 10 }}>{showProv ? '▲' : '▼'}</Text>
+                    <Ico name={showProv ? 'chevron-up' : 'chevron-down'} size={18} color={C.textHint} />
                   </TouchableOpacity>
                   {showProv && (
-                    <View style={styles.dropdown}>
+                    <ScrollView style={styles.dropdown} nestedScrollEnabled keyboardShouldPersistTaps="handled">
                       {PROVINCES.map(p => (
                         <TouchableOpacity key={p} style={[styles.dropItem, province === p && styles.dropItemActive]} onPress={() => { setProvince(p); setShowProv(false); }}>
                           <Text style={[styles.dropText, province === p && styles.dropTextActive]}>{p}</Text>
                         </TouchableOpacity>
                       ))}
-                    </View>
+                    </ScrollView>
                   )}
                 </View>
 
                 {/* Specialty multi-select */}
                 <View style={dfStyles.group}>
-                  <Text style={dfStyles.label}>◈  CHUYÊN MÔN CHÍNH (Chọn một)</Text>
+                  <Text style={dfStyles.label}>Chuyên môn chính (chọn một)</Text>
                   <View style={styles.specGrid}>
                     {SPECIALTIES.map(s => (
                       <TouchableOpacity
@@ -352,7 +353,7 @@ export default function RescuerRegisterScreen({ navigation }) {
             {step === 3 && (
               <>
                 <View style={styles.stepHeading}>
-                  <Text style={styles.stepHeadingIcon}>🔐</Text>
+                  <Text style={styles.stepHeadingIcon}><Ico name="lock-check-outline" size={32} /></Text>
                   <View>
                     <Text style={styles.stepTitle}>Xác thực & Bảo mật</Text>
                     <Text style={styles.stepDesc}>Mọi thông tin được lưu trữ bảo mật</Text>
@@ -361,7 +362,7 @@ export default function RescuerRegisterScreen({ navigation }) {
 
                 <DarkField
                   label="Vai trò trong nhóm "
-                  icon="🎓"
+                  icon="school-outline"
                   placeholder="Nhập cấp bậc trong nhóm ( chỉ áp dụng cho đội trưởng hoặc đội phó) "
                   value={rank}
                   onChange={setRank}
@@ -370,15 +371,15 @@ export default function RescuerRegisterScreen({ navigation }) {
                 />
 
                 <DarkField
-                  label="MẬT KHẨU"
-                  icon="🔒"
+                  label="Mật khẩu"
+                  icon="lock-outline"
                   placeholder="Tối thiểu 8 ký tự"
                   value={password}
                   onChange={setPassword}
                   secure={!showPass}
                   suffix={
                     <TouchableOpacity onPress={() => setShowPass(s => !s)}>
-                      <Text>{showPass ? '🙈' : '👁'}</Text>
+                      <Text style={{ color: C.textDim }}><Ico name={showPass ? 'eye-off-outline' : 'eye-outline'} size={18} /></Text>
                     </TouchableOpacity>
                   }
                   {...f('pass')}
@@ -394,15 +395,15 @@ export default function RescuerRegisterScreen({ navigation }) {
                 )}
 
                 <DarkField
-                  label="XÁC NHẬN MẬT KHẨU"
-                  icon="🔐"
+                  label="Xác nhận mật khẩu"
+                  icon="lock-check-outline"
                   placeholder="Nhập lại mật khẩu"
                   value={confirm}
                   onChange={setConfirm}
                   secure={!showConf}
                   suffix={
                     <TouchableOpacity onPress={() => setShowConf(s => !s)}>
-                      <Text>{showConf ? '🙈' : '👁'}</Text>
+                      <Text style={{ color: C.textDim }}><Ico name={showConf ? 'eye-off-outline' : 'eye-outline'} size={18} /></Text>
                     </TouchableOpacity>
                   }
                   {...f('conf')}
@@ -411,7 +412,7 @@ export default function RescuerRegisterScreen({ navigation }) {
 {/* Terms */}
                 <TouchableOpacity style={styles.termsRow} onPress={() => setAgreed(a => !a)}>
                   <View style={[styles.checkbox, agreed && styles.checkboxActive]}>
-                    {agreed && <Text style={styles.checkmark}>✓</Text>}
+                    {agreed && <Text style={styles.checkmark}><Ico name="check" size={12} /></Text>}
                   </View>
                   <Text style={styles.termsText}>
                     Tôi xác nhận thông tin là chính xác và đồng ý với{' '}
@@ -424,7 +425,7 @@ export default function RescuerRegisterScreen({ navigation }) {
             {/* Error */}
             {error ? (
               <View style={styles.errorBox}>
-                <Text style={styles.errorIcon}>⚠</Text>
+                <Text style={styles.errorIcon}><Ico name="alert-outline" size={12} /></Text>
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             ) : null}
@@ -437,10 +438,10 @@ export default function RescuerRegisterScreen({ navigation }) {
               activeOpacity={0.85}
             >
               {loading
-                ? <ActivityIndicator color="#FFF" size="small" />
+                ? <ActivityIndicator color={P.white} size="small" />
                 : (
                   <Text style={styles.nextButtonText}>
-                    {step < TOTAL_STEPS ? `TIẾP THEO  ›  Bước ${step + 1}/${TOTAL_STEPS}` : 'XÁC NHẬN ĐĂNG KÝ  →'}
+                    {step < TOTAL_STEPS ? `Tiếp theo (bước ${step + 1}/${TOTAL_STEPS})` : 'Xác nhận đăng ký'}
                   </Text>
                 )
               }
@@ -451,7 +452,7 @@ export default function RescuerRegisterScreen({ navigation }) {
           {/* ── Link to Login ─────────────────────────────────────────────── */}
           <TouchableOpacity style={styles.loginRow} onPress={() => navigation.navigate('RescuerLogin')}>
             <Text style={styles.loginText}>Đã có tài khoản? </Text>
-            <Text style={styles.loginLink}>Đăng nhập →</Text>
+            <Text style={styles.loginLink}>Đăng nhập</Text>
           </TouchableOpacity>
 
         </ScrollView>
@@ -476,51 +477,50 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) : 0,
   },
   scroll: { padding: 20, paddingTop: 12, paddingBottom: 40, gap: 20 },
-  bgGlow: { position: 'absolute', top: -60, right: -60, width: 250, height: 250, borderRadius: 125, backgroundColor: 'rgba(229,57,53,0.06)' },
 
   // Header
   header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   backBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.07)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border },
   backIcon: { fontSize: 18, color: C.white, fontWeight: '700' },
   headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 10, fontWeight: '800', color: C.textDim, letterSpacing: 1.5 },
+  headerTitle: { fontSize: 12, fontWeight: '800', color: C.textDim },
   headerSub: { fontSize: 14, fontWeight: '700', color: C.textWhite, marginTop: 1 },
-  stepCounter: { backgroundColor: 'rgba(229,57,53,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(229,57,53,0.3)' },
-  stepCounterText: { fontSize: 12, fontWeight: '800', color: C.primary },
+  stepCounter: { backgroundColor: 'rgba(56,189,248,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(56,189,248,0.3)' },
+  stepCounterText: { fontSize: 12, fontWeight: '800', color: C.link },
 
   // Form
   formCard: { backgroundColor: C.bgCard, borderRadius: 20, padding: 20, gap: 16, borderWidth: 1, borderColor: C.border },
   stepHeading: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 4 },
-  stepHeadingIcon: { fontSize: 32 },
+  stepHeadingIcon: { fontSize: 32, color: C.link },
   stepTitle: { fontSize: 17, fontWeight: '800', color: C.textWhite },
   stepDesc: { fontSize: 12, color: C.textDim, marginTop: 2 },
 
   // Province dropdown
-  dropdown: { backgroundColor: '#0F1B2D', borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: C.border, marginTop: 4 },
+  dropdown: { maxHeight: 260, backgroundColor: P.slate900, borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: C.border, marginTop: 4 },
   dropItem: { padding: 13, borderBottomWidth: 1, borderBottomColor: C.border },
-  dropItemActive: { backgroundColor: 'rgba(229,57,53,0.12)' },
+  dropItemActive: { backgroundColor: 'rgba(56,189,248,0.12)' },
   dropText: { fontSize: 14, color: C.textWhite },
-  dropTextActive: { color: C.primary, fontWeight: '700' },
+  dropTextActive: { color: C.link, fontWeight: '700' },
 
   // Specialty
   specGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   specChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1.5, borderColor: C.border, backgroundColor: 'rgba(255,255,255,0.04)' },
-  specChipActive: { backgroundColor: 'rgba(229,57,53,0.15)', borderColor: C.primary },
+  specChipActive: { backgroundColor: 'rgba(56,189,248,0.15)', borderColor: C.primary },
   specText: { fontSize: 12, fontWeight: '600', color: C.textDim },
-  specTextActive: { color: C.primary },
+  specTextActive: { color: C.link },
 
   // Strength bar
   strengthRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  strengthLabel: { fontSize: 11, color: C.textDim },
+  strengthLabel: { fontSize: 12, color: C.textDim },
   sBar: { flex: 1, height: 4, borderRadius: 2 },
 
   // Terms
   termsRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: C.border, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   checkboxActive: { backgroundColor: C.primary, borderColor: C.primary },
-  checkmark: { color: '#FFF', fontSize: 12, fontWeight: '900' },
+  checkmark: { color: P.white, fontSize: 12, fontWeight: '900' },
   termsText: { flex: 1, fontSize: 12, color: C.textDim, lineHeight: 18 },
-  termsLink: { color: C.primary, fontWeight: '700' },
+  termsLink: { color: C.link, fontWeight: '700' },
 
   // Error
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: 'rgba(255,82,82,0.1)', padding: 12, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(255,82,82,0.25)' },
@@ -528,12 +528,12 @@ const styles = StyleSheet.create({
   errorText: { flex: 1, fontSize: 12, color: C.error, fontWeight: '600', lineHeight: 18 },
 
   // Button
-  nextButton: { backgroundColor: C.primary, borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', shadowColor: C.primary, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 8 },
+  nextButton: { backgroundColor: C.primary, borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', shadowColor: P.black, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6, elevation: 3 },
   nextButtonLoading: { backgroundColor: C.primaryDark },
-  nextButtonText: { color: '#FFF', fontSize: 14, fontWeight: '900', letterSpacing: 0.8 },
+  nextButtonText: { color: P.white, fontSize: 14, fontWeight: '900' },
 
   // Login link
   loginRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
   loginText: { fontSize: 14, color: C.textDim },
-  loginLink: { fontSize: 14, color: C.primary, fontWeight: '700' },
+  loginLink: { fontSize: 14, color: C.link, fontWeight: '700' },
 });

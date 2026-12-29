@@ -28,6 +28,8 @@ import {
 import API from '../../../services/api';
 import { formatZoneDisplayName, getSeverityMeta } from '../../../utils/rescuerFormatters';
 import { SEVERITY } from '../../../constants/symbols';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 
 function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -249,7 +251,7 @@ const ZoneListScreen = ({ navigation }) => {
       <ScreenSafeArea style={styles.safe}>
         <RescuerHeader />
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={RCOLORS.primary} />
+          <ActivityIndicator size="large" color={RCOLORS.action} />
           <Text style={styles.loadingText}>Đang dò quét các vùng sự cố...</Text>
         </View>
       </ScreenSafeArea>
@@ -265,16 +267,16 @@ const ZoneListScreen = ({ navigation }) => {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={RCOLORS.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={RCOLORS.action} />
         }
       >
         {/* ─── 1. TIÊU ĐỀ & THANH TRẠNG THÁI ──────────────────────────── */}
         <View style={styles.headerBlock}>
           <View style={styles.liveBadge}>
             <View style={styles.liveDot} />
-            <Text style={styles.liveText}>CẬP NHẬT TÁC CHIẾN TRỰC TIẾP</Text>
+            <Text style={styles.liveText}>Tình hình trực tiếp</Text>
           </View>
-          <Text style={styles.pageTitle}>Vùng Cứu Hộ Đang Hoạt Động</Text>
+          <Text style={styles.pageTitle}>Vùng cứu hộ đang hoạt động</Text>
           <Text style={styles.pageDesc}>
             Theo dõi phân bổ lực lượng và tình trạng khẩn cấp tại các điểm nóng thiên tai.
           </Text>
@@ -306,7 +308,7 @@ const ZoneListScreen = ({ navigation }) => {
             <MaterialCommunityIcons
               name="filter-variant"
               size={20}
-              color={activeFilterCount > 0 ? '#FFF' : RCOLORS.textPrimary}
+              color={activeFilterCount > 0 ? P.white : RCOLORS.textPrimary}
             />
             <Text style={[styles.filterBtnText, activeFilterCount > 0 && styles.filterBtnTextActive]}>
               Lọc
@@ -330,13 +332,13 @@ const ZoneListScreen = ({ navigation }) => {
                   style={styles.activeChip}
                   onPress={() => toggleArrayFilter(setSelectedSeverities, sev)}
                 >
-                  <Text style={styles.activeChipText}>{item?.label || sev} ✕</Text>
+                  <Text style={styles.activeChipText}>{item?.label || sev} <Ico name="close" /></Text>
                 </TouchableOpacity>
               );
             })}
             {maxDistanceKm !== null && (
               <TouchableOpacity style={styles.activeChip} onPress={() => setMaxDistanceKm(null)}>
-                <Text style={styles.activeChipText}>≤ {maxDistanceKm} km ✕</Text>
+                <Text style={styles.activeChipText}>≤ {maxDistanceKm} km <Ico name="close" /></Text>
               </TouchableOpacity>
             )}
             {selectedSpecialties.map(sp => {
@@ -347,18 +349,18 @@ const ZoneListScreen = ({ navigation }) => {
                   style={styles.activeChip}
                   onPress={() => toggleArrayFilter(setSelectedSpecialties, sp)}
                 >
-                  <Text style={styles.activeChipText}>{item?.label || sp} ✕</Text>
+                  <Text style={styles.activeChipText}>{item?.label || sp} <Ico name="close" /></Text>
                 </TouchableOpacity>
               );
             })}
             {onlyUnassigned && (
               <TouchableOpacity style={styles.activeChip} onPress={() => setOnlyUnassigned(false)}>
-                <Text style={styles.activeChipText}>Chưa có đội nào ✕</Text>
+                <Text style={styles.activeChipText}>Chưa có đội nào <Ico name="close" /></Text>
               </TouchableOpacity>
             )}
             {onlyShortage && (
               <TouchableOpacity style={styles.activeChip} onPress={() => setOnlyShortage(false)}>
-                <Text style={styles.activeChipText}>Chưa đủ đội ✕</Text>
+                <Text style={styles.activeChipText}>Chưa đủ đội <Ico name="close" /></Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity style={styles.clearAllChip} onPress={resetAllFilters}>
@@ -430,7 +432,7 @@ const ZoneListScreen = ({ navigation }) => {
                 <View style={styles.metricDivider} />
                 <View style={styles.metricItem}>
                   <Text style={styles.metricVal}>{zone.rescuers_count || 0} đội</Text>
-                  <Text style={styles.metricLabel}>Đang tác chiến</Text>
+                  <Text style={styles.metricLabel}>Đang cứu hộ</Text>
                 </View>
               </View>
 
@@ -439,7 +441,7 @@ const ZoneListScreen = ({ navigation }) => {
                 <View style={styles.shortageBanner}>
                   <MaterialCommunityIcons name="account-alert" size={16} color={RCOLORS.primary} />
                   <Text style={styles.shortageText}>
-                    CẦN CHI VIỆN: Thiếu khoảng {zone.shortageCount} đội cứu hộ tại vùng này
+                    Cần chi viện: thiếu khoảng {zone.shortageCount} đội cứu hộ tại vùng này
                   </Text>
                 </View>
               ) : (
@@ -455,7 +457,7 @@ const ZoneListScreen = ({ navigation }) => {
                   style={styles.detailBtn}
                   onPress={() => navigation.navigate('ZoneDetailScreen', { zoneId: zone.id, zoneName: zone.name })}
                 >
-                  <Text style={styles.detailBtnText}>XEM CHI TIẾT & TIẾP NHẬN</Text>
+                  <Text style={styles.detailBtnText}>Xem chi tiết & tiếp nhận</Text>
                 </TouchableOpacity>
 
                 {zone.location_lat && zone.location_lng && (
@@ -463,7 +465,7 @@ const ZoneListScreen = ({ navigation }) => {
                     style={styles.navBtn}
                     onPress={() => navigateToMap(zone.location_lat, zone.location_lng, zone.name)}
                   >
-                    <MaterialCommunityIcons name="navigation-variant" size={18} color="#FFF" />
+                    <MaterialCommunityIcons name="navigation-variant" size={18} color={P.white} />
                     <Text style={styles.navBtnText}>Dẫn đường</Text>
                   </TouchableOpacity>
                 )}
@@ -491,12 +493,12 @@ const ZoneListScreen = ({ navigation }) => {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Lọc vùng cứu hộ</Text>
               <TouchableOpacity onPress={() => setShowFilterModal(false)} style={styles.modalCloseBtn}>
-                <MaterialCommunityIcons name="close" size={20} color="#475569" />
+                <MaterialCommunityIcons name="close" size={20} color={P.slate600} />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.modalBody} contentContainerStyle={styles.modalBodyContent}>
-              <Text style={styles.filterSectionLabel}>MỨC ĐỘ KHẨN CẤP (CHỌN NHIỀU)</Text>
+              <Text style={styles.filterSectionLabel}>Mức độ khẩn cấp (chọn nhiều)</Text>
               <View style={styles.modalChipWrap}>
                 {SEVERITY_FILTERS.map(opt => {
                   const selected = selectedSeverities.includes(opt.id);
@@ -512,7 +514,7 @@ const ZoneListScreen = ({ navigation }) => {
                 })}
               </View>
 
-              <Text style={styles.filterSectionLabel}>KHOẢNG CÁCH TỐI ĐA</Text>
+              <Text style={styles.filterSectionLabel}>Khoảng cách tối đa</Text>
               <View style={styles.modalChipWrap}>
                 {DISTANCE_FILTERS.map(opt => {
                   const selected = maxDistanceKm === opt.id;
@@ -528,7 +530,7 @@ const ZoneListScreen = ({ navigation }) => {
                 })}
               </View>
 
-              <Text style={styles.filterSectionLabel}>CHUYÊN MÔN CẦN HỖ TRỢ (CHỌN NHIỀU)</Text>
+              <Text style={styles.filterSectionLabel}>Chuyên môn cần hỗ trợ (chọn nhiều)</Text>
               <View style={styles.modalChipWrap}>
                 {SPECIALTY_FILTERS.map(opt => {
                   const selected = selectedSpecialties.includes(opt.id);
@@ -544,7 +546,7 @@ const ZoneListScreen = ({ navigation }) => {
                 })}
               </View>
 
-              <Text style={styles.filterSectionLabel}>TÌNH TRẠNG LỰC LƯỢNG</Text>
+              <Text style={styles.filterSectionLabel}>Tình trạng lực lượng</Text>
               <View style={styles.modalChipWrap}>
                 <TouchableOpacity
                   style={[styles.modalChip, onlyUnassigned && styles.modalChipActive]}
@@ -587,14 +589,14 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, fontWeight: '500' },
 
   headerBlock: { gap: 6 },
-  liveBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#DCFCE7', alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: RRADIUS.full },
+  liveBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: P.green100, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: RRADIUS.full },
   liveDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: RCOLORS.statusGreen },
-  liveText: { fontSize: 10, fontWeight: '800', color: '#166534', letterSpacing: 0.5 },
+  liveText: { fontSize: 12, fontWeight: '800', color: P.green700 },
   pageTitle: { fontSize: RFONTS.xl, fontWeight: '800', color: RCOLORS.textPrimary },
   pageDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 20 },
 
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  searchBar: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingHorizontal: 14, height: 46, borderWidth: 1, borderColor: '#E2E8F0', ...RSHADOWS.card },
+  searchBar: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingHorizontal: 14, height: 46, borderWidth: 1, borderColor: P.slate200, ...RSHADOWS.card },
   searchInput: { flex: 1, fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
   filterBtn: {
     height: 46,
@@ -602,7 +604,7 @@ const styles = StyleSheet.create({
     borderRadius: RRADIUS.md,
     backgroundColor: RCOLORS.bgWhite,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -610,74 +612,74 @@ const styles = StyleSheet.create({
   },
   filterBtnActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
   filterBtnText: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
-  filterBtnTextActive: { color: '#FFF' },
-  filterCountBadge: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  filterCountBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '800' },
+  filterBtnTextActive: { color: P.white },
+  filterCountBadge: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: RCOLORS.action, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  filterCountBadgeText: { color: P.white, fontSize: 11, fontWeight: '800' },
 
   activeChipsRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
-  activeChip: { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: RRADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
+  activeChip: { backgroundColor: P.blue50, borderWidth: 1, borderColor: P.blue200, borderRadius: RRADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
   activeChipText: { fontSize: 12, fontWeight: '700', color: RCOLORS.bgBlue },
-  clearAllChip: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: RRADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
-  clearAllChipText: { fontSize: 12, fontWeight: '700', color: RCOLORS.primary },
+  clearAllChip: { backgroundColor: P.red50, borderWidth: 1, borderColor: P.red300, borderRadius: RRADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
+  clearAllChipText: { fontSize: 12, fontWeight: '700', color: RCOLORS.action },
 
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'flex-end' },
-  filterModalSheet: { maxHeight: '82%', backgroundColor: '#FFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 8, overflow: 'hidden' },
-  modalHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 6 },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
+  filterModalSheet: { maxHeight: '82%', backgroundColor: P.white, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 8, overflow: 'hidden' },
+  modalHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: P.slate300, alignSelf: 'center', marginBottom: 6 },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: P.slate200 },
   modalTitle: { fontSize: 16, fontWeight: '800', color: RCOLORS.textPrimary },
-  modalCloseBtn: { padding: 6, borderRadius: 999, backgroundColor: '#F1F5F9' },
+  modalCloseBtn: { padding: 6, borderRadius: 999, backgroundColor: P.slate100 },
   modalBody: { flexGrow: 0 },
   modalBodyContent: { padding: 16, gap: 12 },
-  filterSectionLabel: { fontSize: 11, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5, marginTop: 4 },
+  filterSectionLabel: { fontSize: 12, fontWeight: '800', color: RCOLORS.textSecondary, marginTop: 4 },
   modalChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  modalChip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: RRADIUS.full, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CBD5E1' },
+  modalChip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: RRADIUS.full, backgroundColor: P.slate50, borderWidth: 1, borderColor: P.slate300 },
   modalChipActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
   modalChipText: { fontSize: 13, fontWeight: '600', color: RCOLORS.textPrimary },
-  modalChipTextActive: { color: '#FFF', fontWeight: '700' },
-  modalFooter: { flexDirection: 'row', gap: 10, padding: 16, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#FFF' },
-  modalResetBtn: { height: 46, paddingHorizontal: 18, borderRadius: RRADIUS.md, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' },
+  modalChipTextActive: { color: P.white, fontWeight: '700' },
+  modalFooter: { flexDirection: 'row', gap: 10, padding: 16, borderTopWidth: 1, borderTopColor: P.slate200, backgroundColor: P.white },
+  modalResetBtn: { height: 46, paddingHorizontal: 18, borderRadius: RRADIUS.md, borderWidth: 1, borderColor: P.slate300, alignItems: 'center', justifyContent: 'center' },
   modalResetText: { fontSize: 14, fontWeight: '700', color: RCOLORS.textSecondary },
-  modalApplyBtn: { flex: 1, height: 46, borderRadius: RRADIUS.md, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center' },
-  modalApplyText: { fontSize: 14, fontWeight: '800', color: '#FFF' },
+  modalApplyBtn: { flex: 1, height: 46, borderRadius: RRADIUS.md, backgroundColor: RCOLORS.action, alignItems: 'center', justifyContent: 'center' },
+  modalApplyText: { fontSize: 14, fontWeight: '800', color: P.white },
 
-  zoneCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 14, ...RSHADOWS.card, borderWidth: 1, borderColor: '#E2E8F0' },
+  zoneCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 14, ...RSHADOWS.card, borderWidth: 1, borderColor: P.slate200 },
   zoneTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   zoneBadgeRow: { flexDirection: 'row', gap: 6, alignItems: 'center' },
   severityBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm, borderWidth: 1 },
-  severityText: { fontSize: 10, fontWeight: '700' },
-  distBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm, backgroundColor: '#EFF6FF' },
-  distBadgeText: { fontSize: 10, fontWeight: '700', color: RCOLORS.bgBlue },
+  severityText: { fontSize: 12, fontWeight: '700' },
+  distBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm, backgroundColor: P.blue50 },
+  distBadgeText: { fontSize: 12, fontWeight: '700', color: RCOLORS.bgBlue },
 
   zoneName: { fontSize: RFONTS.md, fontWeight: '800', color: RCOLORS.textPrimary, lineHeight: 22, marginTop: 4 },
 
-  metricsRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', borderRadius: RRADIUS.sm, paddingVertical: 10, borderWidth: 1, borderColor: '#E2E8F0' },
+  metricsRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: P.slate50, borderRadius: RRADIUS.sm, paddingVertical: 10, borderWidth: 1, borderColor: P.slate200 },
   metricItem: { flex: 1, alignItems: 'center' },
   metricVal: { fontSize: RFONTS.base, fontWeight: '800', color: RCOLORS.textPrimary },
-  metricLabel: { fontSize: 10, color: RCOLORS.textSecondary, marginTop: 2 },
-  metricDivider: { width: 1, height: 24, backgroundColor: '#CBD5E1' },
+  metricLabel: { fontSize: 12, color: RCOLORS.textSecondary, marginTop: 2 },
+  metricDivider: { width: 1, height: 24, backgroundColor: P.slate300 },
 
-  shortageBanner: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF2F2', paddingHorizontal: 10, paddingVertical: 6, borderRadius: RRADIUS.sm, borderWidth: 1, borderColor: '#FCA5A5' },
-  shortageText: { fontSize: 11, fontWeight: '700', color: RCOLORS.primary, flex: 1 },
-  sufficientBanner: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F0FDF4', paddingHorizontal: 10, paddingVertical: 6, borderRadius: RRADIUS.sm },
-  sufficientText: { fontSize: 11, fontWeight: '600', color: '#166534', flex: 1 },
+  shortageBanner: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: P.red50, paddingHorizontal: 10, paddingVertical: 6, borderRadius: RRADIUS.sm, borderWidth: 1, borderColor: P.red300 },
+  shortageText: { fontSize: 12, fontWeight: '700', color: RCOLORS.primary, flex: 1 },
+  sufficientBanner: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: P.green50, paddingHorizontal: 10, paddingVertical: 6, borderRadius: RRADIUS.sm },
+  sufficientText: { fontSize: 12, fontWeight: '600', color: P.green700, flex: 1 },
 
   actionRow: { flexDirection: 'row', gap: 8 },
-  detailBtn: { flex: 1, height: 44, backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, alignItems: 'center', justifyContent: 'center' },
-  detailBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '800', letterSpacing: 0.5 },
+  detailBtn: { flex: 1, height: 44, backgroundColor: RCOLORS.action, borderRadius: RRADIUS.md, alignItems: 'center', justifyContent: 'center' },
+  detailBtnText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '800' },
   navBtn: { height: 44, paddingHorizontal: 14, backgroundColor: RCOLORS.bgNavy, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  navBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '700' },
+  navBtnText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '700' },
 
-  aiCard: { backgroundColor: '#1E293B', borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 10 },
+  aiCard: { backgroundColor: P.slate800, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 10 },
   aiHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  aiIconBox: { width: 28, height: 28, borderRadius: 14, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center' },
-  aiLabel: { fontSize: 11, fontWeight: '800', color: '#CBD5E1', letterSpacing: 0.5 },
-  aiTitle: { fontSize: RFONTS.base, fontWeight: '700', color: '#FFF' },
-  aiDesc: { fontSize: RFONTS.xs, color: '#94A3B8', lineHeight: 18 },
+  aiIconBox: { width: 28, height: 28, borderRadius: 14, backgroundColor: RCOLORS.action, alignItems: 'center', justifyContent: 'center' },
+  aiLabel: { fontSize: 12, fontWeight: '800', color: P.slate300 },
+  aiTitle: { fontSize: RFONTS.base, fontWeight: '700', color: P.white },
+  aiDesc: { fontSize: RFONTS.xs, color: P.slate400, lineHeight: 18 },
 
-  errorCard: { backgroundColor: '#FEF2F2', padding: 16, borderRadius: RRADIUS.md, alignItems: 'center', gap: 8, borderWidth: 1, borderColor: '#FCA5A5' },
+  errorCard: { backgroundColor: P.red50, padding: 16, borderRadius: RRADIUS.md, alignItems: 'center', gap: 8, borderWidth: 1, borderColor: P.red300 },
   errorText: { color: RCOLORS.primary, fontSize: RFONTS.sm, textAlign: 'center' },
-  retryBtn: { backgroundColor: RCOLORS.primary, paddingHorizontal: 16, paddingVertical: 8, borderRadius: RRADIUS.sm },
-  retryText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '700' },
+  retryBtn: { backgroundColor: RCOLORS.action, paddingHorizontal: 16, paddingVertical: 8, borderRadius: RRADIUS.sm },
+  retryText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '700' },
 
   emptyCard: { padding: 40, alignItems: 'center', gap: 10, backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg },
   emptyTitle: { fontSize: RFONTS.base, fontWeight: '700', color: RCOLORS.textPrimary },

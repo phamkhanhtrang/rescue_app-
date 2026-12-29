@@ -65,6 +65,11 @@ class SOSSignalSerializer(serializers.ModelSerializer):
             'sent_at', 'images',
         ]
         read_only_fields = ['id', 'sent_at', 'ai_analysis', 'trust_score', 'trust_tier', 'verification_method']
+        # Chỉ SOS từ phao Bluetooth mới được thiếu vị trí; gửi qua mạng vẫn bắt buộc.
+        extra_kwargs = {
+            'location_lat': {'required': True, 'allow_null': False},
+            'location_lng': {'required': True, 'allow_null': False},
+        }
 
     def create(self, validated_data):
         citizen = validated_data.get('citizen')

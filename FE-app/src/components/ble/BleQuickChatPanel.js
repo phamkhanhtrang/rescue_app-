@@ -3,7 +3,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * Khung nhắn tin nhanh 2 chiều qua BLE Advertising (0xGP):
  * - Phân luồng trái/phải chuẩn chat app (tin của mình bên phải, đối phương bên trái).
- * - Hỗ trợ cả tin nhắn mẫu 1-chạm (20B) lẫn nhập chữ tự do giới hạn 48 bytes UTF-8 (~10-14 từ).
+ * - Hỗ trợ cả tin nhắn mẫu 1 chạm lẫn nhập chữ tự do (tối đa TEXT_MAX_BYTES, khoảng 10-14 từ).
  * - Hiển thị thanh tiến trình phát sóng BLE khi gửi tin.
  * ─────────────────────────────────────────────────────────────────────────────
  */
@@ -20,6 +20,8 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { TEXT_CHUNK_PAYLOAD_BYTES, TEXT_MAX_BYTES, utf8ToBytes } from '../../services/bleProtocol';
+import { formatChatTime } from '../../utils/chatTime';
+import { P } from '../../constants/palette';
 
 const TX_DURATION_MS = 6000;
 
@@ -29,6 +31,9 @@ const CODE_ICONS = {
   3: 'thermometer-alert',
   4: 'water-off',
   5: 'shield-check',
+  6: 'home-roof',
+  7: 'waves-arrow-up',
+  8: 'medical-bag',
   101: 'ferry',
   102: 'flashlight',
   103: 'compass-outline',
@@ -43,11 +48,11 @@ const BleQuickChatPanel = ({
   onSend,
   onSendText,
   disabled = false,
-  disabledHint = 'Kích hoạt phao cứu sinh để gửi tin nhắn.',
+  disabledHint = 'Bật phao để gửi tin nhắn.',
   targetLabel = null,
 }) => {
   const [sendingTag, setSendingTag] = useState(null);
-  const [txLabel, setTxLabel] = useState('Đang phát sóng tin nhắn qua BLE...');
+  const [txLabel, setTxLabel] = useState('Đang gửi...');
   const [draftText, setDraftText] = useState('');
   const txProgress = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef(null);
@@ -71,6 +76,8 @@ const BleQuickChatPanel = ({
     setTxLabel(label);
     txProgress.setValue(0);
     let started = false;
+    let finish;
+    const finished = new Promise((resolve) => { finish = resolve; });
     const runAnim = (ms) => {
       if (started) return;
       started = true;
@@ -84,8 +91,12 @@ const BleQuickChatPanel = ({
     };
     return {
       onStart: (actualMs) => runAnim(actualMs),
-      onFinish: () => {},
-      ensureStarted: () => runAnim(fallbackDurationMs),
+      onFinish: () => finish(),
+      // Lệnh gửi trả về ngay khi bắt đầu phát, nên phải chờ phát xong mới ẩn thanh tiến trình.
+      waitUntilSent: async () => {
+        if (!started) return;
+        await Promise.race([finished, new Promise((resolve) => setTimeout(resolve, fallbackDurationMs + 3000))]);
+      },
       end: () => {
         animRef.current?.stop?.();
         setSendingTag(null);
@@ -96,10 +107,10 @@ const BleQuickChatPanel = ({
 
   const handlePressPreset = async (code) => {
     if (disabled || sendingTag !== null) return;
-    const tx = beginTx(`preset-${code}`, 'Đang phát tin nhắn mẫu qua BLE (6 giây)...', TX_DURATION_MS);
+    const tx = beginTx(`preset-${code}`, 'Đang gửi, mất khoảng 6 giây...', TX_DURATION_MS);
     try {
       await onSend?.(code, { onStart: tx.onStart, onFinish: tx.onFinish });
-      tx.ensureStarted();
+      await tx.waitUntilSent();
     } catch {
       // Lỗi đã được màn hình cha xử lý
     } finally {
@@ -116,12 +127,12 @@ const BleQuickChatPanel = ({
     setDraftText('');
     const tx = beginTx(
       'freetext',
-      `Đang phát ${chunks} gói chữ tự do qua BLE (~${Math.ceil(estMs / 1000)}s)...`,
+      `Đang gửi, mất khoảng ${Math.ceil(estMs / 1000)} giây...`,
       estMs
     );
     try {
       await onSendText(trimmed, { onStart: tx.onStart, onFinish: tx.onFinish });
-      tx.ensureStarted();
+      await tx.waitUntilSent();
     } catch {
       // Lỗi đã được màn hình cha xử lý
     } finally {
@@ -138,35 +149,20 @@ const BleQuickChatPanel = ({
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={styles.headerIconBox}>
-            <MaterialCommunityIcons
-              name={role === 'RESCUER' ? 'radio-handheld' : 'message-flash-outline'}
-              size={18}
-              color="#38BDF8"
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title}>NHẮN TIN NHANH BLE</Text>
-            {targetLabel ? (
-              <Text style={styles.targetSub} numberOfLines={1}>
-                Đang gửi tới: <Text style={styles.targetHighlight}>{targetLabel}</Text>
-              </Text>
-            ) : (
-              <Text style={styles.targetSub}>Tin mẫu 1-chạm hoặc chữ ngắn tối đa {TEXT_MAX_BYTES} bytes</Text>
-            )}
-          </View>
-        </View>
-        <View style={styles.countPill}>
-          <Text style={styles.countText}>{orderedMessages.length} tin</Text>
-        </View>
+        <Text style={styles.title}>Nhắn tin nhanh</Text>
+        {targetLabel ? (
+          <Text style={styles.targetSub} numberOfLines={1}>
+            Đang gửi tới: <Text style={styles.targetHighlight}>{targetLabel}</Text>
+          </Text>
+        ) : (
+          <Text style={styles.targetSub}>Chọn tin mẫu hoặc gõ tin ngắn</Text>
+        )}
       </View>
 
       {/* Khung hội thoại 2 chiều */}
       <View style={styles.threadBox}>
         {orderedMessages.length === 0 ? (
           <View style={styles.emptyState}>
-            <MaterialCommunityIcons name="chat-sleep-outline" size={28} color="#475569" />
             <Text style={styles.emptyText}>
               Chưa có tin nhắn nào. Chọn mẫu nhanh hoặc nhập tin ngắn bên dưới.
             </Text>
@@ -207,7 +203,7 @@ const BleQuickChatPanel = ({
                         {senderLabel}
                       </Text>
                       <Text style={[styles.timeText, isMine && styles.timeTextMine]}>
-                        {m.sentAt}
+                        {formatChatTime(m)}
                       </Text>
                     </View>
                     <Text style={styles.msgText}>{m.text}</Text>
@@ -223,7 +219,7 @@ const BleQuickChatPanel = ({
       {sendingTag !== null && (
         <View style={styles.txBanner}>
           <View style={styles.txRow}>
-            <MaterialCommunityIcons name="broadcast" size={14} color="#38BDF8" />
+            <MaterialCommunityIcons name="broadcast" size={18} color={P.sky300} />
             <Text style={styles.txText}>{txLabel}</Text>
           </View>
           <View style={styles.txTrack}>
@@ -232,7 +228,7 @@ const BleQuickChatPanel = ({
         </View>
       )}
 
-      {/* Ô nhập tin nhắn tự do giới hạn 48 bytes */}
+      {/* Ô nhập tin nhắn tự do có giới hạn độ dài */}
       {onSendText && (
         <View style={styles.inputSection}>
           <View style={[styles.inputRow, disabled && styles.inputRowDisabled, overLimit && styles.inputRowError]}>
@@ -240,23 +236,19 @@ const BleQuickChatPanel = ({
               style={styles.textInput}
               value={draftText}
               onChangeText={setDraftText}
-              placeholder={disabled ? 'Kích hoạt phao để nhập tin...' : 'Nhắn ngắn (VD: Nha ngap tang 1, co tre nho)'}
-              placeholderTextColor="#64748B"
+              placeholder={disabled ? 'Bật phao để nhắn tin' : 'Nhắn ngắn, khoảng 10 từ'}
+              placeholderTextColor={P.slate400}
               editable={!disabled && sendingTag === null}
               maxLength={64}
               returnKeyType="send"
               onSubmitEditing={handleSendFreeText}
             />
             <View style={styles.inputActions}>
-              <Text
-                style={[
-                  styles.byteCounter,
-                  draftBytes >= 38 && !overLimit && { color: '#FBBF24' },
-                  overLimit && { color: '#F87171' },
-                ]}
-              >
-                {draftBytes}/{TEXT_MAX_BYTES}B
-              </Text>
+              {draftBytes >= TEXT_MAX_BYTES * 0.75 && (
+                <Text style={[styles.byteCounter, { color: overLimit ? P.red400 : P.amber400 }]}>
+                  {overLimit ? 'Quá dài' : 'Sắp hết chỗ'}
+                </Text>
+              )}
               <TouchableOpacity
                 style={[
                   styles.sendBtn,
@@ -265,14 +257,16 @@ const BleQuickChatPanel = ({
                 onPress={handleSendFreeText}
                 disabled={disabled || sendingTag !== null || !draftText.trim() || overLimit}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Gửi tin nhắn"
               >
-                <MaterialCommunityIcons name="send" size={16} color="#FFF" />
+                <MaterialCommunityIcons name="send" size={20} color={P.white} />
               </TouchableOpacity>
             </View>
           </View>
           {overLimit && (
             <Text style={styles.limitWarning}>
-              Tin nhắn vượt quá {TEXT_MAX_BYTES} bytes UTF-8. Hãy rút gọn hoặc bỏ dấu để gửi nhanh hơn.
+              Tin quá dài nên chưa gửi được. Hãy viết ngắn lại hoặc gõ không dấu.
             </Text>
           )}
         </View>
@@ -281,7 +275,7 @@ const BleQuickChatPanel = ({
       {/* Danh sách tin nhắn mẫu 1-chạm */}
       <View style={styles.presetsSection}>
         <Text style={styles.presetsLabel}>
-          {disabled ? disabledHint : 'HOẶC CHẠM GỬI NHANH 1-CHẠM:'}
+          {disabled ? disabledHint : 'Hoặc chạm để gửi nhanh:'}
         </Text>
         <View style={styles.presetsGrid}>
           {presets.map((p) => {
@@ -301,17 +295,10 @@ const BleQuickChatPanel = ({
               >
                 <MaterialCommunityIcons
                   name={iconName}
-                  size={15}
-                  color={isSendingThis ? '#FFF' : '#38BDF8'}
+                  size={18}
+                  color={isSendingThis ? P.white : P.sky300}
                 />
-                <Text
-                  style={[
-                    styles.presetText,
-                    isSendingThis && styles.presetTextActive,
-                  ]}
-                >
-                  {p.text}
-                </Text>
+                <Text style={styles.presetText}>{p.text}</Text>
               </TouchableOpacity>
             );
           })}
@@ -322,88 +309,22 @@ const BleQuickChatPanel = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    backgroundColor: '#111827',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.2)',
-    gap: 12,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  headerLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  headerIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: 'rgba(56, 189, 248, 0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
-  },
-  title: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: '#F8FAFC',
-    letterSpacing: 0.6,
-  },
-  targetSub: {
-    fontSize: 11,
-    color: '#94A3B8',
-    marginTop: 1,
-  },
-  targetHighlight: {
-    color: '#38BDF8',
-    fontWeight: '700',
-  },
-  countPill: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 99,
-  },
-  countText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#94A3B8',
-  },
+  container: { backgroundColor: P.slate800, borderRadius: 14, padding: 14, gap: 12 },
+  header: { gap: 2 },
+  title: { fontSize: 16, fontWeight: '700', color: P.white },
+  targetSub: { fontSize: 14, color: P.slate300 },
+  targetHighlight: { color: P.white, fontWeight: '700' },
 
   threadBox: {
-    backgroundColor: '#0B1120',
+    backgroundColor: P.slate900,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    minHeight: 120,
-    maxHeight: 220,
+    minHeight: 100,
+    maxHeight: 260,
     overflow: 'hidden',
   },
-  emptyState: {
-    paddingVertical: 24,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  emptyText: {
-    fontSize: 12,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 17,
-  },
-  threadScroll: {
-    maxHeight: 220,
-  },
+  emptyState: { flexGrow: 1, padding: 20, alignItems: 'center', justifyContent: 'center' },
+  emptyText: { fontSize: 14, color: P.slate300, textAlign: 'center', lineHeight: 20 },
+  threadScroll: { maxHeight: 260 },
   threadContent: {
     padding: 10,
     gap: 8,
@@ -418,70 +339,33 @@ const styles = StyleSheet.create({
   bubbleRowLeft: {
     justifyContent: 'flex-start',
   },
-  bubble: {
-    maxWidth: '84%',
-    paddingVertical: 8,
-    paddingHorizontal: 11,
-    borderRadius: 14,
-    gap: 3,
-  },
+  bubble: { maxWidth: '84%', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, gap: 3 },
   bubbleMine: {
-    backgroundColor: '#0369A1',
+    backgroundColor: P.blue700,
     borderBottomRightRadius: 4,
   },
-  bubbleOther: {
-    backgroundColor: '#1E293B',
-    borderBottomLeftRadius: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.35)',
-  },
+  bubbleOther: { backgroundColor: P.slate700, borderBottomLeftRadius: 4 },
   bubbleMeta: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
-  senderName: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#4ADE80',
-  },
+  senderName: { fontSize: 13, fontWeight: '700', color: P.slate200 },
   senderNameMine: {
-    color: '#BAE6FD',
+    color: P.blue200,
   },
-  timeText: {
-    fontSize: 9,
-    color: '#94A3B8',
-  },
-  timeTextMine: {
-    color: '#E0F2FE',
-    opacity: 0.8,
-  },
-  msgText: {
-    fontSize: 13,
-    color: '#FFFFFF',
-    lineHeight: 18,
-    fontWeight: '500',
-  },
+  timeText: { fontSize: 13, color: P.slate300 },
+  timeTextMine: { color: P.blue200 },
+  msgText: { fontSize: 15, color: P.white, lineHeight: 21 },
 
-  txBanner: {
-    backgroundColor: 'rgba(2, 132, 199, 0.14)',
-    borderRadius: 10,
-    padding: 8,
-    gap: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
-  },
+  txBanner: { gap: 6 },
   txRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  txText: {
-    fontSize: 11,
-    color: '#BAE6FD',
-    fontWeight: '700',
-  },
+  txText: { flexShrink: 1, fontSize: 14, color: P.slate200, fontWeight: '600' },
   txTrack: {
     height: 4,
     backgroundColor: 'rgba(255,255,255,0.12)',
@@ -490,7 +374,7 @@ const styles = StyleSheet.create({
   },
   txFill: {
     height: '100%',
-    backgroundColor: '#38BDF8',
+    backgroundColor: P.sky400,
   },
 
   inputSection: {
@@ -499,96 +383,65 @@ const styles = StyleSheet.create({
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0B1120',
+    backgroundColor: P.slate900,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    borderColor: P.slate500,
     paddingLeft: 12,
-    paddingRight: 6,
-    paddingVertical: 5,
+    paddingRight: 4,
+    paddingVertical: 4,
     gap: 8,
   },
   inputRowDisabled: {
     opacity: 0.5,
   },
-  inputRowError: {
-    borderColor: '#EF4444',
-  },
-  textInput: {
-    flex: 1,
-    fontSize: 13,
-    color: '#F8FAFC',
-    paddingVertical: 6,
-  },
+  inputRowError: { borderColor: P.red400 },
+  textInput: { flex: 1, minWidth: 0, fontSize: 16, color: P.white, paddingVertical: 6 },
   inputActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  byteCounter: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#64748B',
-  },
+  byteCounter: { fontSize: 13, fontWeight: '700' },
   sendBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: 10,
-    backgroundColor: '#0284C7',
+    backgroundColor: P.blue700,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendBtnDisabled: {
-    backgroundColor: '#334155',
+    backgroundColor: P.slate700,
     opacity: 0.6,
   },
-  limitWarning: {
-    fontSize: 11,
-    color: '#FCA5A5',
-    paddingHorizontal: 4,
-  },
+  limitWarning: { fontSize: 14, lineHeight: 20, color: P.red300 },
 
   presetsSection: {
     gap: 8,
   },
-  presetsLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#94A3B8',
-    letterSpacing: 0.6,
-  },
+  presetsLabel: { fontSize: 14, color: P.slate300 },
   presetsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
   presetBtn: {
+    minHeight: 44,
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(30, 41, 59, 0.9)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    gap: 8,
+    backgroundColor: P.slate700,
     paddingVertical: 8,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     borderRadius: 12,
   },
   presetBtnDisabled: {
     opacity: 0.45,
   },
-  presetBtnActive: {
-    backgroundColor: '#0284C7',
-    borderColor: '#7DD3FC',
-  },
-  presetText: {
-    fontSize: 12,
-    color: '#E2E8F0',
-    fontWeight: '600',
-  },
-  presetTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
+  presetBtnActive: { backgroundColor: P.blue700 },
+  presetText: { flexShrink: 1, fontSize: 14, color: P.white, fontWeight: '600' },
 });
 
 export default BleQuickChatPanel;

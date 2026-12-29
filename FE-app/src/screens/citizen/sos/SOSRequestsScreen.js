@@ -18,8 +18,11 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../consta
 import { records, getDraft, remember, clearDraft, forget, trackingKey } from '../../../services/sosStorage';
 import { apiClient, BASE_URL } from '../../../services/apiClient';
 import API from '../../../services/api';
-import { getEmergencyTypeWithIcon, SOS_STATUS, SOS_VERIFICATION } from '../../../constants/symbols';
+import { EMERGENCY_TYPE, SOS_STATUS, SOS_VERIFICATION } from '../../../constants/symbols';
 import { useAuth } from '../../../context/AuthContext';
+import Ico from '../../../components/common/Ico';
+import { getEmergencyIconName } from '../../../constants/icons';
+import { P } from '../../../constants/palette';
 
 const cleanAddress = (addr) => {
   if (!addr) return '';
@@ -131,7 +134,7 @@ export default function SOSRequestsScreen({ navigation }) {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <SentinelHeader showBack onBack={() => navigation.goBack()} />
+      <SentinelHeader showBack onBack={() => navigation.goBack()} title="Yêu cầu SOS đã gửi" />
 
       <ScrollView
         contentContainerStyle={styles.content}
@@ -143,21 +146,10 @@ export default function SOSRequestsScreen({ navigation }) {
               setRefreshing(true);
               load();
             }}
-            colors={[COLORS.primary]}
+            colors={[COLORS.action]}
           />
         }
       >
-        {/* Title Header */}
-        <View style={styles.headerRow}>
-          <View style={styles.headerIconBox}>
-            <Text style={styles.headerIcon}>📋</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>NHẬT KÝ CỨU HỘ</Text>
-            <Text style={styles.title}>Lịch Sử Yêu Cầu SOS</Text>
-          </View>
-        </View>
-
         <Text style={styles.subtitle}>
           Theo dõi tiến độ, trao đổi thông tin với trung tâm điều phối và cập nhật trạng thái khẩn cấp.
         </Text>
@@ -207,16 +199,16 @@ export default function SOSRequestsScreen({ navigation }) {
 
         {!!error && (
           <TouchableOpacity style={styles.errorCard} onPress={load}>
-            <Text style={styles.errorText}>⚠️ {error}</Text>
-            <Text style={styles.retryText}>Chạm để thử lại ↻</Text>
+            <Text style={styles.errorText}><Ico name="alert-outline" /> {error}</Text>
+            <Text style={styles.retryText}>Chạm để thử lại</Text>
           </TouchableOpacity>
         )}
 
-        {loading && <ActivityIndicator size="large" color={COLORS.primary} style={{ marginVertical: 20 }} />}
+        {loading && <ActivityIndicator size="large" color={COLORS.action} style={{ marginVertical: 20 }} />}
 
         {!loading && !filteredItems.length && (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyIcon}>🚨</Text>
+            <Text style={styles.emptyIcon}><Ico name="alarm-light-outline" size={36} /></Text>
             <Text style={styles.emptyTitle}>Không có yêu cầu nào</Text>
             <Text style={styles.emptyText}>
               {filterTab === 'ALL'
@@ -230,9 +222,9 @@ export default function SOSRequestsScreen({ navigation }) {
           const rejected = isSystemRejected(item);
           const color = rejected ? SOS_VERIFICATION.INCORRECT.color : (SOS_STATUS[item.status] || SOS_STATUS.PENDING).color;
           const statusLabel = rejected
-            ? 'BỊ HỦY'
-            : (SOS_STATUS[item.status]?.label || 'SOS đã gửi').toUpperCase();
-          const emergencyLabel = getEmergencyTypeWithIcon(item.emergency_type) || 'Yêu cầu cứu trợ khẩn cấp';
+            ? 'Bị hủy'
+            : (SOS_STATUS[item.status]?.label || 'SOS đã gửi');
+          const emergencyLabel = EMERGENCY_TYPE[item.emergency_type]?.label || item.emergency_type || 'Yêu cầu cứu trợ khẩn cấp';
           const shortCode = item.id ? `#${String(item.id).slice(0, 8).toUpperCase()}` : '';
           return (
             <TouchableOpacity
@@ -250,7 +242,7 @@ export default function SOSRequestsScreen({ navigation }) {
                       <Text style={[styles.badgeText, { color }]}>{statusLabel}</Text>
                     </View>
                     {!!shortCode && (
-                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569' }}>{shortCode}</Text>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: P.slate600 }}>{shortCode}</Text>
                     )}
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={COLORS.textHint} />
@@ -258,7 +250,7 @@ export default function SOSRequestsScreen({ navigation }) {
 
                 <View style={styles.titleRow}>
                   <Text style={styles.requestTitle} numberOfLines={2}>
-                    {emergencyLabel}
+                    <Ico name={getEmergencyIconName(item.emergency_type)} size={18} /> {emergencyLabel}
                   </Text>
                   <View style={styles.timeInline}>
                     <Ionicons name="time-outline" size={13} color={COLORS.textHint} />
@@ -270,7 +262,7 @@ export default function SOSRequestsScreen({ navigation }) {
 
                 {!!item.address && (
                   <View style={styles.infoRow}>
-                    <Ionicons name="location-outline" size={14} color={COLORS.primary} style={styles.infoIcon} />
+                    <Ionicons name="location-outline" size={14} color={COLORS.textSecondary} style={styles.infoIcon} />
                     <Text numberOfLines={2} style={styles.addressText}>
                       {cleanAddress(item.address)}
                     </Text>
@@ -311,8 +303,8 @@ export default function SOSRequestsScreen({ navigation }) {
 
                 {/* Thanh điều hướng theo dõi */}
                 <View style={styles.trackingHintRow}>
-                  <Text style={styles.trackingHintText}>Chạm để xem vị trí đội cứu hộ & lộ trình</Text>
-                  <Ionicons name="arrow-forward" size={14} color="#1D4ED8" />
+                  <Text style={styles.trackingHintText}>Chạm để xem vị trí đội cứu hộ & tiến độ</Text>
+                  <Ionicons name="arrow-forward" size={14} color={P.blue700} />
                 </View>
               </View>
             </TouchableOpacity>
@@ -324,7 +316,7 @@ export default function SOSRequestsScreen({ navigation }) {
           onPress={() => navigation.navigate('AnonymousSOSScreen')}
           activeOpacity={0.85}
         >
-          <Text style={styles.newSosText}>＋ GỬI YÊU CẦU SOS MỚI</Text>
+          <Text style={styles.newSosText}>Gửi yêu cầu SOS mới</Text>
         </TouchableOpacity>
       </ScrollView>
     </ScreenSafeArea>
@@ -335,23 +327,11 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bgLight },
   content: { padding: LAYOUT.screenPadding, paddingBottom: 36, gap: SPACING.md },
 
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  headerIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerIcon: { fontSize: 24 },
-  kicker: { fontSize: 11, color: COLORS.primary, fontWeight: '800', letterSpacing: 1.2 },
-  title: { fontSize: 22, color: COLORS.textPrimary, fontWeight: '900' },
   subtitle: { fontSize: 13, lineHeight: 19, color: COLORS.textSecondary },
 
   tabRow: {
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
+    backgroundColor: P.slate200,
     borderRadius: 12,
     padding: 4,
     gap: 4,
@@ -364,13 +344,13 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   tabBtnActive: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     ...SHADOWS.card,
   },
   tabText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748B',
+    color: P.slate500,
   },
   tabTextActive: {
     color: COLORS.textPrimary,
@@ -382,11 +362,11 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     padding: SPACING.md,
     borderWidth: 1,
-    borderColor: '#FFCDD2',
+    borderColor: P.red200,
     gap: 4,
   },
   errorText: { color: COLORS.primary, fontSize: 13 },
-  retryText: { color: COLORS.primary, fontSize: 11, fontWeight: '800' },
+  retryText: { color: COLORS.action, fontSize: 12, fontWeight: '800' },
 
   emptyCard: {
     backgroundColor: COLORS.bgWhite,
@@ -421,7 +401,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   badgeDot: { width: 6, height: 6, borderRadius: 3 },
-  badgeText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  badgeText: { fontSize: 12, fontWeight: '800' },
   cardArrow: { fontSize: 20, color: COLORS.textHint },
 
   titleRow: {
@@ -432,17 +412,17 @@ const styles = StyleSheet.create({
   },
   requestTitle: { flex: 1, fontSize: 16, fontWeight: '800', color: COLORS.textPrimary },
   timeInline: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
-  metaText: { fontSize: 11, color: COLORS.textHint },
+  metaText: { fontSize: 12, color: COLORS.textHint },
   infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   infoIcon: { marginTop: 2 },
   addressText: { flex: 1, fontSize: 13, color: COLORS.textSecondary, lineHeight: 18 },
   peopleText: { fontSize: 12, fontWeight: '700', color: COLORS.textPrimary },
   imageWrap: { marginTop: 4, gap: 4 },
-  imageLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSecondary },
+  imageLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textSecondary },
   imageRow: { gap: 8, paddingVertical: 2 },
-  evidenceImage: { width: 72, height: 72, borderRadius: 8, backgroundColor: '#E2E8F0' },
+  evidenceImage: { width: 72, height: 72, borderRadius: 8, backgroundColor: P.slate200 },
   noteBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: 8,
     padding: 8,
     borderLeftWidth: 3,
@@ -450,7 +430,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     gap: 2,
   },
-  noteLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSecondary },
+  noteLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textSecondary },
   noteText: { fontSize: 12, color: COLORS.textPrimary, lineHeight: 16 },
   trackingHintRow: {
     flexDirection: 'row',
@@ -459,10 +439,10 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     marginTop: 4,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: P.slate100,
   },
-  trackingHintText: { fontSize: 11, fontWeight: '700', color: '#1D4ED8' },
-  trackingHintArrow: { fontSize: 13, fontWeight: '800', color: '#1D4ED8' },
+  trackingHintText: { fontSize: 12, fontWeight: '700', color: P.blue700 },
+  trackingHintArrow: { fontSize: 13, fontWeight: '800', color: P.blue700 },
 
   newSosBtn: {
     height: 52,
@@ -473,5 +453,5 @@ const styles = StyleSheet.create({
     marginTop: 8,
     ...SHADOWS.sos,
   },
-  newSosText: { color: COLORS.textWhite, fontWeight: '900', fontSize: 14, letterSpacing: 0.8 },
+  newSosText: { color: COLORS.textWhite, fontWeight: '900', fontSize: 14 },
 });

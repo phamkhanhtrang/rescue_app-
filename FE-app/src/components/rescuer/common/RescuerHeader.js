@@ -3,12 +3,13 @@ import { Ionicons } from '@expo/vector-icons';
  * src/components/rescuer/common/RescuerHeader.js
  * ─────────────────────────────────────────────────────────────────────────────
  * Header dùng chung cho RescuerStack.
- * Khác với CitizenStack: logo "THE SENTINEL" (all caps), có avatar tròn bên phải.
+ * Khác với CitizenStack: có avatar tròn bên phải để mở hồ sơ.
  *
  * Props:
  *   dark       - Nền tối (default: false)
  *   showBack   - Hiện nút back
  *   onBack     - Callback back
+ *   title      - Tên trang, hiện cạnh nút back
  *   liveMode   - Hiện badge "LIVE FEED" (default: false)
  *   showAvatar - Hiện avatar rescuer (default: true)
  * ─────────────────────────────────────────────────────────────────────────────
@@ -18,6 +19,9 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { RCOLORS, RFONTS, RSPACING } from '../../../constants/rescuer/theme';
+import OfflineIndicator from '../../common/OfflineIndicator';
+import Ico from '../../common/Ico';
+import { P } from '../../../constants/palette';
 
 const RescuerHeader = ({
   dark = false,
@@ -41,10 +45,10 @@ const RescuerHeader = ({
           {showBack ? (
             <View style={styles.backRow}>
               <TouchableOpacity onPress={onBack} hitSlop={{ top:8,bottom:8,left:8,right:8 }}>
-                <Text style={[styles.back, { color: textColor }]}>←</Text>
+                <Text style={[styles.back, { color: textColor }]}><Ico name="arrow-left" size={18} /></Text>
               </TouchableOpacity>
               {title ? (
-                <Text style={[styles.headerTitle, { color: textColor }]} numberOfLines={1}>
+                <Text accessibilityRole="header" style={[styles.headerTitle, { color: textColor }]} numberOfLines={1}>
                   {title}
                 </Text>
               ) : null}
@@ -54,11 +58,11 @@ const RescuerHeader = ({
             <View style={styles.logoRow}>
               <View style={styles.shieldWrap}>
                 <View style={[styles.shield, { backgroundColor: RCOLORS.primary }]}>
-                  <Ionicons name="shield-checkmark" size={18} color="#FFF" />
+                  <Ionicons name="shield-checkmark" size={18} color={P.white} />
                 </View>
               </View>
               <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.brand, { color: dark ? RCOLORS.textWhite : RCOLORS.primary, letterSpacing: 0.8 }]}>
-                ĐỘI CỨU HỘ KHẨN CẤP
+                CỨU TRỢ 24/7
               </Text>
             </View>
           )}
@@ -68,18 +72,13 @@ const RescuerHeader = ({
         {liveMode && (
           <View style={styles.liveBadge}>
             <View style={styles.liveDot} />
-            <Text style={styles.liveText}>LIVE FEED</Text>
+            <Text style={styles.liveText}>Trực tiếp</Text>
           </View>
         )}
 
-        {/* Right slot: signal + avatar */}
+        {/* Right slot: báo mất mạng + avatar */}
         <View style={styles.rightSlot}>
-          {/* Signal bars */}
-          <View style={styles.signalRow}>
-            {[4, 8, 12].map((h, i) => (
-              <View key={i} style={[styles.signalBar, { height: h }]} />
-            ))}
-          </View>
+          <OfflineIndicator />
 
           {/* Avatar circle */}
           {showAvatar && (
@@ -120,9 +119,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   headerTitle: {
-    fontSize: RFONTS.sm,
-    fontWeight: RFONTS.black,
-    letterSpacing: 0.6,
+    fontSize: RFONTS.md,
+    fontWeight: RFONTS.bold,
     flexShrink: 1,
   },
   logoRow: {
@@ -167,10 +165,10 @@ const styles = StyleSheet.create({
   liveDot: {
     width: 6, height: 6,
     borderRadius: 3,
-    backgroundColor: '#FFF',
+    backgroundColor: P.white,
   },
   liveText: {
-    color: '#FFF',
+    color: P.white,
     fontSize: RFONTS.xs,
     fontWeight: RFONTS.black,
     letterSpacing: 0.8,
@@ -180,16 +178,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: RSPACING.sm,
-  },
-  signalRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 2,
-  },
-  signalBar: {
-    width: 3,
-    borderRadius: 2,
-    backgroundColor: RCOLORS.statusGreen,
   },
   avatar: {
     width: 32, height: 32,

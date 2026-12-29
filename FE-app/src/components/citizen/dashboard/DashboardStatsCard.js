@@ -21,6 +21,7 @@ import {
 import { SEVERITY } from '../../../constants/symbols';
 import useDashboardStats from '../../hooks/useDashboardStats';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/citizen/theme';
+import { P } from '../../../constants/palette';
 
 const DashboardStatsCard = () => {
     const { totalZones, totalSOS, stats, loading, error, refetch } = useDashboardStats();
@@ -157,7 +158,7 @@ const DashboardStatsCard = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#F5F5F5',
+        backgroundColor: P.slate100,
     },
 
     // ─── Loading / Error ────────────────────────────────────────────────────
@@ -182,7 +183,7 @@ const styles = StyleSheet.create({
         alignSelf: 'center',
     },
     retryBtnText: {
-        color: '#FFF',
+        color: P.white,
         fontWeight: '600',
     },
 
@@ -198,7 +199,7 @@ const styles = StyleSheet.create({
     headerTitle: {
         fontSize: 18,
         fontWeight: '700',
-        color: '#FFF',
+        color: P.white,
     },
     refreshBtn: {
         width: 40,
@@ -225,17 +226,17 @@ const styles = StyleSheet.create({
         padding: SPACING.lg,
         alignItems: 'center',
         justifyContent: 'center',
-        shadowColor: '#000',
+        shadowColor: P.black,
         shadowOpacity: 0.1,
         shadowOffset: { width: 0, height: 2 },
         shadowRadius: 4,
         elevation: 3,
     },
     zoneCard: {
-        backgroundColor: '#FFE5E5',
+        backgroundColor: P.red50,
     },
     sosCard: {
-        backgroundColor: '#E5F3FF',
+        backgroundColor: P.blue50,
     },
     statIcon: {
         fontSize: 32,
@@ -262,10 +263,10 @@ const styles = StyleSheet.create({
     breakdownCard: {
         marginHorizontal: SPACING.md,
         marginBottom: SPACING.md,
-        backgroundColor: '#FFF',
+        backgroundColor: P.white,
         borderRadius: RADIUS.md,
         padding: SPACING.lg,
-        shadowColor: '#000',
+        shadowColor: P.black,
         shadowOpacity: 0.05,
         shadowOffset: { width: 0, height: 1 },
         shadowRadius: 3,
@@ -289,7 +290,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingVertical: SPACING.sm,
         paddingHorizontal: SPACING.md,
-        backgroundColor: '#F9F9F9',
+        backgroundColor: P.slate50,
         borderRadius: RADIUS.sm,
     },
     breakdownLabel: {

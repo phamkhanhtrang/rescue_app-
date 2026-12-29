@@ -28,6 +28,8 @@ import { useAuth } from '../../../context/AuthContext';
 import API from '../../../services/api';
 import { BASE_URL } from '../../../services/apiClient';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const HistoryScreen = ({ navigation }) => {
   const { userInfo } = useAuth();
@@ -84,10 +86,10 @@ const HistoryScreen = ({ navigation }) => {
 
   const formatStatus = (status) => {
     const map = {
-      'PENDING': 'ĐANG CHỜ',
-      'ACTIVE': 'ĐANG XỬ LÝ',
-      'RESOLVED': 'ĐÃ XỬ LÝ',
-      'CANCELLED': 'ĐÃ HỦY',
+      'PENDING': 'Đang chờ',
+      'ACTIVE': 'Đang xử lý',
+      'RESOLVED': 'Đã xử lý',
+      'CANCELLED': 'Đã hủy',
     };
     return map[status] || status;
   };
@@ -104,7 +106,7 @@ const HistoryScreen = ({ navigation }) => {
   const formatDateTime = (dateStr) => {
     if (!dateStr) return 'N/A';
     const d = new Date(dateStr);
-    return `${d.getDate()} THÁNG ${d.getMonth() + 1}, ${d.getFullYear()} • ${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`;
+    return `${d.getDate()} tháng ${d.getMonth() + 1}, ${d.getFullYear()} • ${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`;
   };
 
   return (
@@ -115,13 +117,13 @@ const HistoryScreen = ({ navigation }) => {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.action} />
         }
       >
 
         {/* ─── 1. Section header ──────────────────────────────────────────── */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.guardianLabel}>LỊCH SỬ KHẨN CẤP</Text>
+          <Text style={styles.guardianLabel}>Lịch sử khẩn cấp</Text>
           <Text style={styles.pageTitle}>Lịch sử Tín hiệu</Text>
           <Text style={styles.pageDesc}>
             Theo dõi các yêu cầu SOS, hình ảnh hiện trường và trạng thái xử lý được cập nhật từ trung tâm điều phối.
@@ -130,12 +132,12 @@ const HistoryScreen = ({ navigation }) => {
 
         {/* ─── 2. Log entries ─────────────────────────────────────────────── */}
         {loading && !refreshing ? (
-          <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color={COLORS.action} style={{ marginTop: 40 }} />
         ) : error ? (
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyText}>{error}</Text>
             <TouchableOpacity style={styles.fullReportButton} onPress={fetchHistory}>
-              <Text style={styles.fullReportText}>THỬ LẠI</Text>
+              <Text style={styles.fullReportText}>Thử lại</Text>
             </TouchableOpacity>
           </View>
         ) : logs.length > 0 ? (
@@ -155,8 +157,8 @@ const HistoryScreen = ({ navigation }) => {
         {/* ─── 3. Hướng dẫn theo dõi ─────────────────────────────────────── */}
         <View style={styles.aiInsightCard}>
           <View style={styles.aiInsightHeader}>
-            <Text style={styles.aiInsightIcon}>📍</Text>
-            <Text style={styles.aiInsightLabel}>THEO DÕI YÊU CẦU</Text>
+            <Text style={styles.aiInsightIcon}><Ico name="map-marker-outline" size={14} /></Text>
+            <Text style={styles.aiInsightLabel}>Theo dõi yêu cầu</Text>
           </View>
           <Text style={styles.aiInsightTitle}>
             Mở một yêu cầu để xem tiến độ
@@ -183,7 +185,7 @@ const LogCard = ({ entry, onPress }) => (
     {/* Header */}
     <View style={styles.logHeader}>
       <View style={styles.logIconBox}>
-        <Text style={styles.logIcon}>{entry.type === 'SOS' ? '🚨' : '⚡'}</Text>
+        <Text style={styles.logIcon}><Ico name={entry.type === 'SOS' ? 'alarm-light-outline' : 'flash'} size={18} /></Text>
       </View>
       <View style={styles.logTitleBox}>
         <Text style={styles.logTitle}>{entry.title}</Text>
@@ -198,7 +200,7 @@ const LogCard = ({ entry, onPress }) => (
 
     {/* Zone Snapshot */}
     <View style={styles.logSnapshot}>
-      <Text style={styles.logSnapshotLabel}>⊙ HÌNH ẢNH KHU VỰC</Text>
+      <Text style={styles.logSnapshotLabel}>Hình ảnh khu vực</Text>
       {/* hiện ảnh */}
       {entry.images && entry.images.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.imageScroll}>
@@ -221,11 +223,11 @@ const LogCard = ({ entry, onPress }) => (
       )}
       <View style={styles.logSnapshotRow}>
         <View style={styles.logSnapshotItem}>
-          <Text style={styles.logSnapshotKey}>TRẠNG THÁI</Text>
+          <Text style={styles.logSnapshotKey}>Trạng thái</Text>
           <Text style={styles.logSnapshotVal}>{entry.zone}</Text>
         </View>
         <View style={styles.logSnapshotItem}>
-          <Text style={styles.logSnapshotKey}>MỐI NGUY</Text>
+          <Text style={styles.logSnapshotKey}>Mối nguy</Text>
           <Text style={styles.logSnapshotVal}>{entry.hazards}</Text>
         </View>
         
@@ -260,7 +262,6 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: COLORS.textSecondary,
-    letterSpacing: 2,
   },
   pageTitle: {
     fontSize: FONTS.xxl,
@@ -291,7 +292,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: RADIUS.sm,
-    backgroundColor: '#FFF0F0',
+    backgroundColor: P.red50,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -315,7 +316,6 @@ const styles = StyleSheet.create({
   logBadgeText: {
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
-    letterSpacing: 0.3,
   },
 
   // ── Zone snapshot ──────────────────────────────
@@ -329,7 +329,6 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: COLORS.textSecondary,
-    letterSpacing: 1,
   },
   logSnapshotRow: {
     flexDirection: 'row',
@@ -342,7 +341,6 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     color: COLORS.textHint,
     fontWeight: FONTS.semiBold,
-    letterSpacing: 0.5,
   },
   logSnapshotVal: {
     fontSize: FONTS.sm,
@@ -377,7 +375,6 @@ const styles = StyleSheet.create({
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
     color: 'rgba(255,255,255,0.65)',
-    letterSpacing: 1,
   },
   aiInsightTitle: {
     fontSize: FONTS.base,
@@ -401,7 +398,6 @@ const styles = StyleSheet.create({
     color: COLORS.textWhite,
     fontSize: FONTS.xs,
     fontWeight: FONTS.bold,
-    letterSpacing: 1,
   },
   emptyContainer: {
     alignItems: 'center',

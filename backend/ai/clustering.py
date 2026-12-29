@@ -175,7 +175,10 @@ def run_clustering(only_unassigned: bool = True) -> dict:
     from rescue_operations.models import Zone, SOSSignal
 
     # Lấy SOS cần gom cụm
-    base_qs = SOSSignal.objects.filter(status__in=['PENDING', 'ACKNOWLEDGED'])
+    base_qs = SOSSignal.objects.filter(
+        status__in=['PENDING', 'ACKNOWLEDGED'],
+        location_lat__isnull=False, location_lng__isnull=False,  # phao Bluetooth chưa có GPS
+    )
     if only_unassigned:
         base_qs = base_qs.filter(zone__isnull=True)
 

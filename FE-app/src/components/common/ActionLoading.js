@@ -1,7 +1,8 @@
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { P } from '../../constants/palette';
 
-const textColor = '#1E40AF';
+const textColor = P.blue800;
 
 export default function ActionLoading({ label = 'Đang xử lý…' }) {
   return (
@@ -25,7 +26,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 8,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
   },
   label: { color: textColor, fontSize: 13, fontWeight: '600' },
 });

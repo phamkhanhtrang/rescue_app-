@@ -2,7 +2,7 @@
  * src/screens/auth/WelcomeScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
  * Màn hình Chào mừng — Tối giản 3 tầng rõ ràng:
- *  1. Nhận diện thương hiệu & trạng thái tổng đài gọn nhẹ
+ *  1. Nhận diện thương hiệu & trạng thái mạng
  *  2. Khối khẩn cấp: 1 nút SOS Hero + 2 nút phụ (Phao BLE Offline / Tra cứu SOS)
  *  3. Đăng nhập: 1 nút chính Người dân + liên kết tinh tế cho Đội cứu hộ
  * ─────────────────────────────────────────────────────────────────────────────
@@ -11,23 +11,22 @@
 import React, { useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  SafeAreaView, Animated, StatusBar,
+  SafeAreaView, ScrollView, Animated, StatusBar,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNetworkStatus } from '../../context/NetworkContext';
+import { P } from '../../constants/palette';
 
 const C = {
-  bg: '#0B1220',
-  surface: '#131F33',
+  bg: P.night,
+  surface: P.slate900,
   surfaceBorder: 'rgba(255,255,255,0.09)',
-  primary: '#B7131A',
-  primaryBorder: '#DC2626',
-  blue: '#1D4ED8',
-  sky: '#38BDF8',
-  green: '#22C55E',
-  white: '#FFFFFF',
+  primary: P.red700,
+  blue: P.blue700,
+  green: P.green600,
+  white: P.white,
   textDim: 'rgba(255,255,255,0.62)',
-  textMuted: 'rgba(255,255,255,0.4)',
+  textMuted: 'rgba(255,255,255,0.55)',
 };
 
 const WelcomeScreen = ({ navigation }) => {
@@ -54,9 +53,8 @@ const WelcomeScreen = ({ navigation }) => {
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="light-content" backgroundColor={C.bg} />
 
-      <View style={styles.bgCircle1} />
-      <View style={styles.bgCircle2} />
-
+      {/* Máy màn hình nhỏ thì cuộn được, không cắt mất logo */}
+      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
       {/* ── Tầng 1: Thương hiệu & Trạng thái ───────────────────────────── */}
       <Animated.View
         style={[
@@ -79,9 +77,9 @@ const WelcomeScreen = ({ navigation }) => {
         <Text style={styles.tagline}>Hỗ trợ khẩn cấp bão lũ & thiên tai</Text>
 
         <View style={[styles.livePill, isOffline && styles.offlinePill]}>
-          <View style={[styles.liveDot, isOffline && { backgroundColor: C.sky }]} />
-          <Text style={[styles.liveText, isOffline && { color: C.sky }]}>
-            {isOffline ? 'Mất mạng · Sẵn sàng Phao Bluetooth' : 'Tổng đài cứu hộ sẵn sàng'}
+          <View style={[styles.liveDot, isOffline && { backgroundColor: P.amber400 }]} />
+          <Text style={[styles.liveText, isOffline && { color: P.amber400 }]}>
+            {isOffline ? 'Mất mạng · Sẵn sàng Phao Bluetooth' : 'Đang có kết nối mạng'}
           </Text>
         </View>
       </Animated.View>
@@ -106,10 +104,10 @@ const WelcomeScreen = ({ navigation }) => {
           <View style={styles.flex1}>
             <Text style={styles.sosHeroTitle}>GỬI SOS KHẨN CẤP</Text>
             <Text style={styles.sosHeroDesc}>
-              Không cần đăng nhập · Gửi GPS tới tổng đài ngay
+              Mở phiếu SOS, không cần đăng nhập
             </Text>
           </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#FECACA" />
+          <MaterialCommunityIcons name="chevron-right" size={24} color={P.red200} />
         </TouchableOpacity>
 
         {/* 2 nút phụ gọn nhẹ: Phao BLE Offline & Tra cứu SOS */}
@@ -118,10 +116,10 @@ const WelcomeScreen = ({ navigation }) => {
             style={[styles.quickBtn, isOffline && styles.quickBtnHighlight]}
             onPress={() => navigation.navigate('OfflineModeScreen')}
             activeOpacity={0.85}
-            accessibilityLabel="Phao cứu sinh Bluetooth khi mất mạng"
+            accessibilityLabel="Phao Bluetooth khi mất mạng"
           >
-            <View style={[styles.quickIconBox, { backgroundColor: 'rgba(56,189,248,0.14)' }]}>
-              <MaterialCommunityIcons name="bluetooth-audio" size={20} color={C.sky} />
+            <View style={[styles.quickIconBox, { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <MaterialCommunityIcons name="bluetooth-audio" size={20} color={C.white} />
             </View>
             <View style={styles.flex1}>
               <Text style={styles.quickTitle}>Phao Bluetooth</Text>
@@ -148,7 +146,7 @@ const WelcomeScreen = ({ navigation }) => {
         {/* Đường phân cách Đăng nhập */}
         <View style={styles.dividerRow}>
           <View style={styles.dividerLine} />
-          <Text style={styles.dividerLabel}>ĐĂNG NHẬP TÀI KHOẢN</Text>
+          <Text style={styles.dividerLabel}>Đăng nhập tài khoản</Text>
           <View style={styles.dividerLine} />
         </View>
 
@@ -166,7 +164,7 @@ const WelcomeScreen = ({ navigation }) => {
             <Text style={styles.citizenTitle}>Đăng nhập Người dân</Text>
             <Text style={styles.citizenSub}>Theo dõi cảnh báo & hồ sơ y tế</Text>
           </View>
-          <MaterialCommunityIcons name="chevron-right" size={22} color="#64748B" />
+          <MaterialCommunityIcons name="chevron-right" size={22} color={P.slate500} />
         </TouchableOpacity>
 
         {/* Liên kết tinh tế cho Đội cứu hộ */}
@@ -182,6 +180,7 @@ const WelcomeScreen = ({ navigation }) => {
           </Text>
         </TouchableOpacity>
       </Animated.View>
+      </ScrollView>
     </SafeAreaView>
   );
 };
@@ -190,46 +189,28 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: C.bg,
-    justifyContent: 'space-between',
   },
+  page: { flexGrow: 1, justifyContent: 'space-between' },
   flex1: { flex: 1 },
-  bgCircle1: {
-    position: 'absolute',
-    width: 340,
-    height: 340,
-    borderRadius: 170,
-    backgroundColor: 'rgba(183,19,26,0.08)',
-    top: -110,
-    right: -90,
-  },
-  bgCircle2: {
-    position: 'absolute',
-    width: 280,
-    height: 280,
-    borderRadius: 140,
-    backgroundColor: 'rgba(29,78,216,0.07)',
-    bottom: 20,
-    left: -90,
-  },
 
   // Tầng 1
   heroHeader: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
-    paddingTop: 16,
+    paddingVertical: 16,
     gap: 8,
   },
   shieldOuter: {
     width: 82,
     height: 82,
     borderRadius: 24,
-    backgroundColor: 'rgba(183,19,26,0.14)',
+    backgroundColor: 'rgba(255,255,255,0.05)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(183,19,26,0.35)',
+    borderColor: 'rgba(255,255,255,0.10)',
     marginBottom: 4,
   },
   shieldInner: {
@@ -239,17 +220,16 @@ const styles = StyleSheet.create({
     backgroundColor: C.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: C.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.45,
-    shadowRadius: 12,
-    elevation: 10,
+    shadowColor: P.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 3,
   },
   brandName: {
     fontSize: 30,
     fontWeight: '900',
     color: C.white,
-    letterSpacing: 3,
   },
   tagline: {
     fontSize: 14,
@@ -261,16 +241,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 7,
     marginTop: 6,
-    backgroundColor: 'rgba(34,197,94,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 99,
     borderWidth: 1,
-    borderColor: 'rgba(34,197,94,0.28)',
+    borderColor: 'rgba(255,255,255,0.10)',
   },
   offlinePill: {
-    backgroundColor: 'rgba(56,189,248,0.14)',
-    borderColor: 'rgba(56,189,248,0.38)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderColor: 'rgba(255,255,255,0.24)',
   },
   liveDot: {
     width: 7,
@@ -279,7 +259,7 @@ const styles = StyleSheet.create({
     backgroundColor: C.green,
   },
   liveText: {
-    color: '#4ADE80',
+    color: C.textDim,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -297,13 +277,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 18,
     gap: 14,
-    borderWidth: 1,
-    borderColor: C.primaryBorder,
-    shadowColor: C.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.42,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowColor: P.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 3,
   },
   sosHeroIcon: {
     width: 48,
@@ -317,11 +295,10 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '900',
     color: C.white,
-    letterSpacing: 0.4,
   },
   sosHeroDesc: {
     fontSize: 12.5,
-    color: '#FEE2E2',
+    color: P.red200,
     marginTop: 3,
   },
 
@@ -341,8 +318,7 @@ const styles = StyleSheet.create({
     borderColor: C.surfaceBorder,
   },
   quickBtnHighlight: {
-    borderColor: '#38BDF8',
-    backgroundColor: 'rgba(2,132,199,0.22)',
+    borderColor: 'rgba(255,255,255,0.4)',
   },
   quickIconBox: {
     width: 36,
@@ -357,7 +333,7 @@ const styles = StyleSheet.create({
     color: C.white,
   },
   quickSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: C.textMuted,
     marginTop: 1,
   },
@@ -375,10 +351,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.1)',
   },
   dividerLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: C.textMuted,
-    letterSpacing: 1.2,
   },
 
   citizenBtn: {
@@ -389,7 +364,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 16,
     gap: 12,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.14,
     shadowRadius: 10,
@@ -399,18 +374,18 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 12,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: P.blue50,
     alignItems: 'center',
     justifyContent: 'center',
   },
   citizenTitle: {
     fontSize: 15.5,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
   },
   citizenSub: {
     fontSize: 12,
-    color: '#64748B',
+    color: P.slate500,
     marginTop: 2,
   },
 
@@ -426,7 +401,7 @@ const styles = StyleSheet.create({
     color: C.textDim,
   },
   rescuerLinkHighlight: {
-    color: '#FCA5A5',
+    color: C.white,
     fontWeight: '700',
   },
 });

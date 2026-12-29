@@ -21,28 +21,31 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { readableContent } from '../../../constants/layout';
 import MapView, { Marker, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
-import * as Location from 'expo-location';
 
 import SentinelHeader from '../../../components/citizen/common/SentinelHeader';
+import { openBeacon } from '../../../utils/openBeacon';
 import SOSButton from '../../../components/citizen/home/SOSButton';
 import PermissionPromptModal from '../../../components/common/PermissionPromptModal';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
 import API from '../../../services/api';
 import { SEVERITY } from '../../../constants/symbols';
 import { useNetworkStatus } from '../../../context/NetworkContext';
+import useUserLocation from '../../../hooks/useUserLocation';
 import {
   checkPermissionsBatch,
   isPermissionPromptInCooldown,
   markPermissionPromptCooldown,
 } from '../../../services/permissionService';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 
-const PLATFORM_CONFIG = {
-  VNEXPRESS: { label: 'VnExpress', color: '#991B1B', bg: '#FEE2E2', border: '#FECACA' },
-  TUOITRE: { label: 'Tuổi Trẻ', color: '#B91C1C', bg: '#FEE2E2', border: '#FECACA' },
-  THANHNIEN: { label: 'Thanh Niên', color: '#1D4ED8', bg: '#DBEAFE', border: '#BFDBFE' },
-  DANTRI: { label: 'Dân Trí', color: '#047857', bg: '#D1FAE5', border: '#A7F3D0' },
-  GDACS: { label: 'GDACS', color: '#C2410C', bg: '#FFEDD5', border: '#FED7AA' },
+const PLATFORM_LABEL = {
+  VNEXPRESS: 'VnExpress',
+  TUOITRE: 'Tuổi Trẻ',
+  THANHNIEN: 'Thanh Niên',
+  DANTRI: 'Dân Trí',
+  GDACS: 'GDACS',
 };
 
 const cleanHtml = (str) => {
@@ -82,10 +85,84 @@ const mapDarkStyle = [
   { "featureType": "water", "elementType": "geometry", "stylers": [{ "color": "#17263c" }] }
 ];
 
+const SAFETY_TONES = {
+  danger: { bg: P.red50, border: P.red200, iconBg: P.red200, color: P.red600, textColor: P.red700 },
+  warning: { bg: P.amber50, border: P.amber200, iconBg: P.amber100, color: P.amber600, textColor: P.amber700 },
+  neutral: { bg: P.slate100, border: P.slate300, iconBg: P.slate200, color: P.slate600, textColor: P.slate600 },
+};
+
+/**
+ * Nội dung thẻ tình trạng khu vực. Không bao giờ khẳng định "an toàn": thiếu vị trí hoặc
+ * thiếu dữ liệu thì nói rõ là chưa kiểm tra được, và chỉ cho người dùng cách xử lý.
+ */
+const getSafetyCard = ({ safetyStatus, safetyFailed, isOffline, locationStatus }) => {
+  if (safetyStatus) {
+    const isStale = isOffline || safetyFailed;
+    const isDanger = safetyStatus.level === 'DANGER';
+    const isWarning = safetyStatus.level === 'WARNING';
+    const badge = isDanger ? 'Cảnh báo nguy hiểm · 1km' : isWarning ? 'Cần chú ý · 1km' : 'Khu vực quanh bạn · 1km';
+    return {
+      ...SAFETY_TONES[isDanger ? 'danger' : isWarning ? 'warning' : 'neutral'],
+      icon: isDanger ? 'alert-circle' : isWarning ? 'warning' : 'information-circle',
+      badge: isStale ? `${badge} · Dữ liệu cũ` : badge,
+      title: safetyStatus.headline || 'Chưa ghi nhận nguy hiểm',
+      subtitle: safetyStatus.subtitle || 'Dữ liệu có thể chưa đầy đủ, hãy quan sát thực tế.',
+      action: 'OPEN',
+    };
+  }
+
+  const base = { ...SAFETY_TONES.neutral, badge: 'Chưa kiểm tra được khu vực' };
+  if (isOffline) {
+    return {
+      ...base,
+      icon: 'cloud-offline',
+      title: 'Chưa có kết nối Internet',
+      subtitle: 'Không cập nhật được dữ liệu mới. Nếu cần cứu, chạm để bật Phao Bluetooth.',
+      action: 'BEACON',
+    };
+  }
+  if (locationStatus === 'denied') {
+    return {
+      ...base,
+      icon: 'location-outline',
+      title: 'Chưa bật vị trí',
+      subtitle: 'Chạm để bật vị trí và xem cảnh báo quanh bạn.',
+      action: 'LOCATE',
+    };
+  }
+  if (locationStatus === 'unavailable') {
+    return {
+      ...base,
+      icon: 'location-outline',
+      title: 'Không lấy được vị trí',
+      subtitle: 'Kiểm tra GPS của máy rồi chạm để thử lại.',
+      action: 'LOCATE',
+    };
+  }
+  if (safetyFailed) {
+    return {
+      ...base,
+      icon: 'refresh',
+      title: 'Không tải được cảnh báo',
+      subtitle: 'Chạm để thử lại.',
+      action: 'RETRY',
+    };
+  }
+  return {
+    ...base,
+    icon: 'time-outline',
+    badge: 'Đang kiểm tra khu vực',
+    title: locationStatus === 'ready' ? 'Đang tải cảnh báo quanh bạn...' : 'Đang xác định vị trí của bạn...',
+    subtitle: 'Chạm để xem bản đồ trong lúc chờ.',
+    action: 'OPEN',
+  };
+};
+
 const HomeScreen = ({ navigation }) => {
   const { isOffline } = useNetworkStatus();
-  const [userLocation, setUserLocation] = useState(null);
+  const { location: userLocation, status: locationStatus, enable: enableLocation } = useUserLocation();
   const [safetyStatus, setSafetyStatus] = useState(null);
+  const [safetyFailed, setSafetyFailed] = useState(false);
   const [newsList, setNewsList] = useState([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -111,40 +188,23 @@ const HomeScreen = ({ navigation }) => {
     };
   }, []);
 
-  const fetchSafetyStatus = async (lat, lng) => {
-    if (!lat || !lng) return;
+  const fetchSafetyStatus = useCallback(async ({ latitude, longitude }) => {
     try {
-      const res = await API.fieldReports.safetyCheck(lat, lng);
-      if (res && res.level) {
-        setSafetyStatus(res);
-      }
+      const res = await API.fieldReports.safetyCheck(latitude, longitude);
+      if (!res?.level) throw new Error('Phản hồi thiếu mức cảnh báo');
+      setSafetyStatus(res);
+      setSafetyFailed(false);
     } catch (e) {
       console.log('Safety check error:', e);
+      setSafetyFailed(true);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    (async () => {
-      let { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
-        const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-        if (lastKnown) {
-          setUserLocation({
-            latitude: lastKnown.coords.latitude,
-            longitude: lastKnown.coords.longitude,
-          });
-          fetchSafetyStatus(lastKnown.coords.latitude, lastKnown.coords.longitude);
-        }
-        let loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
-        if (loc) {
-          setUserLocation({
-            latitude: loc.coords.latitude,
-            longitude: loc.coords.longitude,
-          });
-          fetchSafetyStatus(loc.coords.latitude, loc.coords.longitude);
-        }
-      }
-    })();
+    if (userLocation && !isOffline) fetchSafetyStatus(userLocation);
+  }, [userLocation, isOffline, fetchSafetyStatus]);
+
+  useEffect(() => {
     fetchNews();
   }, []);
 
@@ -166,10 +226,10 @@ const HomeScreen = ({ navigation }) => {
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     if (userLocation) {
-      fetchSafetyStatus(userLocation.latitude, userLocation.longitude);
+      fetchSafetyStatus(userLocation);
     }
     fetchNews();
-  }, [userLocation]);
+  }, [userLocation, fetchSafetyStatus]);
 
   const handleSOS = () => {
     navigation.navigate('SOSScreen');
@@ -188,89 +248,39 @@ const HomeScreen = ({ navigation }) => {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+            colors={[COLORS.action]}
+            tintColor={COLORS.action}
           />
         }
       >
         {/* ─── 1. Tình trạng khu vực bán kính 1km ───────────────────────── */}
         {(() => {
-          const level = safetyStatus?.level || 'NO_DATA';
-          const isDanger = level === 'DANGER';
-          const isWarning = level === 'WARNING';
-          const theme = isDanger
-            ? {
-              bg: '#FEF2F2',
-              border: '#FECACA',
-              iconBg: '#FEE2E2',
-              iconColor: '#DC2626',
-              iconName: 'alert-circle',
-              badgeText: 'Cảnh báo nguy hiểm · 1km',
-              badgeColor: '#B91C1C',
+          const card = getSafetyCard({ safetyStatus, safetyFailed, isOffline, locationStatus });
+          const handlePress = () => {
+            if (card.action === 'LOCATE') return enableLocation();
+            if (card.action === 'BEACON') return openBeacon(navigation, 'CITIZEN');
+            if (card.action === 'RETRY') return fetchSafetyStatus(userLocation);
+            if (safetyStatus?.closest_hazard?.type === 'FIELD_REPORT') {
+              return navigation.navigate('CommunityVerifyScreen', { reportId: safetyStatus.closest_hazard.id });
             }
-            : isWarning
-              ? {
-                bg: '#FFFBEB',
-                border: '#FDE68A',
-                iconBg: '#FEF3C7',
-                iconColor: '#D97706',
-                iconName: 'warning',
-                badgeText: 'Cần chú ý · 1km',
-                badgeColor: '#B45309',
-              }
-              : isOffline && !safetyStatus
-                ? {
-                  bg: '#F1F5F9',
-                  border: '#CBD5E1',
-                  iconBg: '#E2E8F0',
-                  iconColor: '#475569',
-                  iconName: 'cloud-offline',
-                  badgeText: 'Đang ngoại tuyến',
-                  badgeColor: '#475569',
-                }
-                : {
-                  bg: '#F0FDF4',
-                  border: '#BBF7D0',
-                  iconBg: '#DCFCE7',
-                  iconColor: '#16A34A',
-                  iconName: 'shield-checkmark',
-                  badgeText: userLocation ? 'Khu vực quanh bạn · 1km' : 'Đang định vị GPS',
-                  badgeColor: '#15803D',
-                };
+            return navigation.navigate('MapTab');
+          };
 
           return (
             <TouchableOpacity
-              style={[styles.safetyStatusCard, { backgroundColor: theme.bg, borderColor: theme.border }]}
-              onPress={() =>
-                safetyStatus?.closest_hazard?.type === 'FIELD_REPORT'
-                  ? navigation.navigate('CommunityVerifyScreen', { reportId: safetyStatus.closest_hazard.id })
-                  : navigation.navigate('MapTab')
-              }
+              style={[styles.safetyStatusCard, { backgroundColor: card.bg, borderColor: card.border }]}
+              onPress={handlePress}
               activeOpacity={0.85}
             >
-              <View style={[styles.safetyIconBox, { backgroundColor: theme.iconBg }]}>
-                <Ionicons name={theme.iconName} size={22} color={theme.iconColor} />
+              <View style={[styles.safetyIconBox, { backgroundColor: card.iconBg }]}>
+                <Ionicons name={card.icon} size={22} color={card.color} />
               </View>
               <View style={styles.safetyCardLeft}>
-                <Text style={[styles.statusLiveText, { color: theme.badgeColor }]}>
-                  {theme.badgeText}
-                </Text>
-                <Text style={styles.safetyLocationText} numberOfLines={1}>
-                  {safetyStatus?.headline ||
-                    (isOffline
-                      ? 'Chưa có kết nối Internet'
-                      : userLocation
-                        ? 'Khu vực hiện tại ổn định'
-                        : 'Đang xác định vị trí của bạn...')}
-                </Text>
-                <Text style={styles.safetySubtitle} numberOfLines={2}>
-                  {safetyStatus?.subtitle ||
-                    (isOffline
-                      ? 'Không thể cập nhật dữ liệu mới. Hãy dùng Phao Bluetooth nếu cần cứu hộ.'
-                      : 'Chưa ghi nhận ngập lụt hay sự cố quanh bạn. Chạm để xem bản đồ.')}
-                </Text>
+                <Text style={[styles.statusLiveText, { color: card.textColor }]}>{card.badge}</Text>
+                <Text style={styles.safetyLocationText} numberOfLines={2}>{card.title}</Text>
+                <Text style={styles.safetySubtitle} numberOfLines={3}>{card.subtitle}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={20} color={theme.badgeColor} />
+              <Ionicons name="chevron-forward" size={20} color={card.textColor} />
             </TouchableOpacity>
           );
         })()}
@@ -278,9 +288,9 @@ const HomeScreen = ({ navigation }) => {
         {/* ─── 2. Hero SOS Section ────────────────────────────────────────── */}
         <View style={styles.heroSosSection}>
           <View style={styles.sosPromptWrap}>
-            <Text style={styles.sosPromptTitle}>BẠN ĐANG CẦN CỨU TRỢ?</Text>
+            <Text style={styles.sosPromptTitle}>Bạn đang cần cứu trợ?</Text>
             <Text style={styles.sosPromptDesc}>
-              Nhấn giữ nút tròn 2 giây để gửi tọa độ khẩn cấp tới Đội cứu hộ
+              Nhấn giữ nút tròn 2 giây để mở phiếu gửi SOS
             </Text>
           </View>
 
@@ -289,14 +299,30 @@ const HomeScreen = ({ navigation }) => {
           </View>
 
           <View style={styles.sosTrustPill}>
-            <Ionicons name="location-sharp" size={13} color="#64748B" />
-            <Text style={styles.sosTrustText}>Tự động đính kèm GPS & Hồ sơ y tế</Text>
+            <Ionicons name="location-sharp" size={13} color={P.slate500} />
+            <Text style={styles.sosTrustText}>Tự điền vị trí nếu bạn đã bật GPS</Text>
           </View>
         </View>
 
+        <TouchableOpacity
+          style={[styles.fieldReportCard, isOffline && { borderColor: COLORS.action, borderWidth: 2 }]}
+          onPress={() => openBeacon(navigation, 'CITIZEN')}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
+          <View style={[styles.tileIconBox, { backgroundColor: P.blue50 }]}>
+            <Ionicons name="bluetooth" size={21} color={P.blue700} />
+          </View>
+          <View style={styles.tileTextWrap}>
+            <Text style={styles.fieldReportTitle}>Mất mạng? Bật Phao Bluetooth</Text>
+            <Text style={styles.tileSub}>Đội cứu hộ ở gần dò thấy bạn mà không cần 4G hay Wi-Fi</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={P.slate400} />
+        </TouchableOpacity>
+
         {/* ─── 3. Hành động thiết thực (Không trùng Tab Bar) ─────────────── */}
         <View style={styles.quickSectionHeader}>
-          <Text style={styles.sectionHeading}>TIỆN ÍCH KHẨN CẤP</Text>
+          <Text style={styles.sectionHeading}>Tiện ích khẩn cấp</Text>
         </View>
 
         <TouchableOpacity
@@ -304,8 +330,8 @@ const HomeScreen = ({ navigation }) => {
           onPress={() => navigation.navigate('FieldReportScreen')}
           activeOpacity={0.85}
         >
-          <View style={[styles.tileIconBox, { backgroundColor: '#FFF7ED' }]}>
-            <Ionicons name="megaphone" size={21} color="#EA580C" />
+          <View style={[styles.tileIconBox, { backgroundColor: P.amber50 }]}>
+            <Ionicons name="megaphone" size={21} color={P.orange600} />
           </View>
           <View style={styles.tileTextWrap}>
             <Text style={styles.fieldReportTitle}>Báo tình hình đường sá thực tế</Text>
@@ -313,7 +339,7 @@ const HomeScreen = ({ navigation }) => {
               Báo đường ngập, cây đổ, sạt lở hoặc xác nhận nước đã rút
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+          <Ionicons name="chevron-forward" size={18} color={P.slate400} />
         </TouchableOpacity>
 
         <View style={styles.quickGridContainer}>
@@ -322,8 +348,8 @@ const HomeScreen = ({ navigation }) => {
             onPress={() => navigation.navigate('SOSRequestsScreen')}
             activeOpacity={0.82}
           >
-            <View style={[styles.tileIconBox, { backgroundColor: '#FEF2F2' }]}>
-              <Ionicons name="time" size={20} color="#B7131A" />
+            <View style={[styles.tileIconBox, { backgroundColor: P.red50 }]}>
+              <Ionicons name="time" size={20} color={P.red700} />
             </View>
             <View style={styles.tileTextWrap}>
               <Text style={styles.tileTitle}>Yêu cầu SOS</Text>
@@ -336,8 +362,8 @@ const HomeScreen = ({ navigation }) => {
             onPress={() => navigation.navigate('ProfileTab')}
             activeOpacity={0.82}
           >
-            <View style={[styles.tileIconBox, { backgroundColor: '#F0FDF4' }]}>
-              <Ionicons name="medical" size={20} color="#16A34A" />
+            <View style={[styles.tileIconBox, { backgroundColor: P.green50 }]}>
+              <Ionicons name="medical" size={20} color={P.green600} />
             </View>
             <View style={styles.tileTextWrap}>
               <Text style={styles.tileTitle}>Hồ sơ Y tế</Text>
@@ -348,17 +374,17 @@ const HomeScreen = ({ navigation }) => {
 
         {/* ─── 4. Disaster & Relief News Feed ─────────────────────────── */}
         <View style={styles.newsHeaderRow}>
-          <Text style={styles.sectionHeading}>TIN TỨC THIÊN TAI MỚI NHẤT</Text>
+          <Text style={styles.sectionHeading}>Tin tức thiên tai mới nhất</Text>
         </View>
 
         {newsLoading && newsList.length === 0 ? (
           <View style={styles.newsLoadingBox}>
-            <ActivityIndicator size="small" color={COLORS.primary} />
+            <ActivityIndicator size="small" color={COLORS.action} />
             <Text style={styles.newsLoadingText}>Đang cập nhật tin tức báo chí...</Text>
           </View>
         ) : newsList.length === 0 ? (
           <View style={styles.newsEmptyCard}>
-            <Ionicons name="newspaper-outline" size={28} color="#94A3B8" style={{ marginBottom: 6 }} />
+            <Ionicons name="newspaper-outline" size={28} color={P.slate400} style={{ marginBottom: 6 }} />
             <Text style={styles.newsEmptyTitle}>Chưa có bản tin mới</Text>
             <Text style={styles.newsEmptySub}>
               Tin tức cứu trợ và thiên tai chính thống từ báo chí sẽ hiển thị tại đây.
@@ -368,7 +394,7 @@ const HomeScreen = ({ navigation }) => {
           <View style={styles.newsList}>
             {newsList.map((item) => {
               const platformKey = (item.source_platform || '').toUpperCase();
-              const plt = PLATFORM_CONFIG[platformKey] || { label: item.source_platform || 'Báo chí' };
+              const platformLabel = PLATFORM_LABEL[platformKey] || item.source_platform || 'Báo chí';
               const sevKey = (item.severity || item.extracted_severity || 'LOW').toUpperCase();
               const sev = SEVERITY[sevKey] || SEVERITY.LOW;
               const title = item.title || item.raw_title || 'Bản tin thiên tai';
@@ -386,7 +412,7 @@ const HomeScreen = ({ navigation }) => {
                 >
                   <View style={styles.newsCardHeader}>
                     <Text style={styles.newsSourceLabel}>
-                      {plt.label} · {timeStr}
+                      {platformLabel} · {timeStr}
                     </Text>
                     {sevKey !== 'LOW' && (
                       <View style={[styles.newsSevBadge, { backgroundColor: sev.bg, borderColor: sev.border }]}>
@@ -435,10 +461,10 @@ const HomeScreen = ({ navigation }) => {
                 <View style={styles.modalHeaderLeft}>
                   {(() => {
                     const pltKey = (selectedNews?.source_platform || '').toUpperCase();
-                    const plt = PLATFORM_CONFIG[pltKey] || { label: selectedNews?.source_platform || 'BÁO CHÍ', color: '#4338CA', bg: '#EEF2FF', border: '#C7D2FE' };
+                    const platformLabel = PLATFORM_LABEL[pltKey] || selectedNews?.source_platform || 'Báo chí';
                     return (
-                      <View style={[styles.newsSourceBadge, { backgroundColor: plt.bg, borderColor: plt.border }]}>
-                        <Text style={[styles.newsSourceText, { color: plt.color }]}>{plt.label}</Text>
+                      <View style={[styles.newsSourceBadge, { backgroundColor: P.slate100, borderColor: P.slate200 }]}>
+                        <Text style={[styles.newsSourceText, { color: P.slate700 }]}>{platformLabel}</Text>
                       </View>
                     );
                   })()}
@@ -452,7 +478,7 @@ const HomeScreen = ({ navigation }) => {
                   onPress={() => setSelectedNews(null)}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.modalCloseText}>✕</Text>
+                  <Text style={styles.modalCloseText}><Ico name="close" size={14} /></Text>
                 </TouchableOpacity>
               </View>
 
@@ -468,7 +494,7 @@ const HomeScreen = ({ navigation }) => {
                   {(selectedNews?.location || selectedNews?.extracted_location) ? (
                     <View style={styles.modalTagChip}>
                       <Text style={styles.modalTagChipText}>
-                        📍 {selectedNews?.location || selectedNews?.extracted_location}
+                        <Ico name="map-marker-outline" /> {selectedNews?.location || selectedNews?.extracted_location}
                       </Text>
                     </View>
                   ) : null}
@@ -476,7 +502,7 @@ const HomeScreen = ({ navigation }) => {
                   {(selectedNews?.incident_type || selectedNews?.extracted_incident_type) ? (
                     <View style={styles.modalTagChip}>
                       <Text style={styles.modalTagChipText}>
-                        🌊 {selectedNews?.incident_type || selectedNews?.extracted_incident_type}
+                        <Ico name="waves" /> {selectedNews?.incident_type || selectedNews?.extracted_incident_type}
                       </Text>
                     </View>
                   ) : null}
@@ -487,7 +513,7 @@ const HomeScreen = ({ navigation }) => {
                     return (
                       <View style={[styles.modalTagChip, { backgroundColor: sev.bg, borderColor: sev.border }]}>
                         <Text style={[styles.modalTagChipText, { color: sev.color, fontWeight: '700' }]}>
-                          {sev.emoji} {sev.label}
+                          <Ico name={sev.icon} size={13} /> {sev.label}
                         </Text>
                       </View>
                     );
@@ -523,7 +549,7 @@ const HomeScreen = ({ navigation }) => {
                     }}
                     activeOpacity={0.85}
                   >
-                    <Text style={styles.modalOpenWebText}>Đọc trên báo gốc ↗</Text>
+                    <Text style={styles.modalOpenWebText}>Đọc trên báo gốc <Ico name="open-in-new" /></Text>
                   </TouchableOpacity>
                 ) : null}
 
@@ -590,28 +616,28 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   statusLiveText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   safetyLocationText: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
   },
   safetySubtitle: {
     fontSize: 12,
-    color: '#475569',
+    color: P.slate600,
     lineHeight: 16,
   },
 
   // ── Hero SOS Section ───────────────────────────
   heroSosSection: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 20,
     padding: SPACING.lg,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...SHADOWS.card,
   },
   sosPromptWrap: {
@@ -622,12 +648,11 @@ const styles = StyleSheet.create({
   sosPromptTitle: {
     fontSize: 17,
     fontWeight: '900',
-    color: '#B7131A',
-    letterSpacing: 0.4,
+    color: P.red700,
   },
   sosPromptDesc: {
     fontSize: 12.5,
-    color: '#64748B',
+    color: P.slate500,
     textAlign: 'center',
     lineHeight: 18,
     paddingHorizontal: 8,
@@ -640,16 +665,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     marginTop: 6,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 99,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
   },
   sosTrustText: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: P.slate500,
     fontWeight: '600',
   },
 
@@ -658,26 +683,25 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   sectionHeading: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
     color: COLORS.textSecondary,
-    letterSpacing: 1.1,
   },
   fieldReportCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 16,
     padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...SHADOWS.card,
   },
   fieldReportTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
   },
   quickGridContainer: {
     flexDirection: 'row',
@@ -687,14 +711,14 @@ const styles = StyleSheet.create({
   quickTile: {
     flexGrow: 1,
     flexBasis: 148,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: 14,
     padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     ...SHADOWS.card,
   },
   tileIconBox: {
@@ -710,11 +734,11 @@ const styles = StyleSheet.create({
   tileTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: P.slate900,
   },
   tileSub: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: P.slate500,
     marginTop: 1,
   },
 
@@ -744,9 +768,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   newsSourceLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    color: '#64748B',
+    color: P.slate500,
   },
   newsSourceBadge: {
     paddingHorizontal: 8,
@@ -755,9 +779,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   newsSourceText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 0.3,
   },
   newsSevBadge: {
     paddingHorizontal: 7,
@@ -766,7 +789,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   newsSevText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
   },
   newsCardTitle: {
@@ -783,7 +806,7 @@ const styles = StyleSheet.create({
   newsCardFooter: {
     marginTop: 4,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: P.slate100,
     paddingTop: 8,
     flexDirection: 'row',
     alignItems: 'center',
@@ -792,14 +815,14 @@ const styles = StyleSheet.create({
   },
   newsMetaLine: {
     flex: 1,
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: P.slate500,
     fontWeight: '500',
   },
   newsReadDetailText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#1D4ED8',
+    color: P.blue700,
   },
   newsLoadingBox: {
     paddingVertical: 20,
@@ -824,7 +847,7 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   newsEmptySub: {
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.textSecondary,
     textAlign: 'center',
     marginTop: 4,
@@ -841,7 +864,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: '90%',
@@ -856,7 +879,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: P.slate100,
   },
   modalHeaderLeft: {
     flexDirection: 'row',
@@ -864,21 +887,21 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   modalTimeText: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: P.slate500,
     fontWeight: '500',
   },
   modalCloseBtn: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     justifyContent: 'center',
     alignItems: 'center',
   },
   modalCloseText: {
     fontSize: 14,
-    color: '#64748B',
+    color: P.slate500,
     fontWeight: '700',
   },
   modalBodyScroll: {
@@ -888,7 +911,7 @@ const styles = StyleSheet.create({
   modalArticleTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#0F172A',
+    color: P.slate900,
     lineHeight: 24,
   },
   modalTagsRow: {
@@ -901,46 +924,46 @@ const styles = StyleSheet.create({
   modalTagChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
   },
   modalTagChipText: {
-    fontSize: 11,
-    color: '#334155',
+    fontSize: 12,
+    color: P.slate700,
     fontWeight: '600',
   },
   modalDivider: {
     height: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
     marginVertical: 14,
   },
   modalBodyText: {
     fontSize: 14,
     lineHeight: 23,
-    color: '#334155',
+    color: P.slate700,
     fontWeight: '400',
   },
   modalSourceBox: {
     marginTop: 18,
     padding: 12,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     gap: 4,
   },
   modalSourceLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#64748B',
+    color: P.slate500,
   },
   modalSourceUrl: {
-    fontSize: 11,
-    color: '#2563EB',
+    fontSize: 12,
+    color: P.blue700,
   },
   modalFooter: {
     flexDirection: 'row',
@@ -950,17 +973,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: P.slate100,
   },
   modalOpenWebBtn: {
     flex: 1,
-    backgroundColor: '#2563EB',
+    backgroundColor: P.blue700,
     paddingVertical: 10,
     borderRadius: 12,
     alignItems: 'center',
   },
   modalOpenWebText: {
-    color: '#FFFFFF',
+    color: P.white,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -968,10 +991,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: P.slate100,
   },
   modalDismissText: {
-    color: '#475569',
+    color: P.slate600,
     fontSize: 13,
     fontWeight: '700',
   },

@@ -14,19 +14,21 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import API from '../../../services/api';
 import CustomModal from '../../../components/common/CustomModal';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const C = {
-  bg: '#F7F9FC',
-  white: '#FFFFFF',
-  primary: '#1565C0',
-  primaryLight: '#E3F2FD',
-  primaryDark: '#0D47A1',
-  text: '#0D1A2D',
-  textSub: '#546E7A',
-  textHint: '#90A4AE',
-  border: '#CFD8DC',
-  borderFocus: '#1565C0',
-  error: '#D32F2F',
+  bg: P.slate50,
+  white: P.white,
+  primary: P.blue700,
+  primaryLight: P.blue50,
+  primaryDark: P.blue800,
+  text: P.night,
+  textSub: P.slate500,
+  textHint: P.slate400,
+  border: P.slate300,
+  borderFocus: P.blue700,
+  error: P.red600,
   shadow: 'rgba(21,101,192,0.15)',
 };
 
@@ -117,17 +119,17 @@ const CitizenLoginScreen = ({ navigation }) => {
           {/* Header */}
           <View style={styles.header}>
             <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-              <Text style={styles.backIcon}>←</Text>
+              <Text style={styles.backIcon}><Ico name="arrow-left" size={18} /></Text>
             </TouchableOpacity>
             <View style={styles.roleChip}>
-              <Text style={styles.roleChipText}>👤  NGƯỜI DÂN</Text>
+              <Text style={styles.roleChipText}><Ico name="account-outline" /> Người dân</Text>
             </View>
           </View>
 
           {/* Hero */}
           <View style={styles.heroSection}>
             <View style={styles.avatarCircle}>
-              <Text style={styles.avatarEmoji}>👤</Text>
+              <Text style={styles.avatarEmoji}><Ico name="account-outline" size={36} /></Text>
             </View>
             <Text style={styles.pageTitle}>Xin chào!</Text>
             <Text style={styles.pageSubtitle}>
@@ -142,7 +144,7 @@ const CitizenLoginScreen = ({ navigation }) => {
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>Số điện thoại / Email</Text>
               <View style={[styles.inputWrap, focusedField === 'phone' && styles.inputWrapFocus]}>
-                <Text style={styles.inputPrefix}>{data.includes('@') ? '✉️' : '📱'}</Text>
+                <Text style={styles.inputPrefix}><Ico name={data.includes('@') ? 'email-outline' : 'cellphone'} size={16} /></Text>
                 <TextInput
                   style={styles.input}
                   placeholder="0901 234 567 hoặc email@..."
@@ -163,7 +165,7 @@ const CitizenLoginScreen = ({ navigation }) => {
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>Mật khẩu</Text>
               <View style={[styles.inputWrap, focusedField === 'pass' && styles.inputWrapFocus]}>
-                <Text style={styles.inputPrefix}>🔒</Text>
+                <Text style={styles.inputPrefix}><Ico name="lock-outline" size={16} /></Text>
                 <TextInput
                   style={styles.input}
                   placeholder="••••••••"
@@ -177,12 +179,12 @@ const CitizenLoginScreen = ({ navigation }) => {
                   onSubmitEditing={handleLogin}
                 />
                 <TouchableOpacity onPress={() => setShowPass(s => !s)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={styles.togglePass}>{showPass ? '🙈' : '👁'}</Text>
+                  <Text style={styles.togglePass}><Ico name={showPass ? 'eye-off-outline' : 'eye-outline'} size={16} /></Text>
                 </TouchableOpacity>
               </View>
             </View>
 
-            {error ? <Text style={styles.errorText}>⚠  {error}</Text> : null}
+            {error ? <Text style={styles.errorText}><Ico name="alert-outline" /> {error}</Text> : null}
 
             <TouchableOpacity style={styles.forgotRow} onPress={() => navigation.navigate('Password', { mode: 'reset' })}>
               <Text style={styles.forgotText}>Quên mật khẩu?</Text>
@@ -195,8 +197,8 @@ const CitizenLoginScreen = ({ navigation }) => {
               activeOpacity={0.85}
             >
               {loading
-                ? <ActivityIndicator color="#FFF" size="small" />
-                : <Text style={styles.loginButtonText}>ĐĂNG NHẬP</Text>
+                ? <ActivityIndicator color={P.white} size="small" />
+                : <Text style={styles.loginButtonText}>Đăng nhập</Text>
               }
             </TouchableOpacity>
 
@@ -205,7 +207,7 @@ const CitizenLoginScreen = ({ navigation }) => {
           {/* Divider */}
           <View style={styles.dividerRow}>
             <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>HOẶC</Text>
+            <Text style={styles.dividerText}>Hoặc</Text>
             <View style={styles.dividerLine} />
           </View>
 
@@ -215,7 +217,7 @@ const CitizenLoginScreen = ({ navigation }) => {
             onPress={() => navigation.navigate('CitizenRegister')}
           >
             <Text style={styles.registerText}>Chưa có tài khoản? </Text>
-            <Text style={styles.registerLink}>Đăng ký ngay →</Text>
+            <Text style={styles.registerLink}>Đăng ký ngay</Text>
           </TouchableOpacity>
 
         </ScrollView>
@@ -241,37 +243,37 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1, padding: 20, paddingTop: 12, paddingBottom: 80, gap: 20 },
 
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
-  backBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.08, shadowOffset: { width: 0, height: 2 }, shadowRadius: 6, elevation: 3 },
+  backBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', shadowColor: P.black, shadowOpacity: 0.08, shadowOffset: { width: 0, height: 2 }, shadowRadius: 6, elevation: 3 },
   backIcon: { fontSize: 18, color: C.text, fontWeight: '700' },
-  roleChip: { backgroundColor: C.primaryLight, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: '#BBDEFB' },
-  roleChipText: { fontSize: 12, fontWeight: '700', color: C.primary, letterSpacing: 0.5 },
+  roleChip: { backgroundColor: C.primaryLight, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: P.blue200 },
+  roleChipText: { fontSize: 12, fontWeight: '700', color: C.primary },
 
   heroSection: { alignItems: 'center', gap: 10, paddingVertical: 10 },
-  avatarCircle: { width: 80, height: 80, borderRadius: 40, backgroundColor: C.primaryLight, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#BBDEFB' },
-  avatarEmoji: { fontSize: 36 },
+  avatarCircle: { width: 80, height: 80, borderRadius: 40, backgroundColor: C.primaryLight, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: P.blue200 },
+  avatarEmoji: { color: C.primary, fontSize: 36 },
   pageTitle: { fontSize: 26, fontWeight: '900', color: C.text },
   pageSubtitle: { fontSize: 13, color: C.textSub, textAlign: 'center', lineHeight: 19 },
 
-  formCard: { backgroundColor: C.white, borderRadius: 20, padding: 20, gap: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 4 },
+  formCard: { backgroundColor: C.white, borderRadius: 20, padding: 20, gap: 16, shadowColor: P.black, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 4 },
   fieldGroup: { gap: 6 },
-  fieldLabel: { fontSize: 12, fontWeight: '700', color: C.textSub, letterSpacing: 0.5 },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: C.textSub },
   inputWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.bg, borderRadius: 12, borderWidth: 1.5, borderColor: C.border, paddingHorizontal: 14, gap: 8, height: 52 },
   inputWrapFocus: { borderColor: C.borderFocus, backgroundColor: C.white },
-  inputPrefix: { fontSize: 16 },
+  inputPrefix: { color: C.textHint, fontSize: 16 },
   input: { flex: 1, fontSize: 15, color: C.text, height: '100%' },
-  togglePass: { fontSize: 16 },
+  togglePass: { color: C.textSub, fontSize: 16 },
 
   errorText: { fontSize: 12, color: C.error, fontWeight: '600' },
   forgotRow: { alignItems: 'flex-end' },
   forgotText: { fontSize: 13, color: C.primary, fontWeight: '600' },
 
-  loginButton: { backgroundColor: C.primary, borderRadius: 14, height: 54, alignItems: 'center', justifyContent: 'center', shadowColor: C.shadow, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 1, shadowRadius: 12, elevation: 6 },
+  loginButton: { backgroundColor: C.primary, borderRadius: 14, height: 54, alignItems: 'center', justifyContent: 'center', shadowColor: P.black, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6, elevation: 3 },
   loginButtonLoading: { backgroundColor: C.primaryDark },
-  loginButtonText: { color: '#FFF', fontSize: 15, fontWeight: '800', letterSpacing: 1 },
+  loginButtonText: { color: P.white, fontSize: 15, fontWeight: '800' },
 
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   dividerLine: { flex: 1, height: 1, backgroundColor: C.border },
-  dividerText: { fontSize: 11, color: C.textHint, fontWeight: '600' },
+  dividerText: { fontSize: 12, color: C.textHint, fontWeight: '600' },
 
   registerRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
   registerText: { fontSize: 14, color: C.textSub },

@@ -133,7 +133,8 @@ def _zone_effective_radius_m(zone):
 
     radius = max(float(CLUSTER_RADIUS_M), float(getattr(zone, 'radius_meters', 0) or 0))
     z_lat, z_lng = float(zone.location_lat), float(zone.location_lng)
-    for lat, lng in zone.sos_signals.values_list('location_lat', 'location_lng'):
+    for lat, lng in zone.sos_signals.filter(
+            location_lat__isnull=False, location_lng__isnull=False).values_list('location_lat', 'location_lng'):
         dist = haversine_m(z_lat, z_lng, float(lat), float(lng))
         if dist > radius:
             radius = dist
@@ -267,6 +268,12 @@ def serialize(sos, viewer=None, show_fake_warning=None):
     result['mission_status'] = m.status if m else None
     result['assigned_rescuer'] = ({'id': m.rescuer_id, 'name': m.rescuer.full_name,
         'phone': m.rescuer.phone} if m and m.rescuer else None)
+    # Người gửi chỉ thấy vị trí đội khi đội đang trên đường hoặc đang xử lý.
+    if result['assigned_rescuer'] and m.status in ['ON_MY_WAY', 'ACTIVE', 'NEEDS_HELP']:
+        profile = getattr(m.rescuer, 'rescuer_profile', None)
+        if profile and profile.current_lat is not None and profile.current_lng is not None:
+            result['assigned_rescuer'].update(lat=float(profile.current_lat),
+                lng=float(profile.current_lng), location_updated_at=profile.location_updated_at)
     return result
 
 

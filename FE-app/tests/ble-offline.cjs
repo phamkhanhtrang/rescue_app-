@@ -170,9 +170,11 @@ function loadService(name, air, api) {
     './apiClient': { apiClient: api },
     './bleTransport': { getTransport: () => transport, getDeviceId: async () => `device-${name}` },
     './bleProtocol': protocol,
+    '../utils/safeRemove': { safeRemove: sub => sub?.remove() },
   }, {
     setTimeout: (fn, ms) => setTimeout(fn, (ms || 0) / SPEEDUP),
-    setInterval: (fn, ms) => setInterval(fn, Math.max(1, (ms || 0) / SPEEDUP)),
+    // unref: còn tin chưa gửi thì service thử lại mãi, không được giữ tiến trình test.
+    setInterval: (fn, ms) => setInterval(fn, Math.max(1, (ms || 0) / SPEEDUP)).unref(),
     clearTimeout, clearInterval, Promise, Math, Number, JSON, Map, Set, Object, console,
   });
   return { service, transport, sounds, storage };
@@ -205,6 +207,7 @@ test('beacon is found by the radar, ping and messages cross, rescue is synced on
   assert.equal(found.sosId, beacon.sosId);
   assert.equal(found.peopleCount, 3);
   assert.equal(found.hasChildren, true);
+  assert.equal(typeof found.contactPhone, 'string');
   assert.equal(found.distanceSource, 'GPS');
   assert.ok(Math.abs(found.gpsDistanceM - 111.2) < 1.5);
   assert.ok(found.bearing <= 1 || found.bearing >= 359);
@@ -283,10 +286,228 @@ test('beacon is found by the radar, ping and messages cross, rescue is synced on
   }
 });
 
+test('beacon identity is derived from its secret (same vector as backend tests)', () => {
+  const secret = '00112233445566778899AABBCCDDEEFF';
+  const expected = require('node:crypto').createHash('sha256').update(`gp-beacon:${secret}`).digest().readUInt32BE(0);
+  assert.equal(protocol.beaconIdFromSecret(secret), expected);
+  const identity = protocol.generateBeaconIdentity();
+  assert.equal(protocol.beaconIdFromSecret(identity.secret), identity.sosId);
+});
+
+test('ping is acknowledged: siren, cooldown, then muted still alerts the citizen', async () => {
+  const air = createAir();
+  const offline = async () => { const e = new Error('offline'); e.status = 0; throw e; };
+  const citizen = loadService('citizen', air, offline);
+  const rescuer = loadService('rescuer', air, offline);
+  const muted = loadService('muted', air, offline);
+  try {
+    const a = await citizen.service.startCitizenBeacon({ lat: 16, lng: 108 });
+    const b = await muted.service.startCitizenBeacon({ lat: 16, lng: 108 });
+    muted.service.setCitizenPingMuted(true);
+    const acks = [];
+    const chats = [];
+    rescuer.service.subscribeToPingAck(x => acks.push([x.sosId, x.code]));
+    rescuer.service.subscribeToChatMessage(m => chats.push(m));
+    await rescuer.service.startRescuerScanner(() => {});
+    await rescuer.service.sendRemotePing(a.sosId);
+    await wait(120);
+    await rescuer.service.sendRemotePing(a.sosId);
+    await wait(120);
+    await rescuer.service.sendRemotePing(b.sosId);
+    await wait(120);
+    const { SIREN, MUTED, COOLDOWN } = protocol.PING_ACK;
+    assert.deepEqual(acks, [[a.sosId, SIREN], [a.sosId, COOLDOWN], [b.sosId, MUTED]]);
+    assert.equal(chats.length, 0);
+    assert.equal(muted.sounds.played, 0);
+    assert.equal(muted.service.getCitizenBeaconState().ping.muted, true);
+    muted.service.dismissCitizenPing();
+    assert.equal(muted.service.getCitizenBeaconState().ping, null);
+  } finally {
+    await citizen.service.stopCitizenBeacon();
+    await muted.service.stopCitizenBeacon();
+    await rescuer.service.stopRescuerScanner();
+  }
+});
+
+test('bluetooth turned off mid-broadcast is reported and recovers with the same beacon', async () => {
+  const air = createAir();
+  const offline = async () => { const e = new Error('offline'); e.status = 0; throw e; };
+  const { service, transport } = loadService('citizen', air, offline);
+  let status = { ok: true };
+  transport.getStatus = () => status;
+  try {
+    const started = await service.startCitizenBeacon({ lat: 16, lng: 108 });
+    status = { ok: false, reason: 'Bluetooth đang tắt.' };
+    await wait(60);
+    assert.equal(service.getCitizenBeaconState().fault, 'Bluetooth đang tắt.');
+    assert.equal(service.getCitizenBeaconState().isActive, true);
+    let adverts = 0;
+    const advertise = transport.advertise.bind(transport);
+    transport.advertise = (...args) => { if (args[0] === 'sos') adverts += 1; return advertise(...args); };
+    status = { ok: true };
+    await wait(120);
+    const state = service.getCitizenBeaconState();
+    assert.equal(state.fault, null);
+    assert.equal(state.sosId, started.sosId);
+    assert.ok(adverts >= 1);
+  } finally {
+    await service.stopCitizenBeacon();
+  }
+});
+
+test('account phone goes on air only after opt-in, per account, and stops when turned off', async () => {
+  const api = async () => { const e = new Error('offline'); e.status = 0; throw e; };
+  const storage = new Map();
+  const account = { enforced: false, role: 'CITIZEN', userId: '12345678-9abc-def0-1234-56789abcdef0', userPhone: '+84 901 234 567' };
+  const run = async (auth, steps) => {
+    const air = createAir();
+    const { service, storage: own } = loadService('citizen', air, api);
+    storage.forEach((v, k) => { if (k === 'gp_ble_citizen_meta_v1') own.set(k, v); });
+    const heard = [];
+    const ear = air.transportFor('ear');
+    await ear.startScan(({ hex }) => {
+      const p = protocol.decodePacket(hex);
+      if (p.type === protocol.PACKET_TYPE.META) heard.push(p.phone || 'uuid');
+    });
+    service.setBleAuthContext(auth);
+    try {
+      await service.startCitizenBeacon({ lat: 16, lng: 108 });
+      await steps(service, heard);
+    } finally {
+      await service.stopCitizenBeacon();
+      own.forEach((v, k) => storage.set(k, v));
+    }
+  };
+  const phones = heard => heard.filter(x => x !== 'uuid');
+
+  await run(account, async (service, heard) => {
+    await wait(150);
+    assert.ok(heard.includes('uuid'));
+    assert.deepEqual(phones(heard), [], 'mặc định không phát số');
+    assert.equal(JSON.stringify(await service.getCitizenPhoneSharing()), JSON.stringify({ phone: '0901234567', enabled: false }));
+
+    await service.setCitizenPhoneSharing(true);
+    await wait(60);
+    assert.ok(phones(heard).length > 0 && phones(heard).every(x => x === '0901234567'));
+
+    await service.setCitizenPhoneSharing(false);
+    await wait(30); // gói đang phát dở được phát nốt
+    heard.length = 0;
+    await service.updateCitizenConfig({ peopleCount: 2 }); // phát lại toàn bộ thông tin
+    await wait(100);
+    assert.ok(heard.includes('uuid'));
+    assert.deepEqual(phones(heard), []);
+
+    // Bật rồi tắt ngay khi gói còn chờ trong hàng: không được phát ra.
+    const busy = service.sendQuickChatMessage('CITIZEN', 3);
+    await service.setCitizenPhoneSharing(true);
+    await service.setCitizenPhoneSharing(false);
+    await busy;
+    await wait(100);
+    assert.deepEqual(phones(heard), []);
+
+    await service.setCitizenPhoneSharing(true);
+    await service.setCitizenContactPhone('0999999999');
+    assert.equal((await service.getCitizenPhoneSharing()).enabled, true, 'lưu số khách không xoá lựa chọn');
+  });
+
+  // Mở lại app: lựa chọn còn giữ cho đúng tài khoản, người khác đăng nhập thì không.
+  await run(account, async (service, heard) => {
+    await wait(60);
+    assert.ok(phones(heard).includes('0901234567'));
+  });
+  await run({ ...account, userId: '99999999-9abc-def0-1234-56789abcdef0', userPhone: '0907777777' }, async (service, heard) => {
+    await wait(60);
+    assert.equal((await service.getCitizenPhoneSharing()).enabled, false);
+    assert.deepEqual(phones(heard), []);
+  });
+  // Khách tự nhập số: vẫn phát như trước.
+  await run({ enforced: false }, async (service, heard) => {
+    await wait(60);
+    assert.deepEqual([...new Set(heard)], ['0999999999']);
+  });
+});
+
+test('editing keeps the beacon ID; "safe" cancels with the secret, "stop only" keeps the SOS', async () => {
+  const air = createAir();
+  const uploads = [];
+  let supportsCancel = true;
+  const api = async (_endpoint, options) => {
+    const { packets } = JSON.parse(options.body);
+    uploads.push(...packets);
+    return { synced_count: packets.length, rejected: [],
+      synced_items: packets.map((p, index) => ({ index, ...(supportsCancel ? { cancel_ignored: false } : {}) })) };
+  };
+  const { service, storage } = loadService('citizen', air, api);
+  const first = await service.startCitizenBeacon({ peopleCount: 1, lat: 16, lng: 108 });
+  await wait(20);
+  const edited = await service.updateCitizenConfig({ peopleCount: 5, hasInjury: true });
+  await wait(20);
+  assert.equal(edited.sosId, first.sosId);
+  const lastEdit = protocol.decodePacket(uploads.at(-1).hex_packet);
+  assert.deepEqual([lastEdit.sosId, lastEdit.peopleCount, lastEdit.hasInjury], [first.sosId, 5, true]);
+
+  uploads.length = 0;
+  await service.stopCitizenBeacon();
+  await wait(20);
+  assert.equal(uploads.filter(p => p.status === 'CANCELLED').length, 0);
+
+  const second = await service.startCitizenBeacon({ lat: 16, lng: 108 });
+  assert.notEqual(second.sosId, first.sosId);
+  await wait(20);
+  supportsCancel = false; // backend chưa nâng cấp: phải giữ lại lệnh hủy
+  await service.stopCitizenBeacon({ cancelSos: true });
+  await wait(20);
+  assert.equal(await service.getOfflineQueueCount(), 1);
+  supportsCancel = true;
+  await service.syncOfflineQueueToBackend();
+  assert.equal(await service.getOfflineQueueCount(), 0);
+  const cancel = uploads.at(-1);
+  assert.equal(cancel.status, 'CANCELLED');
+  assert.equal(protocol.beaconIdFromSecret(cancel.owner_secret), second.sosId);
+  assert.ok(uploads.filter(p => p.status !== 'CANCELLED').every(p => !p.owner_secret));
+  assert.equal(JSON.parse(storage.get('gp_ble_my_beacon_v2')).isActive, false);
+});
+
+test('radar zooms in as the target gets closer without flapping; old messages show their date', () => {
+  const { autoRange, stepRange } = loadModule('src/utils/radarRange.js');
+  let range = null;
+  const seen = [180, 90, 40, 15, 6].map(d => (range = autoRange(d, range)));
+  assert.deepEqual(seen, [300, 150, 75, 30, 10]);
+  assert.equal(autoRange(8.6, 10), 20);
+  assert.equal(autoRange(8.4, 20), 20);
+  assert.equal(autoRange(null, 30), 30);
+  assert.equal(stepRange(50, -1), 30);
+  assert.equal(stepRange(10, -1), 10);
+  const { formatChatTime } = loadModule('src/utils/chatTime.js');
+  const now = new Date(2026, 11, 29, 9, 0).getTime();
+  assert.equal(formatChatTime({ ts: new Date(2026, 11, 29, 8, 5).getTime() }, now), '08:05');
+  assert.equal(formatChatTime({ ts: new Date(2026, 11, 28, 14, 30).getTime() }, now), 'Hôm qua 14:30');
+  assert.equal(formatChatTime({ ts: new Date(2026, 11, 2, 14, 30).getTime() }, now), '02/12 14:30');
+  assert.equal(formatChatTime({ sentAt: '14:30' }, now), 'Tin cũ, 14:30');
+});
+
+test('distance is rounded and the trend ignores noise and source changes', () => {
+  const { formatDistance, addDistanceSample, distanceTrend, beaconName } = loadModule('src/utils/beaconDisplay.js');
+  assert.equal(formatDistance(12.3), '12 m');
+  assert.equal(formatDistance(0.5), '1 m');
+  assert.equal(formatDistance(1540), '1,5 km');
+  assert.equal(formatDistance(null), null);
+  assert.equal(beaconName(2760201478), 'Phao #1478');
+  const run = (values, source = 'RSSI') => values.reduce(
+    (h, d, i) => addDistanceSample(h, { distanceM: d, distanceSource: source }, i * 1000), []);
+  assert.equal(distanceTrend(run([20, 19, 17, 15, 13, 11, 10])), 'closer');
+  assert.equal(distanceTrend(run([10, 11, 13, 15, 17, 19, 20])), 'farther');
+  assert.equal(distanceTrend(run([10, 10.5, 9.8, 10.2, 10, 10.4, 9.9])), null);
+  assert.equal(distanceTrend(run([20, 10])), null);
+  const switched = addDistanceSample(run([20, 19, 17, 15, 13, 11]), { distanceM: 60, distanceSource: 'GPS' }, 6000);
+  assert.equal(switched.length, 1);
+});
+
 test('citizen cannot send messages without an active beacon; transport errors surface', async () => {
   const air = createAir();
   const lonely = loadService('lonely', air, async () => ({}));
-  await assert.rejects(() => lonely.service.sendQuickChatMessage('CITIZEN', 1), /kích hoạt phao/);
+  await assert.rejects(() => lonely.service.sendQuickChatMessage('CITIZEN', 1), /bật phao/);
 
   lonely.transport.prepare = async () => ({ ok: false, reason: 'Bluetooth đang tắt.' });
   await assert.rejects(() => lonely.service.startCitizenBeacon({ lat: 16, lng: 108 }), /Bluetooth đang tắt/);
@@ -413,16 +634,231 @@ test('chat history filters by sosId, single-advertiser fallback pauses sos, and 
     assert.equal(sync2.syncedCount, 1);
     assert.equal(uploads.length, uploadsAfterSync1 + 1);
 
-    // Khi cứu hộ đánh dấu đã cứu, máy dân nhận gói RESOLVED và tự động tắt phao.
+    // Khi cứu hộ đánh dấu đã cứu, máy dân hỏi lại chứ không tự tắt phao.
     const resolvedEvents = [];
     citizen.service.subscribeToResolved((ev) => resolvedEvents.push(ev));
     await rescuer.service.markVictimResolvedOffline({ sosId: beacon.sosId, hex: beacon.packetHex });
     await wait(40);
     assert.equal(resolvedEvents.length, 1);
     assert.equal(resolvedEvents[0].targetId, beacon.sosId);
+    assert.equal(citizen.service.getCitizenBeaconState().isActive, true);
+    await citizen.service.answerRescueClaim(true);
     assert.equal(citizen.service.getCitizenBeaconState().isActive, false);
   } finally {
     await citizen.service.stopCitizenBeacon();
     await rescuer.service.stopRescuerScanner();
+  }
+});
+
+test('forged "rescued" packets never turn a beacon off; "not yet" goes back on air under a new ID', async () => {
+  const air = createAir();
+  const uploads = [];
+  const api = async (_endpoint, options) => {
+    const { packets } = JSON.parse(options.body);
+    uploads.push(...packets);
+    return { synced_count: packets.length, rejected: [], synced_items: packets.map((p, index) => ({ index, cancel_ignored: false })) };
+  };
+  const { service, transport } = loadService('citizen', air, api);
+  const background = [];
+  transport.startBackground = async () => { background.push('start'); return true; };
+  transport.stopBackground = async () => { background.push('stop'); };
+  const attacker = air.transportFor('attacker');
+  const claim = targetId => attacker.advertise('tx', protocol.encodeResolvedPacket({ targetId }).hexString);
+  const changes = [];
+  try {
+    const first = await service.startCitizenBeacon({ peopleCount: 4, lat: 16, lng: 108 });
+    await wait(10);
+    assert.equal(service.getCitizenBeaconState().background, true);
+    service.subscribeToBeaconChange(s => changes.push(s.isActive));
+
+    await claim(protocol.BROADCAST_ID);
+    assert.equal(service.getCitizenBeaconState().rescueClaim, null, 'gói gửi tới tất cả bị bỏ qua');
+
+    await claim(first.sosId);
+    assert.equal(service.getCitizenBeaconState().isActive, true);
+    assert.equal(service.getCitizenBeaconState().rescueClaim.targetId, first.sosId);
+
+    await service.answerRescueClaim(false);
+    await wait(30);
+    const second = service.getCitizenBeaconState();
+    assert.equal(second.isActive, true);
+    assert.notEqual(second.sosId, first.sosId);
+    assert.equal(second.config.peopleCount, 4);
+    assert.ok(changes.every(Boolean), 'không được báo là phao đã tắt');
+    assert.ok(!background.includes('stop'));
+    const cancelled = uploads.filter(p => p.status === 'CANCELLED').map(p => protocol.beaconIdFromSecret(p.owner_secret));
+    assert.deepEqual(cancelled, [first.sosId], 'SOS cũ được hủy để không bị trùng');
+
+    await claim(second.sosId);
+    assert.equal(service.getCitizenBeaconState().rescueClaim, null, 'vừa trả lời "chưa" thì không hỏi dồn');
+  } finally {
+    await service.stopCitizenBeacon();
+  }
+  assert.equal(background.at(-1), 'stop');
+});
+
+test('a beacon without GPS is relayed with the listener position and packet age', async () => {
+  const air = createAir();
+  const uploads = [];
+  const api = async (_endpoint, options) => {
+    const { packets } = JSON.parse(options.body);
+    uploads.push(...packets);
+    return { synced_count: packets.length, rejected: [], synced_items: packets.map((p, index) => ({ index })) };
+  };
+  const offline = async () => { const e = new Error('offline'); e.status = 0; throw e; };
+  const citizen = loadService('citizen', air, offline);
+  const rescuer = loadService('rescuer', air, api);
+  try {
+    await citizen.service.startCitizenBeacon({ lat: 0, lng: 0 });
+    await rescuer.service.startRescuerScanner(() => {});
+    await wait(20);
+    await rescuer.service.syncOfflineQueueToBackend();
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].heard_lat, undefined);
+    assert.ok(uploads[0].age_seconds >= 0 && uploads[0].age_seconds < 5);
+
+    // Máy nghe được vừa có GPS: gửi bổ sung vị trí ước chừng, đúng một lần.
+    rescuer.service.setRescuerPosition({ lat: 16.05, lng: 108.2 });
+    citizen.transport.deliver();
+    await rescuer.service.syncOfflineQueueToBackend();
+    assert.deepEqual([uploads.at(-1).heard_lat, uploads.at(-1).heard_lng], [16.05, 108.2]);
+    citizen.transport.deliver();
+    assert.equal(await rescuer.service.getOfflineQueueCount(), 0);
+  } finally {
+    await citizen.service.stopCitizenBeacon();
+    await rescuer.service.stopRescuerScanner();
+  }
+});
+
+test('background task keeps running while the beacon is on and restores it after a restart', async () => {
+  const load = initial => {
+    let listener;
+    const calls = [];
+    const module = loadModule('src/services/beaconBackground.js', {
+      'react-native': { Platform: { OS: 'android' }, AppRegistry: { registerHeadlessTask: name => calls.push(name) } },
+      './bleTransport': { getTransport: () => ({ stopBackground: async () => calls.push('stop') }) },
+      './bleGridService': {
+        restoreCitizenBeacon: async () => ({ isActive: initial }),
+        subscribeToBeaconChange: fn => { listener = fn; return () => {}; },
+      },
+    }, { Promise });
+    return { module, calls, change: s => listener(s) };
+  };
+  const on = load(true);
+  on.module.registerBeaconBackground();
+  const kotlin = fs.readFileSync(path.join(__dirname, '../modules/gp-ble/android/src/main/java/expo/modules/gpble/BeaconService.kt'), 'utf8');
+  assert.ok(kotlin.includes(`TASK_NAME = "${on.calls[0]}"`));
+  let done = false;
+  const task = on.module.runBeaconBackground().then(() => { done = true; });
+  await wait(10);
+  on.change({ isActive: true });
+  await wait(10);
+  assert.equal(done, false);
+  on.change({ isActive: false });
+  await task;
+
+  const off = load(false);
+  await off.module.runBeaconBackground();
+  assert.deepEqual(off.calls, ['stop']);
+});
+
+test('unsent SOS keeps retrying after the radar is closed, then stops', async () => {
+  const air = createAir();
+  let attempts = 0;
+  let online = false;
+  const api = async (_endpoint, options) => {
+    attempts += 1;
+    if (!online) { const e = new Error('timeout'); e.status = 0; throw e; }
+    const { packets } = JSON.parse(options.body);
+    return { synced_count: packets.length, rejected: [], synced_items: packets.map((p, index) => ({ index })) };
+  };
+  const rescuer = loadService('rescuer', air, api);
+  const beacon = air.transportFor('beacon');
+  await beacon.advertise('sos', protocol.encodeSOSPacket({ sosId: 4242, lat: 16, lng: 108 }).hexString);
+  await rescuer.service.startRescuerScanner(() => {});
+  await wait(20);
+  await rescuer.service.stopRescuerScanner();
+  const before = attempts;
+  await wait(700); // 60 giây = 300 ms trong test
+  assert.ok(attempts > before, 'phải thử lại dù radar đã tắt');
+  assert.equal(await rescuer.service.getOfflineQueueCount(), 1);
+  online = true;
+  await wait(400);
+  assert.equal(await rescuer.service.getOfflineQueueCount(), 0);
+  const settled = attempts;
+  await wait(700);
+  assert.equal(attempts, settled, 'gửi xong thì ngừng thử');
+});
+
+test('entries older than 48h are dropped only once sent; "rescued" waits for a rescuer login', async () => {
+  const old = Date.now() - 72 * 3600 * 1000;
+  const entry = (sosId, status, syncedStatus) => ({ sosId, status, syncedStatus, heardAt: old, packetAt: old,
+    hex_packet: protocol.encodeSOSPacket({ sosId, lat: 16, lng: 108 }).hexString });
+  const uploads = [];
+  const api = async (_endpoint, options) => {
+    const { packets } = JSON.parse(options.body);
+    uploads.push(...packets);
+    return { synced_count: packets.length, rejected: [], synced_items: packets.map((p, index) => ({ index })) };
+  };
+  const { service, storage } = loadService('late', createAir(), api);
+  storage.set('gp_ble_relay_queue_v2', JSON.stringify({
+    1: entry(1, 'PENDING', null), 2: entry(2, 'RESOLVED', 'PENDING'), 3: entry(3, 'PENDING', 'PENDING') }));
+  const ids = () => uploads.map(p => protocol.decodePacket(p.hex_packet).sosId);
+
+  service.setBleAuthContext({ role: null });
+  await service.syncOfflineQueueToBackend();
+  assert.deepEqual(ids(), [1]);
+  assert.ok(Math.abs(uploads[0].age_seconds - 72 * 3600) < 5);
+  assert.equal(await service.getOfflineQueueCount(), 1);
+  assert.equal(JSON.parse(storage.get('gp_ble_relay_queue_v2'))[3], undefined, 'tin cũ đã gửi thì được dọn');
+
+  service.setBleAuthContext({ role: 'RESCUER', accountStatus: 'ACTIVE', rescuerStatus: 'ACTIVE' });
+  await service.syncOfflineQueueToBackend();
+  assert.deepEqual(ids(), [1, 2]);
+  assert.equal(await service.getOfflineQueueCount(), 0);
+});
+
+test('background notifications follow the real beacon state and rescuer contact', async () => {
+  const air = createAir();
+  const offline = async () => { const e = new Error('offline'); e.status = 0; throw e; };
+  const { service, transport } = loadService('citizen', air, offline);
+  const faults = [];
+  const alerts = [];
+  const cleared = [];
+  let status = { ok: true };
+  transport.getStatus = () => status;
+  transport.startBackground = async () => true;
+  transport.stopBackground = async () => {};
+  transport.setBackgroundFault = async reason => { faults.push(reason); };
+  transport.showAlert = async (tag, title, text) => { alerts.push([tag, text]); };
+  transport.clearAlert = async tag => { cleared.push(tag); };
+  const team = air.transportFor('team');
+  const send = packet => team.advertise('tx', packet.hexString);
+  try {
+    const { sosId } = await service.startCitizenBeacon({ lat: 16, lng: 108 });
+    await wait(10);
+    assert.equal(faults.at(-1), null);
+
+    status = { ok: false, reason: 'Bluetooth đang tắt.' };
+    await wait(60);
+    assert.equal(faults.at(-1), 'Bluetooth đang tắt.');
+    assert.deepEqual(alerts.map(a => a[0]), ['fault'], 'chỉ báo một lần');
+    status = { ok: true };
+    await wait(120);
+    assert.equal(faults.at(-1), null);
+    assert.ok(cleared.includes('fault'));
+
+    alerts.length = 0;
+    await send(protocol.encodePingPacket({ targetId: sosId }));
+    await send(protocol.encodeMessagePacket({ targetId: sosId, code: 101, senderRole: protocol.SENDER_ROLE.RESCUER }));
+    await send(protocol.encodeResolvedPacket({ targetId: sosId }));
+    await wait(20);
+    assert.deepEqual(alerts.map(a => a[0]).sort(), ['claim', 'message', 'ping']);
+    assert.equal(alerts.find(a => a[0] === 'message')[1], 'Ca-nô đã tới đầu ngõ');
+    alerts.length = 0;
+    await service.sendQuickChatMessage('CITIZEN', 3);
+    assert.deepEqual(alerts, [], 'tin của chính mình không báo');
+  } finally {
+    await service.stopCitizenBeacon();
   }
 });

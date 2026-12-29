@@ -20,6 +20,8 @@ import { RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT } from '../../../
 import API from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const VEHICLES = ['Xe tải', 'Thuyền', 'Cano', 'Khác'];
 const TYPES = [
@@ -213,16 +215,15 @@ const ResourceDeclareScreen = ({ navigation }) => {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <RescuerHeader showBack onBack={() => navigation.goBack()} />
+      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Khai báo nguồn lực" />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.pageTitle}>Khai báo nguồn lực</Text>
         <Text style={styles.pageDesc}>
           Chỉ khai báo nguồn lực có thể triển khai ngay. Thông tin sẽ được trung tâm dùng khi điều phối nhiệm vụ.
         </Text>
         {resourceState?.reserved && (
           <View style={styles.integrityCard}>
-            <Text style={styles.integrityTitle}>ĐỘI ĐANG TRONG NHIỆM VỤ</Text>
+            <Text style={styles.integrityTitle}>Đội đang trong nhiệm vụ</Text>
             <Text style={styles.integrityDesc}>
               Bạn vẫn có thể cập nhật hàng hóa / vật tư tiếp tế và thêm vật tư khác, nhưng không thể xóa bớt chuyên môn hoặc đổi phương tiện/nhân sự.
             </Text>
@@ -235,7 +236,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
         )}
 
         {/* ── 01. Phương tiện ──────────────────────────────────────────────── */}
-        <SectionLabel index="01" label="PHƯƠNG TIỆN VẬN CHUYỂN" />
+        <SectionLabel index="01" label="Phương tiện vận chuyển" />
         <View style={styles.chipRow}>
           {VEHICLES.map(v => (
             <TouchableOpacity
@@ -273,7 +274,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
         </View>
 
         {/* ── 02. Chuyên môn ─────────────────────────────────────────── */}
-        <SectionLabel index="02" label="CHUYÊN MÔN CỦA ĐỘI" />
+        <SectionLabel index="02" label="Chuyên môn của đội" />
         <View style={styles.typeList}>
           {TYPES.map(t => {
             const sel = selectedTypes.includes(t.code);
@@ -297,10 +298,10 @@ const ResourceDeclareScreen = ({ navigation }) => {
         </View>
 
         {/* ── 03. Thành viên ─────────────────────────────────────────────────── */}
-        <SectionLabel index="03" label="SỐ LƯỢNG THÀNH VIÊN TRONG NHÓM" />
+        <SectionLabel index="03" label="Số lượng thành viên trong nhóm" />
         <View style={styles.staffCard}>
           <View style={styles.staffInfo}>
-            <MaterialCommunityIcons name="account-group-outline" size={24} color="#666" />
+            <MaterialCommunityIcons name="account-group-outline" size={24} color={P.slate500} />
             <View>
               <Text style={styles.staffLabel}>Nhân sự đi cùng</Text>
               <Text style={styles.staffSubLabel}>Bao gồm cả đội trưởng</Text>
@@ -326,7 +327,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
         </View>
 
         {/* ── 04. Hàng hóa ─────────────────────────────────────────────────── */}
-        <SectionLabel index="04" label="HÀNG HÓA VÀ TIẾP TẾ" />
+        <SectionLabel index="04" label="Hàng hóa và tiếp tế" />
         <View style={styles.typeList}>
           {visiblePresetSupplies.length === 0 ? (
             <View style={styles.emptySupplyHint}>
@@ -382,7 +383,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
                       onPress={() => setSupplySelected(item, false)}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                      <Text style={styles.customChipRemove}>✕</Text>
+                      <Text style={styles.customChipRemove}><Ico name="close" size={12} /></Text>
                     </TouchableOpacity>
                   </View>
                 ))}
@@ -417,7 +418,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
               </MapView>
             ) : (
               <View style={styles.mapLoading}>
-                <ActivityIndicator color={RCOLORS.primary} />
+                <ActivityIndicator color={RCOLORS.action} />
                 <Text style={styles.mapLoadingText}>Đang xác định vị trí...</Text>
               </View>
             )}
@@ -431,7 +432,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
           </View>
           <View style={styles.mapLiveRow}>
             <View style={styles.mapLiveDot} />
-            <Text style={styles.mapLiveText}>VỊ TRÍ THỰC TẾ (GPS)</Text>
+            <Text style={styles.mapLiveText}>Vị trí thực tế (GPS)</Text>
           </View>
         </View>
 
@@ -444,7 +445,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
           {loading ? (
             <ActivityIndicator color={RCOLORS.textWhite} />
           ) : (
-            <Text style={styles.submitText}>Xác nhận nguồn lực  →</Text>
+            <Text style={styles.submitText}>Xác nhận nguồn lực</Text>
           )}
         </TouchableOpacity>
       </ScrollView>
@@ -500,7 +501,6 @@ const SectionLabel = ({ index, label }) => (
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: RCOLORS.bgApp },
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: RLAYOUT.screenPadding, paddingBottom: 40, gap: RSPACING.md },
-  pageTitle: { fontSize: RFONTS.xl, fontWeight: RFONTS.black, color: RCOLORS.textPrimary },
   pageDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 18 },
 
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: RSPACING.sm },
@@ -511,61 +511,61 @@ const styles = StyleSheet.create({
 
   typeList: { gap: RSPACING.sm },
   typeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 1.5, borderColor: RCOLORS.border },
-  typeRowActive: { borderColor: RCOLORS.primary, backgroundColor: RCOLORS.primaryLight },
+  typeRowActive: { borderColor: RCOLORS.action, backgroundColor: P.blue50 },
   typeText: { fontSize: RFONTS.base, fontWeight: RFONTS.medium, color: RCOLORS.textPrimary },
-  typeTextActive: { color: RCOLORS.primary, fontWeight: RFONTS.bold },
-  typeCheck: { fontSize: 16, color: RCOLORS.primary },
+  typeTextActive: { color: RCOLORS.action, fontWeight: RFONTS.bold },
+  typeCheck: { fontSize: 16, color: RCOLORS.action },
   yesNoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingHorizontal: RSPACING.base, paddingVertical: 12, borderWidth: 1.5, borderColor: RCOLORS.border, gap: RSPACING.sm },
   yesNoLabel: { flex: 1, fontSize: RFONTS.base, fontWeight: RFONTS.semiBold, color: RCOLORS.textPrimary },
-  yesNoGroup: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: RRADIUS.sm, padding: 3, gap: 4 },
+  yesNoGroup: { flexDirection: 'row', backgroundColor: P.slate100, borderRadius: RRADIUS.sm, padding: 3, gap: 4 },
   yesNoBtn: { minWidth: 58, paddingHorizontal: 12, paddingVertical: 7, borderRadius: RRADIUS.sm - 2, alignItems: 'center', justifyContent: 'center' },
   yesNoBtnYesActive: { backgroundColor: RCOLORS.statusGreen },
-  yesNoBtnNoActive: { backgroundColor: '#E2E8F0' },
+  yesNoBtnNoActive: { backgroundColor: P.slate200 },
   yesNoBtnText: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.textSecondary },
   yesNoBtnTextActive: { color: RCOLORS.textWhite },
   yesNoBtnNoTextActive: { color: RCOLORS.textPrimary },
   yesNoBtnDisabled: { opacity: 0.45 },
-  emptySupplyHint: { backgroundColor: '#F8FAFC', borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 1, borderColor: RCOLORS.border },
+  emptySupplyHint: { backgroundColor: P.slate50, borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 1, borderColor: RCOLORS.border },
   emptySupplyHintText: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 19 },
   customSupplyBox: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 1.5, borderColor: RCOLORS.border, gap: RSPACING.sm },
   customSupplyTitle: { fontSize: RFONTS.sm, fontWeight: RFONTS.bold, color: RCOLORS.textPrimary },
   customSupplyInputRow: { flexDirection: 'row', gap: RSPACING.sm, alignItems: 'center' },
-  customSupplyInput: { flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: RCOLORS.border, borderRadius: RRADIUS.sm, paddingHorizontal: 12, paddingVertical: 9, fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
+  customSupplyInput: { flex: 1, backgroundColor: P.slate50, borderWidth: 1, borderColor: RCOLORS.border, borderRadius: RRADIUS.sm, paddingHorizontal: 12, paddingVertical: 9, fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
   customAddBtn: { backgroundColor: RCOLORS.bgBlue, borderRadius: RRADIUS.sm, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
   customAddBtnDisabled: { backgroundColor: RCOLORS.textHint },
   customAddBtnText: { color: RCOLORS.textWhite, fontSize: RFONTS.xs, fontWeight: RFONTS.bold },
   customChipList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 2 },
-  customChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  customChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: P.blue50, borderWidth: 1, borderColor: P.blue200, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   customChipText: { fontSize: RFONTS.xs, fontWeight: RFONTS.semiBold, color: RCOLORS.bgBlue },
-  customChipRemove: { fontSize: 12, fontWeight: RFONTS.bold, color: '#DC2626' },
+  customChipRemove: { fontSize: 12, fontWeight: RFONTS.bold, color: P.red600 },
 
   supplyList: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, overflow: 'hidden', ...RSHADOWS.card },
   supplyRow: { flexDirection: 'row', alignItems: 'center', padding: RSPACING.base, borderBottomWidth: 1, borderBottomColor: RCOLORS.border, gap: RSPACING.sm },
   supplyLabel: { flex: 1, fontSize: RFONTS.base, fontWeight: RFONTS.medium, color: RCOLORS.textPrimary },
   counter: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  counterBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC' },
-  counterBtnPlus: { backgroundColor: RCOLORS.primary, borderColor: RCOLORS.primary },
+  counterBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: P.slate300, alignItems: 'center', justifyContent: 'center', backgroundColor: P.slate50 },
+  counterBtnPlus: { backgroundColor: RCOLORS.action, borderColor: RCOLORS.action },
   counterBtnText: { fontSize: 20, fontWeight: '800', color: RCOLORS.textPrimary },
   counterValue: { fontSize: 16, fontWeight: '800', color: RCOLORS.textPrimary, minWidth: 32, textAlign: 'center' },
 
   mapPreview: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, overflow: 'hidden', ...RSHADOWS.card },
-  mapContainer: { height: 160, position: 'relative', backgroundColor: '#F3F4F6' },
+  mapContainer: { height: 160, position: 'relative', backgroundColor: P.slate100 },
   map: { ...StyleSheet.absoluteFillObject },
   mapLoading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   mapLoadingText: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, fontWeight: RFONTS.medium },
   mapOverlay: { position: 'absolute', bottom: RSPACING.sm, left: RSPACING.sm, right: RSPACING.sm },
-  mapZoneLabel: { color: RCOLORS.textWhite, fontSize: 10, fontWeight: RFONTS.bold, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: RRADIUS.sm, alignSelf: 'flex-start' },
+  mapZoneLabel: { color: RCOLORS.textWhite, fontSize: 12, fontWeight: RFONTS.bold, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: RRADIUS.sm, alignSelf: 'flex-start' },
   mapLiveRow: { flexDirection: 'row', alignItems: 'center', padding: RSPACING.sm, gap: 6 },
   mapLiveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: RCOLORS.statusGreen },
-  mapLiveText: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.statusGreen, letterSpacing: 1 },
+  mapLiveText: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.statusGreen },
 
-  integrityCard: { backgroundColor: '#F0F4FF', borderRadius: RRADIUS.md, padding: RSPACING.base, gap: RSPACING.sm, borderWidth: 1, borderColor: '#DBEAFE' },
-  warningCard: { backgroundColor: '#FFF3E0', borderRadius: RRADIUS.md, padding: RSPACING.md, borderWidth: 1, borderColor: '#FFE0B2' },
-  warningText: { color: '#A45100', fontSize: RFONTS.sm, lineHeight: 18 },
-  integrityTitle: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.bgBlue, letterSpacing: 1 },
+  integrityCard: { backgroundColor: P.slate100, borderRadius: RRADIUS.md, padding: RSPACING.base, gap: RSPACING.sm, borderWidth: 1, borderColor: P.blue200 },
+  warningCard: { backgroundColor: P.amber50, borderRadius: RRADIUS.md, padding: RSPACING.md, borderWidth: 1, borderColor: P.amber200 },
+  warningText: { color: P.amber700, fontSize: RFONTS.sm, lineHeight: 18 },
+  integrityTitle: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.bgBlue },
   integrityDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 18 },
 
-  submitButton: { backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, paddingVertical: RSPACING.base + 2, alignItems: 'center', ...RSHADOWS.redGlow },
+  submitButton: { backgroundColor: RCOLORS.action, borderRadius: RRADIUS.md, paddingVertical: RSPACING.base + 2, alignItems: 'center', ...RSHADOWS.card },
   submitButtonDisabled: { backgroundColor: RCOLORS.textHint, shadowOpacity: 0 },
   submitText: { color: RCOLORS.textWhite, fontSize: RFONTS.lg, fontWeight: RFONTS.bold },
 
@@ -582,13 +582,13 @@ const styles = StyleSheet.create({
   },
   staffInfo: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   staffLabel: { fontSize: RFONTS.base, fontWeight: RFONTS.bold, color: RCOLORS.textPrimary },
-  staffSubLabel: { fontSize: 10, color: RCOLORS.textHint, fontWeight: RFONTS.medium },
+  staffSubLabel: { fontSize: 12, color: RCOLORS.textHint, fontWeight: RFONTS.medium },
 });
 
 const slStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  index: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.primary },
-  label: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.textSecondary, letterSpacing: 1 },
+  index: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.action },
+  label: { fontSize: RFONTS.xs, fontWeight: RFONTS.bold, color: RCOLORS.textSecondary },
 });
 
 export default ResourceDeclareScreen;

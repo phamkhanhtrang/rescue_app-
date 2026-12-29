@@ -19,15 +19,8 @@ import API from '../../../services/api';
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
 import CustomModal from '../../../components/common/CustomModal';
 import { RCOLORS, RSPACING, RRADIUS } from '../../../constants/rescuer/theme';
-
-const PROVINCES = [
-  'An Giang', 'Bắc Ninh', 'Cà Mau', 'Cần Thơ', 'Cao Bằng', 'Đà Nẵng', 'Đắk Lắk',
-  'Điện Biên', 'Đồng Nai', 'Đồng Tháp', 'Gia Lai', 'Hà Nội', 'Hà Tĩnh', 'Hải Phòng',
-  'Huế', 'Hưng Yên', 'Khánh Hòa', 'Lai Châu', 'Lâm Đồng', 'Lạng Sơn', 'Lào Cai',
-  'Nghệ An', 'Ninh Bình', 'Phú Thọ', 'Quảng Ngãi', 'Quảng Ninh', 'Quảng Trị',
-  'Sơn La', 'Tây Ninh', 'Thái Nguyên', 'Thanh Hóa', 'TP. Hồ Chí Minh', 'Tuyên Quang',
-  'Vĩnh Long',
-];
+import { P } from '../../../constants/palette';
+import { PROVINCES } from '../../../constants/provinces';
 
 const RescuerProfileEdit = ({ navigation }) => {
   const { userInfo, updateUserInfo } = useAuth();
@@ -147,7 +140,7 @@ const RescuerProfileEdit = ({ navigation }) => {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <RescuerHeader showBack onBack={() => navigation.goBack()} title="CHỈNH SỬA HỒ SƠ" />
+      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Chỉnh sửa hồ sơ" />
 
       <ScrollView
         contentContainerStyle={[styles.content, readableContent]}
@@ -156,28 +149,28 @@ const RescuerProfileEdit = ({ navigation }) => {
         showsVerticalScrollIndicator={false}
       >
         {!profileReady && (
-          <Text style={{ color: RCOLORS.primary, padding: 8, fontSize: 13, fontWeight: '600' }}>
+          <Text style={{ color: RCOLORS.action, padding: 8, fontSize: 13, fontWeight: '600' }}>
             {profileError || 'Đang tải thông tin hồ sơ...'}
           </Text>
         )}
         {!!profileError && (
           <TouchableOpacity onPress={() => setRetry(v => v + 1)}>
-            <Text style={{ color: '#1D4ED8', padding: 8, fontWeight: '700' }}>Thử tải lại hồ sơ</Text>
+            <Text style={{ color: P.blue700, padding: 8, fontWeight: '700' }}>Thử tải lại hồ sơ</Text>
           </TouchableOpacity>
         )}
 
         <View style={styles.formCard}>
-          <Text style={styles.sectionTitle}>THÔNG TIN CƠ BẢN</Text>
+          <Text style={styles.sectionTitle}>Thông tin cơ bản</Text>
 
           <InputGroup
-            label="HỌ VÀ TÊN"
+            label="Họ và tên"
             value={fullName}
             onChangeText={setFullName}
             placeholder="Nhập họ tên đầy đủ"
           />
 
           <InputGroup
-            label="SỐ CCCD"
+            label="Số CCCD"
             value={idNumber}
             onChangeText={setIdNumber}
             placeholder="Nhập số CCCD"
@@ -187,21 +180,21 @@ const RescuerProfileEdit = ({ navigation }) => {
           />
 
           <InputGroup
-            label="TỔ CHỨC / ĐƠN VỊ"
+            label="Tổ chức / đơn vị"
             value={unitName}
             onChangeText={setUnitName}
             placeholder="Ví dụ: Đội cứu hộ Đà Nẵng"
           />
 
           {/* <InputGroup
-            label="CẤP BẬC"
+            label="Cấp bậc"
             value={rank}
             onChangeText={setRank}
             placeholder="Ví dụ: Đội trưởng, Thành viên..."
           /> */}
 
           <InputGroup
-            label="SỐ ĐIỆN THOẠI"
+            label="Số điện thoại"
             value={phone}
             onChangeText={setPhone}
             placeholder="Nhập số điện thoại"
@@ -209,7 +202,7 @@ const RescuerProfileEdit = ({ navigation }) => {
           />
 
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>ĐỊA CHỈ</Text>
+            <Text style={styles.fieldLabel}>Địa chỉ</Text>
             <TouchableOpacity
               style={[styles.input, styles.provinceTrigger]}
               accessibilityRole="button"
@@ -224,12 +217,12 @@ const RescuerProfileEdit = ({ navigation }) => {
               <Text style={[styles.provinceValue, !selectedProvince && !address && styles.provincePlaceholder]} numberOfLines={1}>
                 {selectedProvince || address || 'Chọn tỉnh/thành phố'}
               </Text>
-              <MaterialCommunityIcons name="chevron-down" size={20} color="#475569" />
+              <MaterialCommunityIcons name="chevron-down" size={20} color={P.slate600} />
             </TouchableOpacity>
           </View>
 
           {/* <InputGroup
-            label="SỐ HIỆU ĐỘI (TỰ KHAI)"
+            label="Số hiệu đội (tự khai)"
             value={teamCode}
             onChangeText={setTeamCode}
             placeholder="Mã đội hoặc số hiệu cano/xuồng"
@@ -243,9 +236,9 @@ const RescuerProfileEdit = ({ navigation }) => {
           activeOpacity={0.85}
         >
           {loading ? (
-            <ActivityIndicator color="#FFF" />
+            <ActivityIndicator color={P.white} />
           ) : (
-            <Text style={styles.saveButtonText}>LƯU THAY ĐỔI</Text>
+            <Text style={styles.saveButtonText}>Lưu thay đổi</Text>
           )}
         </TouchableOpacity>
       </ScrollView>
@@ -266,7 +259,7 @@ const RescuerProfileEdit = ({ navigation }) => {
                 hitSlop={8}
                 onPress={() => setShowProvinceMenu(false)}
               >
-                <MaterialCommunityIcons name="close" size={24} color="#475569" />
+                <MaterialCommunityIcons name="close" size={24} color={P.slate600} />
               </TouchableOpacity>
             </View>
             <ScrollView style={styles.provinceList}>
@@ -284,7 +277,7 @@ const RescuerProfileEdit = ({ navigation }) => {
                     }}
                   >
                     <Text style={styles.provinceValue}>{province}</Text>
-                    {selected && <MaterialCommunityIcons name="check" size={20} color={RCOLORS.primary} />}
+                    {selected && <MaterialCommunityIcons name="check" size={20} color={RCOLORS.action} />}
                   </TouchableOpacity>
                 );
               })}
@@ -313,7 +306,7 @@ const InputGroup = ({ label, value, onChangeText, placeholder, keyboardType, mul
       value={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
-      placeholderTextColor="#94A3B8"
+      placeholderTextColor={P.slate400}
       keyboardType={keyboardType}
       multiline={multiline}
       editable={editable}
@@ -323,18 +316,18 @@ const InputGroup = ({ label, value, onChangeText, placeholder, keyboardType, mul
 );
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F8FAFC' },
+  safe: { flex: 1, backgroundColor: P.slate50 },
   content: { padding: RSPACING.base, paddingBottom: 40, gap: RSPACING.lg },
 
   formCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: P.white,
     borderRadius: RRADIUS.md,
     padding: RSPACING.base,
     gap: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     elevation: 2,
-    shadowColor: '#000',
+    shadowColor: P.black,
     shadowOpacity: 0.04,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
@@ -342,89 +335,86 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 12,
     fontWeight: '900',
-    color: RCOLORS.primary,
-    letterSpacing: 1,
+    color: RCOLORS.action,
     marginBottom: 4,
   },
 
   fieldGroup: { gap: 6 },
   fieldLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#475569',
-    letterSpacing: 0.5,
+    color: P.slate600,
   },
   input: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderRadius: RRADIUS.sm,
     height: 48,
     paddingHorizontal: 14,
-    color: '#0F172A',
+    color: P.slate900,
     fontSize: 14,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: P.slate300,
   },
   inputMultiline: {
     height: 80,
     paddingTop: 12,
     textAlignVertical: 'top',
   },
-  inputReadOnly: { backgroundColor: '#F1F5F9', color: '#475569' },
-  fieldHint: { fontSize: 12, color: '#475569' },
+  inputReadOnly: { backgroundColor: P.slate100, color: P.slate600 },
+  fieldHint: { fontSize: 12, color: P.slate600 },
   provinceTrigger: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  provinceValue: { flex: 1, color: '#0F172A', fontSize: 14 },
-  provincePlaceholder: { color: '#64748B' },
+  provinceValue: { flex: 1, color: P.slate900, fontSize: 14 },
+  provincePlaceholder: { color: P.slate500 },
   provinceBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: 'rgba(15,23,42,0.45)' },
-  provinceMenu: { width: '100%', maxWidth: 440, maxHeight: '80%', backgroundColor: '#FFF', borderRadius: RRADIUS.md, overflow: 'hidden' },
-  provinceMenuHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
-  provinceMenuTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
+  provinceMenu: { width: '100%', maxWidth: 440, maxHeight: '80%', backgroundColor: P.white, borderRadius: RRADIUS.md, overflow: 'hidden' },
+  provinceMenuHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: P.slate200 },
+  provinceMenuTitle: { fontSize: 16, fontWeight: '700', color: P.slate900 },
   provinceList: { flexGrow: 0 },
   provinceOption: { minHeight: 48, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  provinceOptionSelected: { backgroundColor: '#FFF1F2' },
+  provinceOptionSelected: { backgroundColor: P.red50 },
 
   specialtyContainer: { gap: 8 },
   specialtyItem: {
     height: 44,
     paddingHorizontal: 14,
     borderRadius: RRADIUS.sm,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: P.slate200,
     justifyContent: 'center',
   },
   specialtyItemActive: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#1D4ED8',
+    backgroundColor: P.blue50,
+    borderColor: P.blue700,
   },
   specialtyText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#475569',
+    color: P.slate600,
   },
   specialtyTextActive: {
-    color: '#1D4ED8',
+    color: P.blue700,
     fontWeight: '800',
   },
 
   saveButton: {
-    backgroundColor: RCOLORS.primary,
+    backgroundColor: RCOLORS.action,
     height: 52,
     borderRadius: RRADIUS.md,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 8,
     elevation: 3,
-    shadowColor: RCOLORS.primary,
-    shadowOffset: { width: 0, height: 3 },
+    shadowColor: P.black,
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 6,
   },
   disabledButton: { opacity: 0.6 },
   saveButtonText: {
-    color: '#FFF',
+    color: P.white,
     fontSize: 14,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
 });
 

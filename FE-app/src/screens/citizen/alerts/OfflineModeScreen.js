@@ -4,7 +4,7 @@
  * Phao Cứu Sinh Ngoại Tuyến Bluetooth (giao thức 0xGP v2).
  *
  * Chức năng:
- * 1. Thanh trạng thái GPS / Kênh truyền BLE / Đèn Flash gọn nhẹ.
+ * 1. Trạng thái GPS / Bluetooth / đèn flash: một dòng khi ổn, mục nào lỗi mới hiện riêng.
  * 2. Thiết lập nhân khẩu & mức độ nguy cấp dễ bấm bằng 1 tay.
  * 3. Phát gói SOS 20 bytes bằng BLE Advertising với hiệu ứng sóng sonar trực quan.
  * 4. Nghe lệnh PING của cứu hộ: hú còi và chớp đèn flash (có nút tắt/bật âm còi).
@@ -19,7 +19,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Animated,
+  AppState,
   Platform,
   TextInput,
 } from 'react-native';
@@ -34,19 +34,23 @@ import PermissionPromptModal from '../../../components/common/PermissionPromptMo
 import StatusPillBar from '../../../components/ble/StatusPillBar';
 import BleQuickChatPanel from '../../../components/ble/BleQuickChatPanel';
 import BeaconPulseVisualizer from '../../../components/citizen/ble/BeaconPulseVisualizer';
-import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
+import { COLORS, SPACING, LAYOUT } from '../../../constants/citizen/theme';
 import { useAuth } from '../../../context/AuthContext';
 import { CITIZEN_MESSAGES } from '../../../services/bleProtocol';
-import { checkPermissionsBatch } from '../../../services/permissionService';
+import { checkPermissionStatus, checkPermissionsBatch, openAppSettings, requestSinglePermission } from '../../../services/permissionService';
 import {
   startCitizenBeacon,
   stopCitizenBeacon,
   restoreCitizenBeacon,
-  updateCitizenLocation,
+  updateCitizenConfig,
+  ensureCitizenLocationWatch,
+  dismissCitizenPing,
+  getCitizenBeaconState,
   getTransportInfo,
+  getTransportStatus,
+  refreshBeaconNotification,
   subscribeToPulse,
-  subscribeToPing,
-  subscribeToResolved,
+  subscribeToBeaconChange,
   sendQuickChatMessage,
   sendFreeTextChatMessage,
   getQuickChatHistory,
@@ -56,8 +60,12 @@ import {
   isCitizenPingMuted,
   setCitizenContactPhone,
   getCitizenContactPhone,
+  setCitizenPhoneSharing,
+  getCitizenPhoneSharing,
   triggerHaptic,
 } from '../../../services/bleGridService';
+import { P } from '../../../constants/palette';
+import { safeRemove } from '../../../utils/safeRemove';
 
 const PING_ALARM_MS = 15000;
 
@@ -72,7 +80,9 @@ const OfflineModeScreen = ({ navigation }) => {
   const transport = getTransportInfo();
 
   // Trạng thái GPS
-  const [gps, setGps] = useState({ lat: 0, lng: 0, accuracy: null, ready: false, denied: false });
+  // problem: null | 'permission' (chưa cấp quyền) | 'off' (máy đang tắt định vị)
+  const [gps, setGps] = useState({ lat: 0, lng: 0, accuracy: null, ready: false, problem: null });
+  const [gpsAttempt, setGpsAttempt] = useState(0);
 
   // Cấu hình phao cứu sinh
   const [peopleCount, setPeopleCount] = useState(1);
@@ -81,15 +91,22 @@ const OfflineModeScreen = ({ navigation }) => {
   const [hasInjury, setHasInjury] = useState(false);
   const [severity, setSeverity] = useState(2);
   const [guestPhone, setGuestPhone] = useState('');
+  // Người đã đăng nhập tự chọn có phát SĐT qua sóng hay không. saved = lựa chọn đang áp dụng.
+  const [sharing, setSharing] = useState({ phone: '', saved: false });
+  const [sharePhone, setSharePhone] = useState(false);
 
   // Trạng thái phát sóng
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [starting, setStarting] = useState(false);
   const [beaconId, setBeaconId] = useState(null);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [packetHex, setPacketHex] = useState('');
-  const [showTechDetails, setShowTechDetails] = useState(false);
-  const [pingAlert, setPingAlert] = useState(null);
+  const [pingAlert, setPingAlert] = useState(() => getCitizenBeaconState().ping);
+  const [fault, setFault] = useState(null); // lý do phao không phát được dù đang bật
+  const [scanFault, setScanFault] = useState(null);
+  const [runsInBackground, setRunsInBackground] = useState(() => getCitizenBeaconState().background);
+  const [bleStatus, setBleStatus] = useState(getTransportStatus);
+  const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [pingMuted, setPingMuted] = useState(isCitizenPingMuted());
 
   // Đèn flash chớp khi nhận PING
@@ -100,9 +117,9 @@ const OfflineModeScreen = ({ navigation }) => {
   // Tin nhắn soạn sẵn
   const [chatMessages, setChatMessages] = useState([]);
   const [chatFilter, setChatFilter] = useState('private'); // 'private' | 'broadcast'
-
-  // Animation nhịp thở cho nút chính
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const [unreadChat, setUnreadChat] = useState({ private: 0, broadcast: 0 });
+  const chatFilterRef = useRef(chatFilter);
+  chatFilterRef.current = chatFilter;
 
   // Modal thông báo & xin quyền
   const [permModal, setPermModal] = useState({ visible: false, list: [] });
@@ -115,50 +132,107 @@ const OfflineModeScreen = ({ navigation }) => {
   const showModal = (type, title, message) => setModalConfig({ visible: true, type, title, message });
 
   // 0. Tự động kiểm tra quyền cần thiết khi mở màn hình Phao BLE
+  const askMissingPermissions = async (isCancelled = () => false) => {
+    const keys = transport.isSimulated
+      ? (Platform.OS !== 'web' ? ['location', 'camera'] : ['location'])
+      : ['location', 'bluetooth', 'camera'];
+    const { results, missing } = await checkPermissionsBatch(keys);
+    if (!isCancelled() && missing.length > 0) {
+      setPermModal({ visible: true, list: results });
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      const keys = transport.isSimulated
-        ? (Platform.OS !== 'web' ? ['location', 'camera'] : ['location'])
-        : ['location', 'bluetooth', 'camera'];
-      const { results, missing } = await checkPermissionsBatch(keys);
-      if (!cancelled && missing.length > 0) {
-        setPermModal({ visible: true, list: results });
-      }
-    })();
+    askMissingPermissions(() => cancelled);
     return () => { cancelled = true; };
   }, []);
 
-  // 1. Theo dõi vị trí GPS
+  // Android 13+ chỉ hiện thông báo của phao khi được cấp quyền. Chưa cho phép thì phao vẫn phát.
+  const [notifyAllowed, setNotifyAllowed] = useState(true);
+  const refreshNotifyAllowed = async () => setNotifyAllowed((await checkPermissionStatus('notifications')).granted);
+  const askNotifications = async () => {
+    const current = await checkPermissionStatus('notifications');
+    const result = current.granted ? current : await requestSinglePermission('notifications');
+    setNotifyAllowed(result.granted);
+    if (result.granted) refreshBeaconNotification();
+    return result;
+  };
+  useEffect(() => {
+    refreshNotifyAllowed();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      refreshNotifyAllowed();
+      refreshBeaconNotification();
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Bluetooth có thể bị bật / tắt bất cứ lúc nào nên phải hỏi lại máy, không ghi cứng "sẵn sàng".
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const next = getTransportStatus();
+      setBleStatus((prev) => (prev.ok === next.ok && prev.reason === next.reason ? prev : next));
+    }, 2000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Vừa bật GPS / cấp quyền trong Cài đặt rồi quay lại app: thử lấy vị trí lại.
+  const gpsReadyRef = useRef(false);
+  gpsReadyRef.current = gps.ready;
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !gpsReadyRef.current) setGpsAttempt((n) => n + 1);
+    });
+    return () => sub.remove();
+  }, []);
+
+  // 1. Theo dõi vị trí GPS. Chỉ đọc trạng thái quyền; việc xin quyền do hộp thoại ở bước 0 lo.
   useEffect(() => {
     let subscription = null;
     let cancelled = false;
     (async () => {
       try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
+        const { status } = await Location.getForegroundPermissionsAsync();
+        if (cancelled) return;
         if (status !== 'granted') {
-          setGps((g) => ({ ...g, denied: true }));
+          setGps((g) => ({ ...g, problem: 'permission' }));
           return;
         }
+        if (Platform.OS !== 'web' && !(await Location.hasServicesEnabledAsync())) {
+          if (!cancelled) setGps((g) => ({ ...g, problem: 'off' }));
+          return;
+        }
+        if (cancelled) return;
+        setGps((g) => ({ ...g, problem: null }));
+        ensureCitizenLocationWatch();
         subscription = await Location.watchPositionAsync(
           { accuracy: Location.Accuracy.High, timeInterval: 15000, distanceInterval: 10 },
           (loc) => {
             const lat = Math.round(loc.coords.latitude * 1000000) / 1000000;
             const lng = Math.round(loc.coords.longitude * 1000000) / 1000000;
-            setGps({ lat, lng, accuracy: loc.coords.accuracy ?? null, ready: true, denied: false });
-            updateCitizenLocation(lat, lng);
+            setGps({ lat, lng, accuracy: loc.coords.accuracy ?? null, ready: true, problem: null });
           }
         );
-        if (cancelled) subscription.remove();
+        if (cancelled) safeRemove(subscription);
       } catch (e) {
-        setGps((g) => ({ ...g, denied: true }));
+        if (!cancelled) setGps((g) => ({ ...g, problem: 'off' }));
       }
     })();
     return () => {
       cancelled = true;
-      if (subscription) subscription.remove();
+      safeRemove(subscription);
     };
-  }, []);
+  }, [gpsAttempt]);
+
+  const fillForm = (config) => {
+    if (!config) return;
+    setPeopleCount(config.peopleCount);
+    setHasElderly(config.hasElderly);
+    setHasChildren(config.hasChildren);
+    setHasInjury(config.hasInjury);
+    setSeverity(config.severity);
+  };
 
   // 2. Khôi phục phao đang bật & lịch sử chat
   useEffect(() => {
@@ -167,15 +241,10 @@ const OfflineModeScreen = ({ navigation }) => {
       if (state.isActive) {
         setIsBroadcasting(true);
         setBeaconId(state.sosId);
-        setPacketHex(state.packetHex || '');
         setElapsedSec(state.elapsedSec || 0);
-        if (state.config) {
-          setPeopleCount(state.config.peopleCount);
-          setHasElderly(state.config.hasElderly);
-          setHasChildren(state.config.hasChildren);
-          setHasInjury(state.config.hasInjury);
-          setSeverity(state.config.severity);
-        }
+        setFault(state.fault);
+        setPingAlert(state.ping);
+        fillForm(state.config);
       }
       setChatMessages(await getQuickChatHistory());
       const savedPhone = await getCitizenContactPhone();
@@ -183,57 +252,53 @@ const OfflineModeScreen = ({ navigation }) => {
     })();
   }, []);
 
-  // 3. Animation nhẹ khi đang phát sóng
+  // 3. Lựa chọn chia sẻ SĐT của tài khoản đang đăng nhập
   useEffect(() => {
-    if (!isBroadcasting) {
-      pulseAnim.setValue(1);
-      return undefined;
-    }
-    const loopAnim = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.08, duration: 700, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
-      ])
-    );
-    loopAnim.start();
-    return () => loopAnim.stop();
-  }, [isBroadcasting]);
+    let cancelled = false;
+    getCitizenPhoneSharing().then(({ phone, enabled }) => {
+      if (cancelled) return;
+      setSharing({ phone, saved: enabled });
+      setSharePhone(enabled);
+    });
+    return () => { cancelled = true; };
+  }, [userInfo?.id, userInfo?.phone]);
 
-  // 4. Lắng nghe nhịp phát, lệnh PING và tin nhắn
+  const saveSharing = async () => {
+    if (!sharing.phone) return;
+    await setCitizenPhoneSharing(sharePhone);
+    setSharing((prev) => ({ ...prev, saved: sharePhone }));
+  };
+
+  // 4. Lắng nghe nhịp phát, trạng thái phao và tin nhắn
   useEffect(() => {
     const unsubPulse = subscribeToPulse((info) => {
       setElapsedSec(info.elapsedSec);
-      setPacketHex(info.hex);
+      setFault(info.fault);
+      setScanFault(info.scanFault);
     });
 
-    const unsubPing = subscribeToPing((pingData) => {
-      setPingAlert({
-        receivedAt: new Date().toLocaleTimeString('vi-VN'),
-        rescuerDistanceM: pingData.rescuerDistanceM,
-        key: pingData.timestamp,
-      });
+    // Phao có thể bị tắt từ xa (đội báo đã cứu) hoặc còi bị tắt từ thanh báo toàn app.
+    const unsubBeacon = subscribeToBeaconChange((state) => {
+      setIsBroadcasting(state.isActive);
+      if (state.isActive) setBeaconId(state.sosId);
+      setPingAlert(state.ping);
+      setFault(state.fault);
+      setRunsInBackground(state.background);
+      if (!state.isActive) setEditing(false);
     });
 
     const unsubChat = subscribeToChatMessage((msg) => {
       setChatMessages((prev) => [msg, ...prev.filter((m) => m.id !== msg.id)].slice(0, 100));
-    });
-
-    const unsubResolved = subscribeToResolved(() => {
-      setIsBroadcasting(false);
-      setPingAlert(null);
-      setShowTechDetails(false);
-      showModal(
-        'success',
-        'Đã được xác nhận cứu an toàn',
-        'Đội cứu hộ đã xác nhận cứu bạn an toàn. Phao cứu sinh Bluetooth đã tự động tắt.'
-      );
+      const channel = msg.sosId == null ? 'broadcast' : 'private';
+      if (!msg.mine && channel !== chatFilterRef.current) {
+        setUnreadChat((prev) => ({ ...prev, [channel]: prev[channel] + 1 }));
+      }
     });
 
     return () => {
       unsubPulse();
-      unsubPing();
+      unsubBeacon();
       unsubChat();
-      unsubResolved();
     };
   }, []);
 
@@ -252,7 +317,7 @@ const OfflineModeScreen = ({ navigation }) => {
       clearInterval(blink);
       clearTimeout(stop);
     };
-  }, [pingAlert?.key]);
+  }, [pingAlert?.timestamp]);
 
   const toggleBroadcast = async () => {
     if (starting) return;
@@ -266,6 +331,7 @@ const OfflineModeScreen = ({ navigation }) => {
         if (!userInfo?.id) {
           await setCitizenContactPhone(guestPhone);
         }
+        await saveSharing();
         const beacon = await startCitizenBeacon({
           peopleCount,
           hasElderly,
@@ -277,26 +343,57 @@ const OfflineModeScreen = ({ navigation }) => {
         });
         setIsBroadcasting(true);
         setBeaconId(beacon.sosId);
-        setPacketHex(beacon.packetHex);
         setElapsedSec(0);
         setPingAlert(null);
+        // Hỏi sau khi phao đã phát để không làm chậm việc cầu cứu.
+        if (!transport.isSimulated) askNotifications();
       } catch (e) {
-        showModal('warning', 'Chưa phát được phao cứu sinh', e?.message || 'Không phát được tín hiệu.');
+        showModal('warning', 'Chưa phát được phao', e?.message || 'Không phát được tín hiệu.');
       } finally {
         setStarting(false);
       }
     } else {
-      triggerHaptic('warning');
-      await stopCitizenBeacon();
-      setIsBroadcasting(false);
-      setPingAlert(null);
-      setShowTechDetails(false);
+      setModalConfig({
+        visible: true,
+        type: 'danger',
+        title: 'Bạn đã an toàn chưa?',
+        message:
+          'Tôi đã an toàn: tắt phao và hủy yêu cầu cứu. Nếu đang mất mạng, yêu cầu sẽ được hủy trên máy chủ khi có mạng lại.\n\n'
+          + 'Chỉ tắt phát sóng: đội ở gần không dò thấy bạn nữa, nhưng yêu cầu cứu vẫn còn và đội vẫn có thể tới.',
+        confirmText: 'Tôi đã an toàn',
+        secondaryText: 'Chỉ tắt phát sóng, vẫn cần cứu',
+        cancelText: 'Tiếp tục phát',
+        onConfirm: () => stopBroadcast(true),
+        onSecondary: () => stopBroadcast(false),
+      });
     }
   };
 
-  const dismissPingAlert = () => {
-    stopAlarmSiren();
-    setPingAlert(null);
+  const stopBroadcast = async (cancelSos) => {
+    triggerHaptic('warning');
+    await stopCitizenBeacon({ cancelSos });
+  };
+
+  const cancelEdit = () => {
+    fillForm(getCitizenBeaconState().config);
+    setSharePhone(sharing.saved);
+    setEditing(false);
+  };
+
+  const saveEdit = async () => {
+    setSavingEdit(true);
+    try {
+      await saveSharing();
+      await updateCitizenConfig({ peopleCount, hasElderly, hasChildren, hasInjury, severity });
+      setEditing(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const openChat = (channel) => {
+    setChatFilter(channel);
+    setUnreadChat((prev) => ({ ...prev, [channel]: 0 }));
   };
 
   const handleToggleMute = () => {
@@ -306,7 +403,9 @@ const OfflineModeScreen = ({ navigation }) => {
     if (next) stopAlarmSiren();
   };
 
+  // Người dân luôn gửi trong kênh riêng của phao, nên chuyển về đó để thấy tin vừa gửi.
   const handleSendQuickChat = async (code, txCallbacks) => {
+    openChat('private');
     try {
       await sendQuickChatMessage('CITIZEN', code, null, txCallbacks);
     } catch (e) {
@@ -315,6 +414,7 @@ const OfflineModeScreen = ({ navigation }) => {
   };
 
   const handleSendFreeText = async (text, txCallbacks) => {
+    openChat('private');
     try {
       await sendFreeTextChatMessage('CITIZEN', text, null, txCallbacks);
     } catch (e) {
@@ -322,51 +422,58 @@ const OfflineModeScreen = ({ navigation }) => {
     }
   };
 
-  const statusPills = [
+  const statusItems = [
     {
       key: 'gps',
       icon: 'satellite-variant',
-      tone: gps.ready ? 'ok' : gps.denied ? 'error' : 'warn',
-      label: gps.ready ? 'GPS Đã khóa' : gps.denied ? 'Thiếu quyền GPS' : 'Đang dò GPS…',
-      sub: gps.ready
-        ? gps.accuracy ? `Sai số ±${Math.round(gps.accuracy)}m` : `${gps.lat.toFixed(3)}°, ${gps.lng.toFixed(3)}°`
-        : 'Vẫn phát sóng BLE',
-      onPress: gps.denied
-        ? () => showModal('info', 'Quyền vị trí GPS', 'Bật quyền Vị trí để gửi kèm toạ độ chính xác cho đội cứu hộ.')
-        : undefined,
+      tone: gps.ready ? 'ok' : gps.problem ? 'error' : 'info',
+      label: gps.ready
+        ? `Đã có vị trí${gps.accuracy ? ` (±${Math.round(gps.accuracy)}m)` : ''}`
+        : gps.problem === 'permission'
+          ? 'Chưa cấp quyền vị trí'
+          : gps.problem === 'off'
+            ? 'Máy đang tắt định vị'
+            : 'Đang tìm vị trí, phao vẫn phát được',
+      sub: gps.problem === 'permission' ? 'Chạm để cấp quyền' : 'Phao vẫn phát được',
+      onPress: gps.problem === 'permission'
+        ? () => askMissingPermissions()
+        : gps.problem === 'off'
+          ? () => showModal('info', 'Hãy bật định vị', 'Kéo thanh cài đặt nhanh xuống và bật Vị trí (GPS), rồi quay lại đây. Đội cứu hộ sẽ biết bạn ở đâu chính xác hơn.')
+          : undefined,
     },
     {
       key: 'ble',
       icon: transport.isSimulated ? 'lan-connect' : 'bluetooth',
-      tone: transport.isSimulated ? 'warn' : 'ok',
-      label: transport.isSimulated ? 'Chế độ Mô phỏng' : 'Bluetooth BLE',
-      sub: transport.isSimulated ? 'Chạm xem chi tiết' : 'Sẵn sàng phát 0xGP',
+      tone: transport.isSimulated ? 'warn' : bleStatus.ok ? 'ok' : 'error',
+      label: transport.isSimulated ? 'Chế độ mô phỏng' : bleStatus.ok ? 'Bluetooth đang bật' : 'Bluetooth chưa dùng được',
+      sub: transport.isSimulated ? 'Chạm xem chi tiết' : bleStatus.ok ? null : 'Chạm để xem',
       onPress: transport.isSimulated
         ? () =>
             showModal(
               'info',
               'Chế độ Mô phỏng qua mạng',
-              'Thiết bị đang chạy trên Expo Go, web hoặc iOS nên không phát sóng BLE phần cứng. Tín hiệu được giả lập qua máy chủ để thử nghiệm với máy cứu hộ.'
+              'Máy này chưa phát được sóng Bluetooth thật. Tín hiệu đang được giả lập qua máy chủ, chỉ dùng để thử nghiệm và cần có mạng.'
             )
-        : undefined,
+        : bleStatus.ok ? undefined : () => showModal('warning', 'Bluetooth chưa dùng được', bleStatus.reason),
     },
     {
       key: 'flash',
       icon: canStrobe ? 'flashlight' : 'flashlight-off',
-      tone: canStrobe ? 'info' : 'warn',
-      label: canStrobe ? 'Flash sẵn sàng' : 'Chưa bật Flash',
-      sub: canStrobe ? 'Chớp khi có Ping' : 'Chạm để cấp quyền',
+      // Bản web không có đèn flash để cấp quyền nên không coi là lỗi cần xử lý.
+      tone: canStrobe ? 'ok' : Platform.OS === 'web' ? 'info' : 'warn',
+      label: canStrobe ? 'Đèn flash sẵn sàng' : 'Chưa có đèn flash',
+      sub: canStrobe ? 'Chớp khi đội gọi' : 'Chạm để cấp quyền',
       onPress: !canStrobe && Platform.OS !== 'web' ? () => requestCameraPermission().catch(() => {}) : undefined,
     },
   ];
 
   return (
-    <ScreenSafeArea style={[styles.safe, { backgroundColor: isBroadcasting ? '#070C18' : COLORS.bgDark }]}>
+    <ScreenSafeArea style={[styles.safe, { backgroundColor: isBroadcasting ? P.night : COLORS.bgDark }]}>
       <SentinelHeader
         dark
         showBack
         onBack={() => navigation.goBack()}
-        title={isBroadcasting ? 'PHAO CỨU SINH (ĐANG PHÁT)' : 'PHAO CỨU SINH OFFLINE'}
+        title={isBroadcasting ? (fault ? 'Phao Bluetooth: chưa phát được' : 'Phao Bluetooth: đang phát') : 'Phao Bluetooth'}
       />
 
       {pingAlert && canStrobe && (
@@ -383,57 +490,92 @@ const OfflineModeScreen = ({ navigation }) => {
         {pingAlert && (
           <View style={styles.pingAlertCard}>
             <View style={styles.pingAlertHeader}>
-              <View style={styles.pingIconCircle}>
-                <MaterialCommunityIcons name="bullhorn" size={26} color="#FFF" />
-              </View>
+              <MaterialCommunityIcons name="bullhorn" size={28} color={P.white} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.pingAlertTitle}>CỨU HỘ ĐANG Ở RẤT GẦN BẠN!</Text>
+                <Text style={styles.pingAlertTitle}>Cứu hộ đang ở rất gần bạn!</Text>
                 <Text style={styles.pingAlertSub}>
-                  Nhận lệnh Ping lúc {pingAlert.receivedAt}
+                  Đội vừa gọi lúc {new Date(pingAlert.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
                   {pingAlert.rescuerDistanceM != null ? ` (cách khoảng ${pingAlert.rescuerDistanceM}m)` : ''}.
-                  {' '}Máy đang phát còi{canStrobe ? ' và chớp đèn flash' : ''} để chỉ vị trí.
+                  {' '}{pingAlert.muted
+                    ? 'Âm còi đang tắt: hãy gọi to, gõ hoặc vẫy đèn để đội thấy bạn.'
+                    : `Máy hú còi${canStrobe ? ' và chớp đèn' : ''} trong 15 giây để chỉ vị trí.`}
                 </Text>
               </View>
             </View>
-            <TouchableOpacity style={styles.pingDismissBtn} onPress={dismissPingAlert} activeOpacity={0.85}>
-              <MaterialCommunityIcons name="bell-off-outline" size={16} color="#FEF08A" />
-              <Text style={styles.pingDismissText}>ĐÃ NHẬN BIẾT · TẮT BÁO ĐỘNG</Text>
+            <TouchableOpacity style={styles.pingDismissBtn} onPress={dismissCitizenPing} activeOpacity={0.85}>
+              <MaterialCommunityIcons name="bell-off-outline" size={18} color={P.white} />
+              <Text style={styles.pingDismissText}>Đã biết, tắt báo động</Text>
             </TouchableOpacity>
           </View>
         )}
 
-        {/* 2. Thanh trạng thái hệ thống gọn */}
-        <StatusPillBar items={statusPills} />
+        {isBroadcasting && !transport.isSimulated && !runsInBackground && (
+          <Text style={styles.keepOpenNote}>
+            Máy này chưa cho phao chạy nền. Hãy để app mở và màn hình sáng để đội vẫn dò thấy bạn.
+          </Text>
+        )}
+
+        {isBroadcasting && !transport.isSimulated && !notifyAllowed && (
+          <TouchableOpacity
+            style={styles.notifyNote}
+            accessibilityRole="button"
+            onPress={async () => {
+              const result = await askNotifications();
+              if (!result.granted && !result.canAskAgain) openAppSettings();
+            }}
+          >
+            <Text style={styles.keepOpenNote}>
+              Thông báo đang tắt: khi khóa màn hình bạn sẽ không thấy đội gọi hay phao ngừng phát. Chạm để bật.
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {isBroadcasting && (fault || scanFault) && (
+          <View style={styles.faultCard} accessibilityLiveRegion="assertive">
+            <MaterialCommunityIcons name="alert-outline" size={24} color={P.white} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.faultTitle}>
+                {fault ? 'Phao chưa phát được tín hiệu' : 'Phao vẫn phát nhưng chưa nghe được cứu hộ'}
+              </Text>
+              <Text style={styles.faultText}>
+                {fault || scanFault} Phao sẽ tự hoạt động lại khi hết lỗi.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* 2. Trạng thái máy */}
+        <StatusPillBar items={statusItems} />
 
         {/* 3. Thiết lập (trước khi phát) HOẶC Trực quan hoá Sóng Sonar (đang phát) */}
-        {!isBroadcasting ? (
+        {!isBroadcasting || editing ? (
           <View style={styles.configCard}>
-            <View style={styles.sectionHeaderRow}>
-              <MaterialCommunityIcons name="tune-variant" size={16} color="#38BDF8" />
-              <Text style={styles.cardHeaderTitle}>THIẾT LẬP THÔNG TIN CẦN CỨU</Text>
-            </View>
+            <Text style={styles.cardHeaderTitle}>{editing ? 'Sửa thông tin' : 'Thông tin gửi cho đội cứu hộ'}</Text>
 
             {/* Bộ chọn số người */}
             <View style={styles.peopleBox}>
-              <View>
+              <View style={{ flex: 1, marginRight: 10 }}>
                 <Text style={styles.configLabel}>Số người đang mắc kẹt</Text>
-                <Text style={styles.configHint}>Gửi kèm trong gói tín hiệu cứu nạn</Text>
               </View>
               <View style={styles.counterRow}>
                 <TouchableOpacity
                   style={styles.counterBtn}
                   onPress={() => setPeopleCount((p) => Math.max(1, p - 1))}
+                  accessibilityRole="button"
+                  accessibilityLabel="Bớt một người"
                   activeOpacity={0.7}
                 >
-                  <MaterialCommunityIcons name="minus" size={20} color="#FFF" />
+                  <MaterialCommunityIcons name="minus" size={20} color={P.white} />
                 </TouchableOpacity>
                 <Text style={styles.counterValue}>{peopleCount}</Text>
                 <TouchableOpacity
                   style={styles.counterBtn}
                   onPress={() => setPeopleCount((p) => Math.min(31, p + 1))}
+                  accessibilityRole="button"
+                  accessibilityLabel="Thêm một người"
                   activeOpacity={0.7}
                 >
-                  <MaterialCommunityIcons name="plus" size={20} color="#FFF" />
+                  <MaterialCommunityIcons name="plus" size={20} color={P.white} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -450,12 +592,14 @@ const OfflineModeScreen = ({ navigation }) => {
                   key={item.key}
                   style={[styles.tagItem, item.active && styles.tagActive]}
                   onPress={item.toggle}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: item.active }}
                   activeOpacity={0.8}
                 >
                   <MaterialCommunityIcons
                     name={item.icon}
                     size={20}
-                    color={item.active ? '#38BDF8' : '#94A3B8'}
+                    color={item.active ? P.sky300 : P.slate300}
                   />
                   <Text style={[styles.tagText, item.active && styles.tagTextActive]}>
                     {item.label}
@@ -465,12 +609,12 @@ const OfflineModeScreen = ({ navigation }) => {
             </View>
 
             {/* Mức độ khẩn cấp */}
-            <Text style={[styles.configLabel, { marginTop: 4 }]}>Mức độ khẩn cấp</Text>
+            <Text style={styles.configLabel}>Mức độ khẩn cấp</Text>
             <View style={styles.severityRow}>
               {[
-                { level: 1, label: 'Cần hỗ trợ', sub: 'An toàn tạm thời', color: '#38BDF8' },
-                { level: 2, label: 'Ngập sâu', sub: 'Thiếu nước / đồ ăn', color: '#F59E0B' },
-                { level: 3, label: 'Nguy kịch', sub: 'Cần cứu ngay', color: '#EF4444' },
+                { level: 1, label: 'Cần hỗ trợ', sub: 'Tạm an toàn', color: P.sky400 },
+                { level: 2, label: 'Khẩn cấp', sub: 'Cần tới sớm', color: P.amber600 },
+                { level: 3, label: 'Nguy kịch', sub: 'Cứu ngay', color: P.red600 },
               ].map((s) => {
                 const selected = severity === s.level;
                 return (
@@ -481,13 +625,15 @@ const OfflineModeScreen = ({ navigation }) => {
                       selected && { borderColor: s.color, backgroundColor: `${s.color}20` },
                     ]}
                     onPress={() => setSeverity(s.level)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
                     activeOpacity={0.8}
                   >
                     <View style={[styles.severityDot, { backgroundColor: s.color }]} />
-                    <Text style={[styles.severityBtnText, selected && { color: '#FFF' }]}>
+                    <Text style={[styles.severityBtnText, selected && { color: P.white }]}>
                       {s.label}
                     </Text>
-                    <Text style={styles.severitySubText} numberOfLines={1}>
+                    <Text style={[styles.severitySubText, selected && { color: P.slate200 }]}>
                       {s.sub}
                     </Text>
                   </TouchableOpacity>
@@ -496,18 +642,52 @@ const OfflineModeScreen = ({ navigation }) => {
             </View>
 
             {/* SĐT liên hệ cho khách chưa đăng nhập */}
-            {!userInfo?.id && (
+            {!userInfo?.id && !editing && (
               <View style={styles.guestPhoneBox}>
                 <Text style={styles.configLabel}>SĐT liên hệ (tùy chọn)</Text>
                 <TextInput
                   style={styles.guestPhoneInput}
                   value={guestPhone}
                   onChangeText={(t) => setGuestPhone(t.replace(/[^0-9]/g, '').slice(0, 11))}
-                  placeholder="Nhập SĐT để đội cứu hộ / Admin liên hệ"
-                  placeholderTextColor="#64748B"
+                  placeholder="Để đội cứu hộ gọi cho bạn"
+                  placeholderTextColor={P.slate500}
                   keyboardType="phone-pad"
                   maxLength={11}
                 />
+              </View>
+            )}
+
+            {/* Người đã đăng nhập: tự chọn có phát SĐT hay không */}
+            {!!sharing.phone && (
+              <TouchableOpacity
+                style={styles.shareRow}
+                onPress={() => setSharePhone((on) => !on)}
+                activeOpacity={0.8}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: sharePhone }}
+              >
+                <MaterialCommunityIcons
+                  name={sharePhone ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                  size={26}
+                  color={sharePhone ? P.sky400 : P.slate400}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.configLabel}>Cho đội cứu hộ thấy số của tôi</Text>
+                  <Text style={styles.shareNote}>
+                    Số {sharing.phone} sẽ phát kèm để đội gọi được cho bạn. Máy khác ở gần cũng có thể đọc được số này.
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {editing && (
+              <View style={styles.editRow}>
+                <TouchableOpacity style={styles.editCancelBtn} onPress={cancelEdit} disabled={savingEdit}>
+                  <Text style={styles.editBtnText}>Bỏ thay đổi</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.editSaveBtn} onPress={saveEdit} disabled={savingEdit}>
+                  <Text style={styles.editBtnText}>{savingEdit ? 'Đang cập nhật…' : 'Cập nhật cho đội'}</Text>
+                </TouchableOpacity>
               </View>
             )}
           </View>
@@ -522,35 +702,17 @@ const OfflineModeScreen = ({ navigation }) => {
               hasInjury={hasInjury}
               severity={severity}
               isSimulated={transport.isSimulated}
+              sharedPhone={userInfo?.id ? (sharing.saved ? sharing.phone : '') : guestPhone}
+              hasFault={!!fault}
               isMuted={pingMuted}
               onToggleMute={handleToggleMute}
             />
 
-            {/* Chi tiết kỹ thuật thu gọn */}
-            <TouchableOpacity
-              style={styles.techToggleBtn}
-              onPress={() => setShowTechDetails((v) => !v)}
-              activeOpacity={0.75}
-            >
-              <Text style={styles.techToggleText}>
-                {showTechDetails ? 'Ẩn thông số kỹ thuật' : 'Xem thông số gói tin BLE (0xGP)'}
-              </Text>
-              <MaterialCommunityIcons
-                name={showTechDetails ? 'chevron-up' : 'chevron-down'}
-                size={16}
-                color="#64748B"
-              />
+            <TouchableOpacity style={styles.editOpenBtn} onPress={() => setEditing(true)} activeOpacity={0.8}>
+              <MaterialCommunityIcons name="pencil-outline" size={18} color={P.white} />
+              <Text style={styles.editBtnText}>Sửa số người, tình trạng</Text>
             </TouchableOpacity>
 
-            {showTechDetails && (
-              <View style={styles.packetHexBox}>
-                <Text style={styles.packetHexLabel}>GÓI TIN ĐANG PHÁT (20 BYTES 0xGP):</Text>
-                <Text style={styles.packetHexValue}>{packetHex || '4750...'}</Text>
-                <Text style={styles.packetMetaText}>
-                  GPS: {gps.ready ? `${gps.lat.toFixed(5)}°, ${gps.lng.toFixed(5)}°` : 'Chưa có toạ độ'}
-                </Text>
-              </View>
-            )}
           </View>
         )}
 
@@ -565,33 +727,31 @@ const OfflineModeScreen = ({ navigation }) => {
           disabled={starting}
           activeOpacity={0.88}
         >
-          <Animated.View style={{ transform: [{ scale: isBroadcasting ? pulseAnim : 1 }] }}>
-            <MaterialCommunityIcons
-              name={isBroadcasting ? 'stop-circle-outline' : 'broadcast'}
-              size={32}
-              color="#FFF"
-            />
-          </Animated.View>
+          <MaterialCommunityIcons
+            name={isBroadcasting ? 'stop-circle-outline' : 'broadcast'}
+            size={28}
+            color={P.white}
+          />
           <View style={{ marginLeft: 12, flex: 1 }}>
             <Text style={styles.mainActionTitle}>
               {isBroadcasting
-                ? 'DỪNG PHÁT PHAO CỨU SINH'
+                ? 'Tắt phao'
                 : starting
-                ? 'ĐANG KHỞI ĐỘNG...'
-                : 'KÍCH HOẠT PHAO CỨU SINH'}
+                ? 'Đang khởi động...'
+                : 'Bật phao'}
             </Text>
             <Text style={styles.mainActionSub}>
               {isBroadcasting
-                ? 'Nhấn để tắt tín hiệu khi đã an toàn'
+                ? 'Bạn sẽ được hỏi có hủy yêu cầu cứu không'
                 : transport.isSimulated
                 ? 'Chế độ mô phỏng: phát qua máy chủ'
-                : 'Phát sóng Bluetooth tầm gần, không cần Internet'}
+                : 'Đội cứu hộ ở gần sẽ dò thấy bạn, không cần mạng'}
             </Text>
           </View>
         </TouchableOpacity>
 
-        {/* 5. Khung nhắn tin nhanh 2 chiều */}
-        {(() => {
+        {/* 5. Nhắn tin với đội: chỉ dùng được khi phao đang phát nên lúc khác không hiện */}
+        {isBroadcasting && (() => {
           const privateMsgs = beaconId ? chatMessages.filter((m) => m.sosId === beaconId) : [];
           const broadcastMsgs = chatMessages.filter((m) => m.sosId == null);
           const displayedMsgs = chatFilter === 'broadcast' ? broadcastMsgs : privateMsgs;
@@ -600,20 +760,20 @@ const OfflineModeScreen = ({ navigation }) => {
               <View style={styles.chatFilterRow}>
                 <TouchableOpacity
                   style={[styles.chatFilterBtn, chatFilter === 'private' && styles.chatFilterBtnActive]}
-                  onPress={() => setChatFilter('private')}
+                  onPress={() => openChat('private')}
                   activeOpacity={0.8}
                 >
                   <Text style={[styles.chatFilterText, chatFilter === 'private' && styles.chatFilterTextActive]}>
-                    Riêng phao này ({privateMsgs.length})
+                    Với đội cứu hộ{unreadChat.private > 0 ? ` (${unreadChat.private} mới)` : ''}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.chatFilterBtn, chatFilter === 'broadcast' && styles.chatFilterBtnActive]}
-                  onPress={() => setChatFilter('broadcast')}
+                  onPress={() => openChat('broadcast')}
                   activeOpacity={0.8}
                 >
                   <Text style={[styles.chatFilterText, chatFilter === 'broadcast' && styles.chatFilterTextActive]}>
-                    Thông báo chung ({broadcastMsgs.length})
+                    Thông báo chung{unreadChat.broadcast > 0 ? ` (${unreadChat.broadcast} mới)` : ''}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -623,8 +783,6 @@ const OfflineModeScreen = ({ navigation }) => {
                 messages={displayedMsgs}
                 onSend={handleSendQuickChat}
                 onSendText={handleSendFreeText}
-                disabled={!isBroadcasting}
-                disabledHint="Kích hoạt phao trước để mở kênh nhắn tin với ca-nô cứu hộ:"
               />
             </View>
           );
@@ -637,17 +795,30 @@ const OfflineModeScreen = ({ navigation }) => {
         type={modalConfig.type}
         title={modalConfig.title}
         message={modalConfig.message}
-        onConfirm={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
+        confirmText={modalConfig.confirmText}
+        cancelText={modalConfig.cancelText}
+        secondaryText={modalConfig.secondaryText}
+        onSecondary={() => {
+          setModalConfig((prev) => ({ ...prev, visible: false }));
+          modalConfig.onSecondary?.();
+        }}
+        onConfirm={() => {
+          setModalConfig((prev) => ({ ...prev, visible: false }));
+          modalConfig.onConfirm?.();
+        }}
         onCancel={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
       />
 
       <PermissionPromptModal
         visible={permModal.visible}
         theme="dark"
-        title="Cấp quyền Phao Cứu Sinh"
-        subtitle="Để phát tín hiệu cầu cứu chính xác và chớp đèn Flash khi có cứu hộ ở gần, vui lòng cấp các quyền còn thiếu:"
+        title="Cấp quyền cho Phao Bluetooth"
+        subtitle="Phao cần các quyền dưới đây để báo đúng vị trí và chớp đèn khi đội cứu hộ tới gần:"
         permissions={permModal.list}
-        onUpdatePermissions={(list) => setPermModal((p) => ({ ...p, list }))}
+        onUpdatePermissions={(list) => {
+          setPermModal((p) => ({ ...p, list }));
+          if (!gps.ready && list.some((p) => p.key === 'location' && p.granted)) setGpsAttempt((n) => n + 1);
+        }}
         onClose={() => setPermModal((p) => ({ ...p, visible: false }))}
       />
     </ScreenSafeArea>
@@ -655,6 +826,8 @@ const OfflineModeScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
+  notifyNote: { minHeight: 44, justifyContent: 'center' },
+  keepOpenNote: { color: P.amber400, fontSize: 14, lineHeight: 20 },
   safe: { flex: 1 },
   hiddenCamera: {
     position: 'absolute',
@@ -671,116 +844,75 @@ const styles = StyleSheet.create({
   },
 
   // Ping Alert
-  pingAlertCard: {
-    backgroundColor: '#DC2626',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 2,
-    borderColor: '#FEF08A',
-    gap: 10,
-  },
+  pingAlertCard: { backgroundColor: P.red700, borderRadius: 14, padding: 14, gap: 12 },
   pingAlertHeader: {
     flexDirection: 'row',
     gap: 12,
     alignItems: 'center',
   },
-  pingIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(0,0,0,0.22)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pingAlertTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: '#FFF',
-    letterSpacing: 0.4,
-  },
-  pingAlertSub: {
-    fontSize: 12,
-    color: '#FEF2F2',
-    lineHeight: 17,
-    marginTop: 3,
-  },
+  pingAlertTitle: { fontSize: 17, fontWeight: '700', color: P.white },
+  pingAlertSub: { fontSize: 14, color: P.white, lineHeight: 20, marginTop: 3 },
   pingDismissBtn: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#991B1B',
-    paddingVertical: 10,
+    gap: 8,
+    backgroundColor: P.red900,
     borderRadius: 10,
   },
-  pingDismissText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FEF08A',
+  pingDismissText: { fontSize: 15, fontWeight: '700', color: P.white },
+
+  faultCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: P.amber700,
+    borderRadius: 14,
+    padding: 14,
   },
+  faultTitle: { fontSize: 15, fontWeight: '700', color: P.white },
+  faultText: { fontSize: 14, lineHeight: 20, color: P.white, marginTop: 2 },
+  editRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  editCancelBtn: {
+    flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 12, backgroundColor: P.slate700,
+  },
+  editSaveBtn: {
+    flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 12, backgroundColor: P.blue700,
+  },
+  editOpenBtn: {
+    minHeight: 48,
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: P.slate800,
+  },
+  editBtnText: { fontSize: 15, fontWeight: '700', color: P.white },
 
   // Config Card
-  configCard: {
-    backgroundColor: 'rgba(17, 24, 39, 0.92)',
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    gap: 12,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  cardHeaderTitle: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: '#38BDF8',
-    letterSpacing: 0.9,
-  },
-  peopleBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  configLabel: {
-    fontSize: 13,
-    color: '#E2E8F0',
-    fontWeight: '700',
-  },
-  configHint: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 2,
-  },
+  configCard: { backgroundColor: P.slate800, borderRadius: 14, padding: 16, gap: 12 },
+  cardHeaderTitle: { fontSize: 16, fontWeight: '700', color: P.white },
+  peopleBox: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  configLabel: { fontSize: 14, fontWeight: '600', color: P.slate200 },
   counterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   counterBtn: {
-    width: 38,
-    height: 38,
+    width: 48,
+    height: 48,
     borderRadius: 12,
-    backgroundColor: '#1E293B',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: P.slate700,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  counterValue: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#FFF',
-    minWidth: 32,
-    textAlign: 'center',
-  },
+  counterValue: { fontSize: 22, fontWeight: '700', color: P.white, minWidth: 36, textAlign: 'center' },
   tagsGrid: {
     flexDirection: 'row',
     gap: 8,
@@ -792,25 +924,14 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 12,
     paddingHorizontal: 6,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderRadius: 12,
+    backgroundColor: P.slate700,
+    borderWidth: 2,
+    borderColor: 'transparent',
   },
-  tagActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.16)',
-    borderColor: '#38BDF8',
-  },
-  tagText: {
-    fontSize: 11,
-    color: '#94A3B8',
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  tagTextActive: {
-    color: '#E0F2FE',
-    fontWeight: '800',
-  },
+  tagActive: { borderColor: P.sky400 },
+  tagText: { fontSize: 14, color: P.slate200, fontWeight: '600', textAlign: 'center' },
+  tagTextActive: { color: P.white },
   severityRow: {
     flexDirection: 'row',
     gap: 8,
@@ -820,134 +941,65 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     paddingVertical: 10,
-    paddingHorizontal: 6,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 4,
+    borderRadius: 12,
+    backgroundColor: P.slate700,
+    borderWidth: 2,
+    borderColor: 'transparent',
   },
   severityDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
   },
-  severityBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#CBD5E1',
-  },
-  severitySubText: {
-    fontSize: 9,
-    color: '#64748B',
-    textAlign: 'center',
-  },
-
-  // Tech details
-  techToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 4,
-  },
-  techToggleText: {
-    fontSize: 11,
-    color: '#64748B',
-    fontWeight: '600',
-  },
-  packetHexBox: {
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    gap: 4,
-  },
-  packetHexLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#64748B',
-  },
-  packetHexValue: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#38BDF8',
-  },
-  packetMetaText: {
-    fontSize: 11,
-    color: '#94A3B8',
-  },
+  severityBtnText: { fontSize: 14, fontWeight: '700', color: P.slate200, textAlign: 'center' },
+  severitySubText: { fontSize: 13, color: P.slate300, textAlign: 'center' },
 
   // Main button
   mainActionButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    borderRadius: 18,
+    minHeight: 64,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
   },
-  startButton: {
-    backgroundColor: '#DC2626',
-    ...SHADOWS.primary,
-  },
-  stopButton: {
-    backgroundColor: '#1E293B',
-    borderWidth: 1.5,
-    borderColor: '#64748B',
-  },
-  mainActionTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: '#FFF',
-    letterSpacing: 0.4,
-  },
-  mainActionSub: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.8)',
-    marginTop: 2,
-  },
+  startButton: { backgroundColor: P.red600 },
+  stopButton: { backgroundColor: P.slate700 },
+  mainActionTitle: { fontSize: 17, fontWeight: '700', color: P.white },
+  mainActionSub: { fontSize: 14, lineHeight: 19, color: P.white, marginTop: 2 },
   chatFilterRow: {
     flexDirection: 'row',
     gap: 8,
   },
   chatFilterBtn: {
     flex: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     borderRadius: 10,
-    backgroundColor: '#111827',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.2)',
+    backgroundColor: P.slate800,
   },
-  chatFilterBtnActive: {
-    backgroundColor: '#0284C7',
-    borderColor: '#38BDF8',
-  },
-  chatFilterText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#94A3B8',
-  },
+  chatFilterBtnActive: { backgroundColor: P.blue700 },
+  chatFilterText: { fontSize: 14, fontWeight: '600', color: P.slate300, textAlign: 'center' },
   chatFilterTextActive: {
-    color: '#FFFFFF',
+    color: P.white,
   },
-  guestPhoneBox: {
-    marginTop: 8,
-    gap: 6,
-  },
+  guestPhoneBox: { gap: 6 },
   guestPhoneInput: {
-    backgroundColor: '#070C18',
+    minHeight: 48,
+    backgroundColor: P.slate900,
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.25)',
+    borderColor: P.slate500,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '600',
+    color: P.white,
+    fontSize: 16,
   },
+  shareRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 48, paddingVertical: 4 },
+  shareNote: { fontSize: 13, lineHeight: 18, color: P.slate300, marginTop: 2 },
 });
 
 export default OfflineModeScreen;

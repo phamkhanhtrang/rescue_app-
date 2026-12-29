@@ -7,6 +7,7 @@
  */
 
 import { EMERGENCY_TYPE, getSosVerification, SEVERITY } from '../constants/symbols';
+import { P } from '../constants/palette';
 
 export const formatZoneDisplayName = (name, description, id) => {
   const shortId = id ? `#${String(id).slice(-4).toUpperCase()}` : '';
@@ -87,6 +88,17 @@ export const parseSosDetails = (sos) => {
   };
 };
 
+const MISSION_STATUS_LABEL = {
+  PENDING_ACCEPTANCE: 'Chờ tiếp nhận',
+  ACCEPTED: 'Đã tiếp nhận',
+  ON_MY_WAY: 'Đang di chuyển',
+  ACTIVE: 'Đang thực hiện',
+  COMPLETED: 'Đã hoàn thành',
+  CANCELLED: 'Đã hủy',
+  NEEDS_HELP: 'Cần chi viện',
+};
+export const getMissionStatusText = (status) => MISSION_STATUS_LABEL[status] || status || 'Đang xử lý';
+
 export const formatTimeAgo = (isoString) => {
   if (!isoString) return '';
   const ts = new Date(isoString).getTime();
@@ -143,13 +155,13 @@ export const formatDistanceMeters = (meters) => {
 
 export const getSeverityMeta = (severity) => {
   const meta = SEVERITY[String(severity || '').toUpperCase()];
-  if (meta) return { ...meta, shortLabel: meta.label.toUpperCase() };
+  if (meta) return { ...meta, shortLabel: meta.label };
   return {
     label: 'Đang theo dõi',
-    shortLabel: 'THEO DÕI',
-    color: '#64748B',
-    bg: '#F8FAFC',
-    border: '#CBD5E1',
+    shortLabel: 'Theo dõi',
+    color: P.slate500,
+    bg: P.slate50,
+    border: P.slate300,
     icon: 'information-outline',
   };
 };

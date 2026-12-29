@@ -28,6 +28,8 @@ import {
 import API from '../../../services/api';
 import { isEmergencyAlert } from '../../../services/alertPolicy';
 import { useAuth } from '../../../context/AuthContext';
+import Ico from '../../../components/common/Ico';
+import { P } from '../../../constants/palette';
 
 const timeAgo = (dateStr) => {
   if (!dateStr) return '';
@@ -106,8 +108,8 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
       <ScreenSafeArea style={styles.safe}>
         <RescuerHeader />
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={RCOLORS.primary} />
-          <Text style={styles.loadingText}>Đang đồng bộ tin báo tác chiến...</Text>
+          <ActivityIndicator size="large" color={RCOLORS.action} />
+          <Text style={styles.loadingText}>Đang tải thông báo...</Text>
         </View>
       </ScreenSafeArea>
     );
@@ -132,7 +134,7 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
                 accessibilityState={{ selected }}
                 accessibilityLabel={count ? `${label}, ${count} tin mới` : label}
               >
-                <MaterialCommunityIcons name={icon} size={16} color={selected ? '#FFF' : color} />
+                <MaterialCommunityIcons name={icon} size={16} color={selected ? P.white : color} />
                 <Text
                   style={[styles.segmentText, selected && styles.segmentTextActive]}
                   numberOfLines={1}
@@ -154,7 +156,7 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
       <ScrollView
         contentContainerStyle={[styles.content, readableContent]}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[RCOLORS.primary]} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[RCOLORS.action]} />}
       >
         {/* Banner khẩn cấp nếu có đồng đội kêu gọi chi viện */}
         {teamRequests.length > 0 && activeTab !== 'REQUESTS' && (
@@ -163,17 +165,17 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
             onPress={() => selectCategory('REQUESTS')}
           >
             <View style={styles.heroSupportIcon}>
-              <MaterialCommunityIcons name="alert-decagram" size={24} color="#FFF" />
+              <MaterialCommunityIcons name="alert-decagram" size={24} color={P.white} />
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.heroSupportTitle}>
-                🚨 CÓ {teamRequests.length} YÊU CẦU CHI VIỆN TỪ ĐỒNG ĐỘI
+                Có {teamRequests.length} yêu cầu chi viện từ đồng đội
               </Text>
               <Text style={styles.heroSupportSub}>
                 Chạm vào đây để xem chi tiết và tham gia ứng cứu ngay.
               </Text>
             </View>
-            <MaterialCommunityIcons name="chevron-right" size={22} color="#FFF" />
+            <MaterialCommunityIcons name="chevron-right" size={22} color={P.white} />
           </TouchableOpacity>
         )}
 
@@ -189,7 +191,7 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
           <>
             <View style={styles.sectionHeader}>
               <MaterialCommunityIcons name="alert-octagon-outline" size={20} color={RCOLORS.primary} />
-              <Text style={styles.sectionTitle}>CẢNH BÁO & CHỈ ĐẠO TỪ BAN CHỈ HUY</Text>
+              <Text style={styles.sectionTitle}>Cảnh báo & chỉ đạo từ Ban Chỉ huy</Text>
             </View>
 
             {urgentAlerts.length === 0 ? (
@@ -206,7 +208,7 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
                     <View style={styles.badgeRow}>
                       <View style={[styles.alertTag, !emergency && styles.directiveTag]}>
                         <Text style={[styles.alertTagText, !emergency && styles.directiveTagText]}>
-                          {emergency ? 'KHẨN CẤP' : 'CHỈ ĐẠO'}
+                          {emergency ? 'Khẩn cấp' : 'Chỉ đạo'}
                         </Text>
                       </View>
                       <View style={styles.zoneTag}>
@@ -221,14 +223,14 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
 
                   <View style={styles.urgentFooter}>
                     <Text style={[styles.readStatusText, !alertItem.is_read && styles.unreadText]}>
-                      {alertItem.is_read ? '✓ Đã ghi nhận' : '● Tin mới chưa xem'}
+                      {alertItem.is_read ? 'Đã ghi nhận' : 'Tin mới chưa xem'}
                     </Text>
                     <TouchableOpacity
                       style={[styles.urgentAction, !emergency && styles.directiveAction]}
                       onPress={() => navigation.navigate('AlertDetail', { alertId: alertItem.id })}
                     >
-                      <Text style={styles.urgentActionText}>XEM CHI TIẾT</Text>
-                      <MaterialCommunityIcons name="arrow-right" size={14} color="#FFF" />
+                      <Text style={styles.urgentActionText}>Xem chi tiết</Text>
+                      <MaterialCommunityIcons name="arrow-right" size={14} color={P.white} />
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -242,14 +244,14 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
           <>
             <View style={styles.sectionHeader}>
               <MaterialCommunityIcons name="account-group-outline" size={20} color={RCOLORS.bgBlue} />
-              <Text style={styles.sectionTitle}>DANH SÁCH ĐỘI BẠN CẦN CHI VIỆN</Text>
+              <Text style={styles.sectionTitle}>Danh sách đội bạn cần chi viện</Text>
             </View>
 
             {teamRequests.length === 0 ? (
               <View style={styles.emptyCard}>
                 <MaterialCommunityIcons name="checkbox-marked-circle-outline" size={48} color={RCOLORS.statusGreen} />
                 <Text style={styles.emptyTitle}>Chưa có yêu cầu chi viện</Text>
-                <Text style={styles.emptyText}>Các đội khác hiện đang kiểm soát tốt địa bàn tác chiến.</Text>
+                <Text style={styles.emptyText}>Các đội khác hiện đang kiểm soát tốt địa bàn.</Text>
               </View>
             ) : teamRequests.map(req => (
               <View key={req.id} style={[styles.requestCard, !readRequests.has(req.id) && styles.unreadCard]}>
@@ -261,19 +263,19 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
                     <Text style={[styles.requestFrom, !readRequests.has(req.id) && styles.unreadText]}>
                       {req.rescuer_name || req.requester_name || 'Đội Cứu Hộ'}
                     </Text>
-                    <Text style={styles.requestZone}>📍 Khu vực: {req.zone_name || 'Hiện trường sự cố'}</Text>
+                    <Text style={styles.requestZone}><Ico name="map-marker-outline" /> Khu vực: {req.zone_name || 'Hiện trường sự cố'}</Text>
                   </View>
                   <Text style={styles.requestTime}>{timeAgo(req.created_at || req.joined_at)}</Text>
                 </View>
-                {!readRequests.has(req.id) && <Text style={[styles.readStatusText, styles.unreadText]}>● Chưa đọc</Text>}
+                {!readRequests.has(req.id) && <Text style={[styles.readStatusText, styles.unreadText]}>Chưa đọc</Text>}
 
                 <View style={styles.requestNeedsBox}>
-                  <Text style={styles.requestNeedsTitle}>YÊU CẦU NGUỒN LỰC:</Text>
+                  <Text style={styles.requestNeedsTitle}>Yêu cầu nguồn lực:</Text>
                   <Text style={styles.requestNeedsContent}>
                     {req.resource_type || 'Thiết bị cứu hộ'} · Số lượng: {req.quantity || 1}
                   </Text>
                   {!!req.note && (
-                    <Text style={styles.requestNote}>💬 "{req.note}"</Text>
+                    <Text style={styles.requestNote}><Ico name="message-text-outline" /> "{req.note}"</Text>
                   )}
                 </View>
 
@@ -286,10 +288,10 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
                     <MaterialCommunityIcons
                       name={accepted[req.id] ? 'check-bold' : 'hand-heart'}
                       size={18}
-                      color="#FFF"
+                      color={P.white}
                     />
                     <Text style={styles.acceptBtnText}>
-                      {accepted[req.id] ? 'ĐÃ TIẾP NHẬN' : 'CHẤP NHẬN CHI VIỆN'}
+                      {accepted[req.id] ? 'Đã tiếp nhận' : 'Chấp nhận chi viện'}
                     </Text>
                   </TouchableOpacity>
 
@@ -316,7 +318,7 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
           <>
             <View style={styles.sectionHeader}>
               <MaterialCommunityIcons name="information-outline" size={20} color={RCOLORS.textSecondary} />
-              <Text style={styles.sectionTitle}>THÔNG BÁO TỪ HỆ THỐNG</Text>
+              <Text style={styles.sectionTitle}>Thông báo từ hệ thống</Text>
             </View>
 
             {systemAlerts.length === 0 ? (
@@ -367,69 +369,69 @@ const styles = StyleSheet.create({
   content: { padding: RLAYOUT.screenPadding, paddingBottom: 40, gap: RSPACING.md },
 
   // Segmented Bar
-  tabBarWrapper: { backgroundColor: RCOLORS.bgWhite, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#E2E8F0', ...RSHADOWS.card },
-  segmentedContainer: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: RRADIUS.md, padding: 3, gap: 4 },
+  tabBarWrapper: { backgroundColor: RCOLORS.bgWhite, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: P.slate200, ...RSHADOWS.card },
+  segmentedContainer: { flexDirection: 'row', backgroundColor: P.slate100, borderRadius: RRADIUS.md, padding: 3, gap: 4 },
   segmentBtn: { flex: 1, height: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: RRADIUS.sm },
   segmentBtnActive: { ...RSHADOWS.card },
-  segmentBadge: { position: 'absolute', top: -4, right: -2, minWidth: 17, height: 17, paddingHorizontal: 3, borderRadius: 9, borderWidth: 1, borderColor: '#FFF', backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
-  segmentBadgeText: { color: '#FFF', fontSize: 9, fontWeight: '800', includeFontPadding: false },
-  segmentText: { flexShrink: 1, fontSize: 11, fontWeight: '600', color: RCOLORS.textSecondary },
-  segmentTextActive: { color: '#FFF', fontWeight: '800' },
+  segmentBadge: { position: 'absolute', top: -4, right: -2, minWidth: 17, height: 17, paddingHorizontal: 3, borderRadius: 9, borderWidth: 1, borderColor: P.white, backgroundColor: RCOLORS.primary, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
+  segmentBadgeText: { color: P.white, fontSize: 11, fontWeight: '800', includeFontPadding: false },
+  segmentText: { flexShrink: 1, fontSize: 12, fontWeight: '600', color: RCOLORS.textSecondary },
+  segmentTextActive: { color: P.white, fontWeight: '800' },
 
   // Hero Support Callout
   heroSupportCallout: { backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, ...RSHADOWS.card },
   heroSupportIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' },
-  heroSupportTitle: { color: '#FFF', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  heroSupportTitle: { color: P.white, fontSize: 12, fontWeight: '800' },
   heroSupportSub: { color: 'rgba(255,255,255,0.85)', fontSize: RFONTS.xs },
 
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  sectionTitle: { fontSize: 11, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5 },
+  sectionTitle: { fontSize: 12, fontWeight: '800', color: RCOLORS.textSecondary },
 
   // Urgent / Directive Card
-  urgentCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 10, borderLeftWidth: 4, borderLeftColor: '#E2E8F0', ...RSHADOWS.card },
+  urgentCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 10, borderLeftWidth: 4, borderLeftColor: P.slate200, ...RSHADOWS.card },
   directiveCard: { borderLeftColor: RCOLORS.bgBlue },
-  unreadCard: { backgroundColor: '#FEF2F2', borderColor: RCOLORS.primary },
+  unreadCard: { backgroundColor: P.red50, borderColor: RCOLORS.primary },
   unreadText: { color: RCOLORS.primary },
   urgentHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   badgeRow: { flexDirection: 'row', gap: 6, alignItems: 'center' },
-  alertTag: { backgroundColor: '#FDEAEA', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
-  alertTagText: { color: RCOLORS.primary, fontSize: 10, fontWeight: '800' },
-  directiveTag: { backgroundColor: '#E0F2FE' },
+  alertTag: { backgroundColor: P.red50, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
+  alertTagText: { color: RCOLORS.primary, fontSize: 12, fontWeight: '800' },
+  directiveTag: { backgroundColor: P.blue50 },
   directiveTagText: { color: RCOLORS.bgBlue },
-  zoneTag: { backgroundColor: '#F1F5F9', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
-  zoneTagText: { color: RCOLORS.textSecondary, fontSize: 10, fontWeight: '600' },
+  zoneTag: { backgroundColor: P.slate100, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
+  zoneTagText: { color: RCOLORS.textSecondary, fontSize: 12, fontWeight: '600' },
   urgentTime: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
   urgentTitle: { fontSize: RFONTS.base, fontWeight: '800', color: RCOLORS.textPrimary, lineHeight: 22 },
   urgentDesc: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 20 },
-  urgentFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  urgentFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTopWidth: 1, borderTopColor: P.slate100 },
   readStatusText: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
   urgentAction: { backgroundColor: RCOLORS.primary, paddingHorizontal: 12, paddingVertical: 7, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', gap: 4 },
   directiveAction: { backgroundColor: RCOLORS.bgBlue },
-  urgentActionText: { color: '#FFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  urgentActionText: { color: P.white, fontSize: 12, fontWeight: '800' },
 
   // Request Card
-  requestCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 12, ...RSHADOWS.card, borderWidth: 1, borderColor: '#E2E8F0' },
+  requestCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: 12, ...RSHADOWS.card, borderWidth: 1, borderColor: P.slate200 },
   requestHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  requestIconBox: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#FDEAEA', alignItems: 'center', justifyContent: 'center' },
+  requestIconBox: { width: 38, height: 38, borderRadius: 19, backgroundColor: P.red50, alignItems: 'center', justifyContent: 'center' },
   requestFrom: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.textPrimary },
   requestZone: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary },
   requestTime: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
-  requestNeedsBox: { backgroundColor: '#F8FAFC', borderRadius: RRADIUS.sm, padding: 10, gap: 4, borderWidth: 1, borderColor: '#E2E8F0' },
-  requestNeedsTitle: { fontSize: 10, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5 },
+  requestNeedsBox: { backgroundColor: P.slate50, borderRadius: RRADIUS.sm, padding: 10, gap: 4, borderWidth: 1, borderColor: P.slate200 },
+  requestNeedsTitle: { fontSize: 12, fontWeight: '800', color: RCOLORS.textSecondary },
   requestNeedsContent: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
   requestNote: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, fontStyle: 'italic', marginTop: 2 },
   requestActionRow: { flexDirection: 'row', gap: 8 },
-  acceptBtn: { flex: 1, height: 44, backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  acceptBtn: { flex: 1, height: 44, backgroundColor: RCOLORS.action, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   acceptedBtn: { backgroundColor: RCOLORS.statusGreen },
-  acceptBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '800', letterSpacing: 0.5 },
-  detailBtn: { height: 44, paddingHorizontal: 14, borderRadius: RRADIUS.md, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' },
+  acceptBtnText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '800' },
+  detailBtn: { height: 44, paddingHorizontal: 14, borderRadius: RRADIUS.md, borderWidth: 1, borderColor: P.slate300, alignItems: 'center', justifyContent: 'center' },
   detailBtnText: { color: RCOLORS.textSecondary, fontSize: RFONTS.xs, fontWeight: '700' },
 
   // System Card
   systemCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, padding: 14, gap: 6, ...RSHADOWS.card },
   systemHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   systemTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  systemUnreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#2563EB' },
+  systemUnreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: P.blue700 },
   systemTitle: { flexShrink: 1, fontSize: RFONTS.sm, fontWeight: '400', color: RCOLORS.textPrimary },
   systemTitleUnread: { fontWeight: '800' },
   systemMeta: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
@@ -438,9 +440,9 @@ const styles = StyleSheet.create({
   emptyCard: { padding: 40, alignItems: 'center', gap: 10, backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg },
   emptyTitle: { fontSize: RFONTS.base, fontWeight: '700', color: RCOLORS.textPrimary },
   emptyText: { color: RCOLORS.textSecondary, fontSize: RFONTS.sm, textAlign: 'center', lineHeight: 20 },
-  errorCard: { backgroundColor: '#FEF2F2', padding: 16, borderRadius: RRADIUS.md, alignItems: 'center', gap: 6, borderWidth: 1, borderColor: '#FCA5A5' },
+  errorCard: { backgroundColor: P.red50, padding: 16, borderRadius: RRADIUS.md, alignItems: 'center', gap: 6, borderWidth: 1, borderColor: P.red300 },
   errorText: { color: RCOLORS.primary, fontSize: RFONTS.sm, textAlign: 'center' },
-  retryText: { color: RCOLORS.primary, fontSize: RFONTS.xs, fontWeight: '800' },
+  retryText: { color: RCOLORS.action, fontSize: RFONTS.xs, fontWeight: '800' },
 });
 
 export default RescuerAlertsScreen;

@@ -3,7 +3,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * Dịch vụ tập trung kiểm tra & xin quyền thiết bị cho toàn bộ app:
  * - location      : Vị trí GPS (Location.getForegroundPermissionsAsync)
- * - bluetooth     : Bluetooth / Thiết bị ở gần (Android 12+ SCAN/ADVERTISE/CONNECT + GPS)
+ * - bluetooth     : Bluetooth / Thiết bị ở gần (Android 12+ SCAN/ADVERTISE + GPS)
  * - notifications : Thông báo đẩy khẩn cấp (expo-notifications)
  * - camera        : Camera & Đèn Flash (expo-camera / ImagePicker)
  * - mediaLibrary  : Thư viện ảnh (expo-image-picker)
@@ -19,6 +19,7 @@ import * as Device from 'expo-device';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { Linking, PermissionsAndroid, Platform } from 'react-native';
+import { P } from '../constants/palette';
 
 const COOLDOWN_PREFIX = 'gp_perm_cooldown_v1_';
 const DEFAULT_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 giờ
@@ -28,35 +29,35 @@ export const PERMISSION_META = {
     key: 'location',
     title: 'Vị trí GPS',
     icon: 'map-marker-radius-outline',
-    color: '#38BDF8',
+    color: P.sky400,
     reason: 'Xác định toạ độ chính xác khi gửi SOS, xem bản đồ ngập và định hướng cứu hộ.',
   },
   bluetooth: {
     key: 'bluetooth',
     title: 'Bluetooth & Thiết bị gần',
     icon: 'bluetooth-connect',
-    color: '#60A5FA',
-    reason: 'Phát phao cứu sinh và quét Radar tìm nạn nhân tầm gần khi mất sóng 4G/Wi-Fi.',
+    color: P.sky400,
+    reason: 'Bật phao để được tìm thấy, hoặc dò người cần cứu ở gần khi mất mạng.',
   },
   notifications: {
     key: 'notifications',
     title: 'Thông báo khẩn cấp',
     icon: 'bell-ring-outline',
-    color: '#F59E0B',
+    color: P.amber600,
     reason: 'Nhận cảnh báo thiên tai, lệnh điều phối và trạng thái ứng cứu theo thời gian thực.',
   },
   camera: {
     key: 'camera',
     title: 'Camera & Đèn Flash',
     icon: 'camera-outline',
-    color: '#34D399',
-    reason: 'Chụp ảnh hiện trường báo cáo và tự động chớp đèn Flash khi cứu hộ PING định vị.',
+    color: P.green400,
+    reason: 'Chụp ảnh hiện trường báo cáo và chớp đèn khi đội cứu hộ gọi để tìm bạn.',
   },
   mediaLibrary: {
     key: 'mediaLibrary',
     title: 'Thư viện ảnh',
     icon: 'image-multiple-outline',
-    color: '#A78BFA',
+    color: P.purple600,
     reason: 'Đính kèm ảnh hiện trường đã lưu trên máy vào báo cáo hoặc yêu cầu SOS.',
   },
 };
@@ -98,7 +99,6 @@ function getAndroidBluetoothPermissions() {
     return [
       P.BLUETOOTH_SCAN,
       P.BLUETOOTH_ADVERTISE,
-      P.BLUETOOTH_CONNECT,
       P.ACCESS_FINE_LOCATION,
     ].filter(Boolean);
   }

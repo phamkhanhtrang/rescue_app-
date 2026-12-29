@@ -4,12 +4,13 @@
  * Màn hình Radar Sonar chuyên nghiệp cho Đội cứu hộ:
  * - Tia quét hình quạt có vệt mờ (sweep sector) xoay mượt 60fps quanh tâm.
  * - Vạch chia độ la bàn (0°-360°) & 4 hướng B/Đ/N/T xoay theo heading.
- * - Thang đo động (30m / 50m / 150m / Tự động) tránh mục tiêu bị kẹt ở mép.
+ * - Thang đo tự phóng to khi tới gần phao đang chọn; nút + / − để chỉnh tay.
+ * - Phao chưa rõ hướng vẽ thành vòng tròn cự ly, không vẽ thành chấm vì sẽ chỉ sai hướng.
  * - Chấm mục tiêu phân màu theo mức độ nguy kịch, có nhãn ID & cự ly.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -19,28 +20,25 @@ import {
   Easing,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-
-const RANGE_OPTIONS = [
-  { key: 'AUTO', label: 'Tự động' },
-  { key: 30, label: '30m' },
-  { key: 50, label: '50m' },
-  { key: 150, label: '150m' },
-];
+import { formatDistance } from '../../../utils/beaconDisplay';
+import { autoRange, stepRange } from '../../../utils/radarRange';
+import { P } from '../../../constants/palette';
 
 const SEVERITY_COLORS = {
-  1: '#38BDF8',
-  2: '#F59E0B',
-  3: '#EF4444',
+  1: P.sky400,
+  2: P.amber600,
+  3: P.red600,
 };
 
 const COMPASS_POINTS = [
-  { deg: 0, label: 'B', color: '#F87171' },
-  { deg: 90, label: 'Đ', color: '#94A3B8' },
-  { deg: 180, label: 'N', color: '#94A3B8' },
-  { deg: 270, label: 'T', color: '#94A3B8' },
+  { deg: 0, label: 'B', color: P.red400 },
+  { deg: 90, label: 'Đ', color: P.slate400 },
+  { deg: 180, label: 'N', color: P.slate400 },
+  { deg: 270, label: 'T', color: P.slate400 },
 ];
 
-const TICK_DEGREES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+// Bỏ 4 hướng chính vì vạch sẽ đè lên chữ B/Đ/N/T.
+const TICK_DEGREES = [30, 60, 120, 150, 210, 240, 300, 330];
 
 // Các lớp tạo hình quạt quét mờ dần sau tia chính (góc 0° là hướng 12h)
 const SWEEP_TRAIL_LAYERS = [
@@ -62,12 +60,10 @@ const TacticalRadarScope = ({
   onChangeRangeMode,
 }) => {
   const sweepAnim = useRef(new Animated.Value(0)).current;
-  const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     if (!isScanning) {
       sweepAnim.setValue(0);
-      pulseAnim.setValue(1);
       return undefined;
     }
 
@@ -80,39 +76,19 @@ const TacticalRadarScope = ({
       })
     );
 
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.45,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
     sweepLoop.start();
-    pulseLoop.start();
-
-    return () => {
-      sweepLoop.stop();
-      pulseLoop.stop();
-    };
+    return () => sweepLoop.stop();
   }, [isScanning]);
 
   // Tính tầm quét hiệu dụng (mét)
-  const effectiveMaxM = useMemo(() => {
-    if (typeof rangeMode === 'number') return rangeMode;
-    const maxDist = signals.reduce((acc, s) => Math.max(acc, s.distanceM || 0), 0);
-    if (maxDist <= 30) return 30;
-    if (maxDist <= 50) return 50;
-    if (maxDist <= 100) return 100;
-    return Math.ceil(maxDist / 50) * 50;
-  }, [rangeMode, signals]);
+  const selected = signals.find((s) => s.sosId === selectedSosId) || null;
+  const isAuto = rangeMode === 'AUTO';
+  const lastRangeRef = useRef(null);
+  const effectiveMaxM = isAuto ? autoRange(selected?.distanceM, lastRangeRef.current) : rangeMode;
+  useEffect(() => { lastRangeRef.current = effectiveMaxM; }, [effectiveMaxM]);
+
+  const hasBearing = (sig) => hasPosition && sig.bearing != null;
+  const unknownBearingCount = signals.filter((s) => !hasBearing(s)).length;
 
   const spinDeg = sweepAnim.interpolate({
     inputRange: [0, 1],
@@ -123,10 +99,10 @@ const TacticalRadarScope = ({
   const outerRingRadius = size * 0.43;
 
   const getTargetXY = (sig) => {
-    const dist = sig.distanceM ?? effectiveMaxM * 0.65;
+    const dist = sig.distanceM ?? effectiveMaxM;
     const clampedRatio = Math.min(Math.max(dist / effectiveMaxM, 0.1), 0.94);
     const radius = outerRingRadius * clampedRatio;
-    const relDeg = sig.bearing == null ? 0 : sig.bearing - (heading ?? 0);
+    const relDeg = sig.bearing - (heading ?? 0);
     const rad = (relDeg * Math.PI) / 180;
     return {
       x: center + Math.sin(rad) * radius,
@@ -138,25 +114,35 @@ const TacticalRadarScope = ({
     <View style={styles.wrapper}>
       {/* Thanh chọn tầm quét */}
       <View style={styles.topBar}>
-        <View style={styles.headingBadge}>
-          <MaterialCommunityIcons name="compass-outline" size={14} color="#38BDF8" />
-          <Text style={styles.headingText}>
-            {heading != null ? `Hướng mũi: ${heading}°` : 'Chưa có la bàn'}
-          </Text>
-        </View>
+        <Text style={styles.headingText}>
+          {heading != null ? 'Xoay theo điện thoại' : 'Chưa có la bàn'}
+        </Text>
         <View style={styles.rangeRow}>
-          {RANGE_OPTIONS.map((opt) => {
-            const active = rangeMode === opt.key;
+          <TouchableOpacity
+            style={[styles.rangePill, isAuto && styles.rangePillActive]}
+            onPress={() => onChangeRangeMode?.('AUTO')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isAuto }}
+            accessibilityLabel="Tự phóng to theo cự ly phao đang chọn"
+          >
+            <Text style={[styles.rangeText, isAuto && styles.rangeTextActive]}>Tự động</Text>
+          </TouchableOpacity>
+          {[
+            { icon: 'minus', dir: 1, label: 'Thu nhỏ để nhìn xa hơn' },
+            { icon: 'plus', dir: -1, label: 'Phóng to để nhìn gần hơn' },
+          ].map(({ icon, dir, label }) => {
+            const next = stepRange(effectiveMaxM, dir);
+            const atEnd = next === effectiveMaxM;
             return (
               <TouchableOpacity
-                key={String(opt.key)}
-                style={[styles.rangePill, active && styles.rangePillActive]}
-                onPress={() => onChangeRangeMode?.(opt.key)}
-                activeOpacity={0.8}
+                key={icon}
+                style={[styles.zoomBtn, atEnd && { opacity: 0.4 }]}
+                onPress={() => onChangeRangeMode?.(next)}
+                disabled={atEnd}
+                accessibilityRole="button"
+                accessibilityLabel={label}
               >
-                <Text style={[styles.rangeText, active && styles.rangeTextActive]}>
-                  {opt.label}
-                </Text>
+                <MaterialCommunityIcons name={icon} size={22} color={P.white} />
               </TouchableOpacity>
             );
           })}
@@ -188,14 +174,13 @@ const TacticalRadarScope = ({
             ]}
             pointerEvents="none"
           >
-            <View style={[styles.tickMark, deg % 90 === 0 && styles.tickMarkMajor]} />
+            <View style={styles.tickMark} />
           </View>
         ))}
 
         {/* 4 mốc hướng B/Đ/N/T xoay theo la bàn */}
-        {heading != null &&
-          COMPASS_POINTS.map((pt) => {
-            const rad = ((pt.deg - heading) * Math.PI) / 180;
+        {COMPASS_POINTS.map((pt) => {
+            const rad = ((pt.deg - (heading ?? 0)) * Math.PI) / 180;
             const r = size * 0.465;
             return (
               <Text
@@ -216,13 +201,13 @@ const TacticalRadarScope = ({
 
         {/* Nhãn cự ly theo thang đo động */}
         <Text style={[styles.distLabel, { top: center - outerRingRadius - 2 }]}>
-          {effectiveMaxM}m
+          {formatDistance(effectiveMaxM)}
         </Text>
         <Text style={[styles.distLabel, { top: center - outerRingRadius * 0.67 - 2 }]}>
-          {Math.round(effectiveMaxM * 0.67)}m
+          {formatDistance(effectiveMaxM * 0.67)}
         </Text>
         <Text style={[styles.distLabel, { top: center - outerRingRadius * 0.35 - 2 }]}>
-          {Math.round(effectiveMaxM * 0.35)}m
+          {formatDistance(effectiveMaxM * 0.35)}
         </Text>
 
         {/* Tia quét hình quạt xoay mượt quanh tâm */}
@@ -268,13 +253,28 @@ const TacticalRadarScope = ({
 
         {/* Tâm tàu cứu hộ */}
         <View style={styles.centerBoat}>
-          <MaterialCommunityIcons name="ferry" size={16} color="#38BDF8" />
+          <MaterialCommunityIcons name="ferry" size={18} color={P.white} />
         </View>
 
-        {/* Các điểm mục tiêu */}
-        {signals.map((sig) => {
+        {/* Phao đang chọn chưa rõ hướng: nằm đâu đó trên vòng tròn này */}
+        {selected && !hasBearing(selected) && selected.distanceM != null && (
+          <View
+            pointerEvents="none"
+            style={[styles.unknownRing, (() => {
+              const d = 2 * outerRingRadius * Math.min(Math.max(selected.distanceM / effectiveMaxM, 0.18), 1);
+              return {
+                width: d, height: d, borderRadius: d / 2, opacity: selected.isStale ? 0.45 : 1,
+                borderColor: SEVERITY_COLORS[selected.severity] || P.sky400,
+              };
+            })()]}
+          />
+        )}
+
+        {/* Các phao đã rõ hướng */}
+        {signals.filter(hasBearing).map((sig) => {
+          const isBeyond = sig.distanceM != null && sig.distanceM > effectiveMaxM;
           const isSelected = sig.sosId === selectedSosId;
-          const color = SEVERITY_COLORS[sig.severity] || '#38BDF8';
+          const color = SEVERITY_COLORS[sig.severity] || P.sky400;
           const { x, y } = getTargetXY(sig);
 
           return (
@@ -285,37 +285,27 @@ const TacticalRadarScope = ({
                 {
                   left: x - 16,
                   top: y - 16,
-                  opacity: sig.isStale ? 0.45 : 1,
+                  opacity: sig.isStale || isBeyond ? 0.45 : 1,
                 },
               ]}
               onPress={() => onSelectSignal?.(sig.sosId)}
+              hitSlop={8}
               activeOpacity={0.8}
             >
               {isSelected && (
-                <Animated.View
-                  style={[
-                    styles.blipRing,
-                    {
-                      borderColor: color,
-                      transform: [{ scale: pulseAnim }],
-                    },
-                  ]}
-                />
+                <View style={styles.blipRing} />
               )}
               <View
                 style={[
                   styles.blipDot,
-                  {
-                    backgroundColor: color,
-                    borderColor: isSelected ? '#FFFFFF' : 'rgba(255,255,255,0.5)',
-                    borderWidth: isSelected ? 2 : 1,
-                  },
+                  { backgroundColor: color },
                 ]}
               />
               <View style={[styles.blipTag, isSelected && styles.blipTagSelected]}>
                 <Text style={styles.blipTagText}>
-                  #{String(sig.sosId).slice(-4)}
-                  {sig.distanceM != null ? `·${sig.distanceM}m` : ''}
+                  {/* Dấu cách không ngắt dòng để nhãn luôn nằm trên một hàng */}
+                  {[`#${String(sig.sosId).slice(-4)}`, formatDistance(sig.distanceM)]
+                    .filter(Boolean).join(' · ').replace(/ /g, '\u00A0')}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -324,10 +314,19 @@ const TacticalRadarScope = ({
       </View>
 
       <Text style={styles.hint}>
-        {heading != null && hasPosition
-          ? 'Hướng trên cùng (12h) là hướng điện thoại đang chĩa tới.'
-          : 'Chưa đủ GPS/La bàn: Radar hiển thị cự ly tương đối theo cường độ sóng.'}
+        {heading != null
+          ? 'Phía trên radar là hướng điện thoại đang chĩa tới.'
+          : 'Phía trên radar là hướng Bắc (chưa có la bàn).'}
       </Text>
+      {unknownBearingCount > 0 && (
+        <Text style={styles.unknownHint}>
+          {selected && !hasBearing(selected)
+            ? selected.distanceM == null
+              ? 'Phao đang chọn chưa đo được hướng và cự ly nên chưa hiện trên radar.'
+              : 'Chưa rõ hướng phao đang chọn: vòng tròn chỉ cho biết cự ly. Đi thử vài bước, số mét giảm là đúng hướng.'
+            : `${unknownBearingCount} phao chưa rõ hướng, xem trong danh sách bên dưới.`}
+        </Text>
+      )}
     </View>
   );
 };
@@ -344,105 +343,60 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  headingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 99,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-  },
-  headingText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#BAE6FD',
-  },
+  headingText: { flexShrink: 1, fontSize: 14, color: P.slate300 },
   rangeRow: {
     flexDirection: 'row',
-    gap: 4,
+    alignItems: 'center',
+    gap: 6,
   },
   rangePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 99,
-    backgroundColor: '#1E293B',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: P.slate700,
   },
-  rangePillActive: {
-    backgroundColor: '#0284C7',
-    borderColor: '#7DD3FC',
+  rangePillActive: { backgroundColor: P.blue700 },
+  zoomBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: P.slate700,
   },
-  rangeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#94A3B8',
+  unknownRing: {
+    position: 'absolute',
+    borderWidth: 3,
   },
+  unknownHint: { fontSize: 14, lineHeight: 20, color: P.amber400, textAlign: 'center' },
+  rangeText: { fontSize: 14, fontWeight: '700', color: P.slate200 },
   rangeTextActive: {
-    color: '#FFFFFF',
+    color: P.white,
   },
 
   scopeOuter: {
-    backgroundColor: '#030712',
-    borderWidth: 2,
-    borderColor: '#0EA5E9',
+    backgroundColor: P.night,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
     position: 'relative',
-    shadowColor: '#0284C7',
-    shadowOpacity: 0.4,
-    shadowRadius: 18,
-    elevation: 10,
   },
-  ring: {
-    position: 'absolute',
-    borderWidth: 1,
-    borderColor: 'rgba(14, 165, 233, 0.28)',
-    borderStyle: 'dashed',
-  },
-  crossH: {
-    position: 'absolute',
-    width: '100%',
-    height: 1,
-    backgroundColor: 'rgba(14, 165, 233, 0.2)',
-  },
-  crossV: {
-    position: 'absolute',
-    height: '100%',
-    width: 1,
-    backgroundColor: 'rgba(14, 165, 233, 0.2)',
-  },
+  ring: { position: 'absolute', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.35)' },
+  crossH: { position: 'absolute', width: '100%', height: 1, backgroundColor: 'rgba(148, 163, 184, 0.18)' },
+  crossV: { position: 'absolute', height: '100%', width: 1, backgroundColor: 'rgba(148, 163, 184, 0.18)' },
   tickWrap: {
     position: 'absolute',
     alignItems: 'center',
   },
-  tickMark: {
-    width: 1.5,
-    height: 5,
-    backgroundColor: 'rgba(56, 189, 248, 0.35)',
-  },
-  tickMarkMajor: {
-    width: 2,
-    height: 9,
-    backgroundColor: 'rgba(56, 189, 248, 0.75)',
-  },
-  compassLabel: {
-    position: 'absolute',
-    width: 16,
-    textAlign: 'center',
-    fontSize: 11,
-    fontWeight: '900',
-  },
+  tickMark: { width: 1.5, height: 5, backgroundColor: 'rgba(148, 163, 184, 0.4)' },
+  compassLabel: { position: 'absolute', width: 16, textAlign: 'center', fontSize: 12, fontWeight: '700' },
   distLabel: {
     position: 'absolute',
-    fontSize: 9,
-    fontWeight: '800',
-    color: 'rgba(125, 211, 252, 0.75)',
-    backgroundColor: 'rgba(3, 7, 18, 0.7)',
+    fontSize: 12,
+    fontWeight: '600',
+    color: P.slate300,
+    backgroundColor: 'rgba(11, 17, 32, 0.8)',
     paddingHorizontal: 3,
     borderRadius: 3,
   },
@@ -463,20 +417,12 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 12,
     borderTopRightRadius: 12,
   },
-  sweepLeadingBeam: {
-    width: 2.5,
-    backgroundColor: '#38BDF8',
-    shadowColor: '#38BDF8',
-    shadowOpacity: 1,
-    shadowRadius: 8,
-  },
+  sweepLeadingBeam: { width: 2, backgroundColor: P.sky400 },
   centerBoat: {
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: 'rgba(2, 132, 199, 0.28)',
-    borderWidth: 1.5,
-    borderColor: '#38BDF8',
+    backgroundColor: P.blue700,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 4,
@@ -491,40 +437,24 @@ const styles = StyleSheet.create({
   },
   blipRing: {
     position: 'absolute',
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     borderWidth: 2,
+    borderColor: P.white,
   },
-  blipDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
+  blipDot: { width: 14, height: 14, borderRadius: 7 },
   blipTag: {
     position: 'absolute',
-    top: 23,
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    top: 27,
+    backgroundColor: P.slate800,
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
   },
-  blipTagSelected: {
-    borderColor: '#38BDF8',
-    backgroundColor: '#0369A1',
-  },
-  blipTagText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#F8FAFC',
-  },
-  hint: {
-    fontSize: 11,
-    color: '#94A3B8',
-    textAlign: 'center',
-  },
+  blipTagSelected: { backgroundColor: P.blue700 },
+  blipTagText: { fontSize: 12, fontWeight: '700', color: P.white },
+  hint: { fontSize: 13, lineHeight: 18, color: P.slate300, textAlign: 'center' },
 });
 
 export default TacticalRadarScope;

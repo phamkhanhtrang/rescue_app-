@@ -549,6 +549,114 @@ class BleOfflineSyncTests(TestCase):
         self.assertEqual(item['status'], 'RESOLVED')
         self.assertEqual(item['people_count'], 4)
 
+    # Cặp khoá / ID này được kiểm tra cả ở FE-app/tests/ble-offline.cjs.
+    SECRET = '00112233445566778899AABBCCDDEEFF'
+
+    def _owned_hex(self, **kw):
+        from .ble_protocol import sos_id_from_secret
+        return _ble_sos_hex(sos_id_from_secret(self.SECRET), **kw)
+
+    def test_owner_secret_cancels_sos_and_late_relays_do_not_reopen_it(self):
+        packet = self._owned_hex()
+        self.sync([{'hex_packet': packet}])
+        item = self.sync([{'hex_packet': packet, 'status': 'CANCELLED', 'owner_secret': self.SECRET}]).json()['synced_items'][0]
+        self.assertEqual((item['action'], item['status'], item['cancel_ignored']), ('CANCELLED', 'CANCELLED', False))
+        self.assertTrue(self.SOSSignal.objects.get().events.filter(kind='CANCEL').exists())
+        late = self.sync([{'hex_packet': packet}]).json()['synced_items'][0]
+        self.assertEqual(late['status'], 'CANCELLED')
+
+    def test_cancel_before_first_sync_blocks_later_relay(self):
+        packet = self._owned_hex()
+        self.sync([{'hex_packet': packet, 'status': 'CANCELLED', 'owner_secret': self.SECRET}])
+        self.assertEqual(self.sync([{'hex_packet': packet}]).json()['synced_items'][0]['status'], 'CANCELLED')
+        self.assertEqual(self.SOSSignal.objects.count(), 1)
+
+    def test_strangers_cannot_cancel(self):
+        packet = self._owned_hex()
+        unknown = self.sync([{'hex_packet': packet, 'status': 'CANCELLED', 'owner_secret': 'F' * 32}])
+        self.assertEqual(len(unknown.json()['rejected']), 1)
+        self.assertEqual(self.SOSSignal.objects.count(), 0)
+        self.sync([{'hex_packet': packet}])
+        for extra in ({}, {'owner_secret': 'F' * 32}, {'owner_secret': 'x'}):
+            item = self.sync([{'hex_packet': packet, 'status': 'CANCELLED', **extra}], user=self.citizen).json()['synced_items'][0]
+            self.assertEqual((item['status'], item['cancel_ignored']), ('PENDING', True))
+
+    def test_logged_in_sender_can_cancel_without_secret(self):
+        packet = _ble_sos_hex(700010)
+        self.sync([{'hex_packet': packet, 'is_own_beacon': True}], user=self.citizen)
+        item = self.sync([{'hex_packet': packet, 'status': 'CANCELLED'}], user=self.citizen).json()['synced_items'][0]
+        self.assertEqual(item['status'], 'CANCELLED')
+
+    def test_beacon_without_gps_is_kept_and_upgraded_as_better_positions_arrive(self):
+        no_gps = _ble_sos_hex(700020, lat=0, lng=0)
+        self.assertEqual(self.sync([{'hex_packet': no_gps, 'age_seconds': 60}]).json()['rejected'], [])
+        sos = self.SOSSignal.objects.get()
+        self.assertIsNone(sos.location_lat)
+        self.assertEqual(sos.supplies_needed['ble_location'], 'UNKNOWN')
+
+        # Các tác vụ AI không được hỏng vì SOS thiếu vị trí.
+        from ai.clustering import run_clustering
+        from ai.sos_verification import evaluate_sos
+        run_clustering()
+        evaluate_sos(sos.pk)
+        from accounts.models import User
+        self.client.force_authenticate(user=User.objects.create_user(username='ble-admin', phone='0900000903', role='ADMIN'))
+        self.assertEqual(self.client.get('/rescue_operations/sos/').status_code, 200)
+
+        self.sync([{'hex_packet': no_gps, 'age_seconds': 50, 'heard_lat': 16.06, 'heard_lng': 108.21}])
+        sos.refresh_from_db()
+        self.assertEqual((float(sos.location_lat), sos.supplies_needed['ble_location']), (16.06, 'NEARBY'))
+
+        # Gói cũ hơn nhưng có GPS thật vẫn tốt hơn vị trí ước chừng.
+        self.sync([{'hex_packet': _ble_sos_hex(700020), 'age_seconds': 3000}])
+        sos.refresh_from_db()
+        self.assertAlmostEqual(float(sos.location_lat), 16.0544, places=4)
+        # Mất GPS sau đó không xóa vị trí đã biết.
+        self.sync([{'hex_packet': no_gps, 'age_seconds': 0, 'heard_lat': 17, 'heard_lng': 108}])
+        sos.refresh_from_db()
+        self.assertAlmostEqual(float(sos.location_lat), 16.0544, places=4)
+        self.assertEqual(sos.supplies_needed['ble_location'], 'GPS')
+
+    def test_rescuer_resolves_beacon_without_gps(self):
+        item = self.sync([{'hex_packet': _ble_sos_hex(700021, lat=0, lng=0), 'status': 'RESOLVED', 'heard_lat': 'x'}],
+                         user=self.rescuer).json()['synced_items'][0]
+        self.assertEqual((item['status'], item['lat']), ('RESOLVED', None))
+
+    def test_late_relay_does_not_overwrite_newer_data(self):
+        self.sync([{'hex_packet': _ble_sos_hex(700022, lat=16.07, people=5, minutes=30), 'age_seconds': 10}])
+        self.sync([{'hex_packet': _ble_sos_hex(700022, lat=16.01, people=1, minutes=2), 'age_seconds': 1700,
+                    'contact_phone': '0901234567'}])
+        sos = self.SOSSignal.objects.get()
+        self.assertAlmostEqual(float(sos.location_lat), 16.07, places=4)
+        self.assertEqual((sos.people_count, sos.contact_phone), (5, '0901234567'))
+        self.sync([{'hex_packet': _ble_sos_hex(700022, lat=16.08, people=6, minutes=31), 'age_seconds': 0}])
+        sos.refresh_from_db()
+        self.assertAlmostEqual(float(sos.location_lat), 16.08, places=4)
+        self.assertEqual(sos.people_count, 6)
+
+    def test_old_app_without_packet_age_falls_back_to_beacon_minutes(self):
+        self.sync([{'hex_packet': _ble_sos_hex(700023, lat=16.07, minutes=30)}])
+        self.sync([{'hex_packet': _ble_sos_hex(700023, lat=16.01, minutes=2)}])
+        self.assertAlmostEqual(float(self.SOSSignal.objects.get().location_lat), 16.07, places=4)
+
+    def test_sent_at_is_when_the_beacon_was_turned_on(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        self.sync([{'hex_packet': _ble_sos_hex(700024, minutes=30), 'age_seconds': 3600}])
+        age = timezone.now() - self.SOSSignal.objects.get().sent_at
+        self.assertLess(abs(age - timedelta(minutes=90)), timedelta(seconds=30))
+
+    def test_sos_delivered_days_late_keeps_its_time_and_says_so(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        self.sync([{'hex_packet': _ble_sos_hex(700025), 'age_seconds': 4 * 86400},
+                   {'hex_packet': _ble_sos_hex(700026), 'age_seconds': 60}])
+        late, fresh = self.SOSSignal.objects.order_by('sent_at')
+        self.assertLess(abs(timezone.now() - late.sent_at - timedelta(days=4)), timedelta(seconds=30))
+        self.assertIn('Tin tới trễ', late.note)
+        self.assertIn(f'{late.sent_at + timedelta(hours=7):%H:%M %d/%m/%Y}', late.note)
+        self.assertNotIn('Tin tới trễ', fresh.note)
+
     def test_empty_or_oversized_batch_is_rejected(self):
         self.assertEqual(self.sync([]).status_code, 400)
         self.assertEqual(self.sync([{'hex_packet': 'x'}] * 201).status_code, 400)

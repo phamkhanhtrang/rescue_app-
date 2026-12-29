@@ -38,6 +38,8 @@ import {
   getSosVerificationMeta,
   getSosSupplyNeeds,
 } from '../../../utils/rescuerFormatters';
+import SosInfo from '../../../components/rescuer/common/SosInfo';
+import { P } from '../../../constants/palette';
 
 const OPEN_SOS_STATUSES = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'];
 const SOS_PAGE_SIZE = 5;
@@ -46,7 +48,7 @@ const MISSION_STEPS = [
   { key: 'PENDING_ACCEPTANCE', label: 'Nhận lệnh', icon: 'clipboard-check-outline' },
   { key: 'ACCEPTED', label: 'Chuẩn bị', icon: 'account-clock-outline' },
   { key: 'ON_MY_WAY', label: 'Di chuyển', icon: 'run-fast' },
-  { key: 'ACTIVE', label: 'Tác chiến', icon: 'shield-alert-outline' },
+  { key: 'ACTIVE', label: 'Cứu hộ', icon: 'shield-alert-outline' },
   { key: 'COMPLETED', label: 'Hoàn tất', icon: 'check-circle-outline' },
 ];
 
@@ -54,8 +56,8 @@ const STATUS_TEXT = {
   PENDING_ACCEPTANCE: 'Chờ nhận lệnh',
   ACCEPTED: 'Đã nhận nhiệm vụ',
   ON_MY_WAY: 'Đang di chuyển đến hiện trường',
-  ACTIVE: 'Đang tác chiến tại hiện trường',
-  NEEDS_HELP: '🚨 CẦN CHI VIỆN KHẨN CẤP',
+  ACTIVE: 'Đang cứu hộ tại hiện trường',
+  NEEDS_HELP: 'Cần chi viện khẩn cấp',
   COMPLETED: 'Nhiệm vụ đã hoàn thành',
   CANCELLED: 'Đã bàn giao / Hủy',
 };
@@ -71,53 +73,6 @@ const SUPPLY_LABELS = {
 const SUPPLY_PRESETS = ['Áo phao', 'Xuồng cao su', 'Nước uống', 'Lương khô', 'Túi sơ cấp cứu'];
 
 const parseSosDetails = (sos) => parseSosClean(sos);
-
-const SosVerificationBadge = ({ status }) => {
-  const { label, color, backgroundColor } = getSosVerificationMeta(status);
-  return (
-    <View style={[styles.sosBadge, { backgroundColor }]}>
-      {status === 'VERIFIED' && (
-        <MaterialCommunityIcons name="check-decagram" size={13} color={RCOLORS.statusGreen} />
-      )}
-      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.sosBadgeText, { color }]}>
-        {label}
-      </Text>
-    </View>
-  );
-};
-
-const SosCardSummary = ({ sos, number, isResolved = false, timeAgo }) => (
-  <View style={styles.sosSummary}>
-    <View style={styles.sosTagRow}>
-      <View style={[styles.sosBadge, styles.sosTypeBadge, isResolved && styles.sosTypeBadgeResolved]}>
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          style={[styles.sosBadgeText, styles.sosTypeBadgeText, isResolved && styles.sosTypeBadgeTextResolved]}
-        >
-          {number != null ? `${number} . ` : ''}{getEmergencyTypeLabel(sos.emergency_type)}
-        </Text>
-      </View>
-      <SosVerificationBadge status={sos.verification_status} />
-      <View style={[styles.sosBadge, styles.rescueStateBadge, isResolved ? styles.resolvedPill : styles.pendingPill]}>
-        {isResolved && <MaterialCommunityIcons name="check-circle" size={13} color={RCOLORS.statusGreen} />}
-        <Text
-          numberOfLines={1}
-          style={[styles.sosBadgeText, isResolved ? styles.resolvedPillText : styles.pendingPillText]}
-        >
-          {isResolved ? 'Đã cứu xong' : 'Chưa xong'}
-        </Text>
-      </View>
-    </View>
-    <View style={styles.sosPeopleRow}>
-      <View style={styles.peopleBadge}>
-        <MaterialCommunityIcons name="account-group" size={14} color="#0F172A" />
-        <Text style={styles.peopleBadgeText}>{sos.people_count || 1} người</Text>
-      </View>
-      {!!timeAgo && <Text style={styles.availableSosTime}>{timeAgo}</Text>}
-    </View>
-  </View>
-);
 
 const PaginatedSosList = ({ items, renderItem }) => {
   const [page, setPage] = useState(1);
@@ -458,9 +413,9 @@ const ActiveMissionScreen = ({ navigation, route }) => {
   if (loading) {
     return (
       <ScreenSafeArea style={styles.safe}>
-        <RescuerHeader />
+        <RescuerHeader showBack onBack={() => navigation.goBack()} title="Nhiệm vụ" />
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color={RCOLORS.primary} />
+          <ActivityIndicator size="large" color={RCOLORS.action} />
           <Text style={styles.loadingText}>Đang tải dữ liệu nhiệm vụ...</Text>
         </View>
       </ScreenSafeArea>
@@ -470,18 +425,18 @@ const ActiveMissionScreen = ({ navigation, route }) => {
   if (!mission) {
     return (
       <ScreenSafeArea style={styles.safe}>
-        <RescuerHeader />
+        <RescuerHeader showBack onBack={() => navigation.goBack()} title="Nhiệm vụ" />
         <View style={styles.centerBox}>
           <MaterialCommunityIcons name="clipboard-check-outline" size={64} color={RCOLORS.statusGreen} />
           <Text style={styles.noMissionTitle}>Chưa có nhiệm vụ đang mở</Text>
           <Text style={styles.noMissionDesc}>
-            Bạn hiện đang ở chế độ Trực chiến. Nhiệm vụ mới được Ban Chỉ Huy phân bổ sẽ hiển thị tại đây.
+            Bạn đang trực. Nhiệm vụ mới được Ban Chỉ Huy phân bổ sẽ hiển thị tại đây.
           </Text>
           <TouchableOpacity
             style={styles.backHubBtn}
             onPress={() => navigation.navigate('DashboardTab')}
           >
-            <Text style={styles.backHubBtnText}>Về Trung tâm Tác chiến</Text>
+            <Text style={styles.backHubBtnText}>Về trang chính</Text>
           </TouchableOpacity>
         </View>
       </ScreenSafeArea>
@@ -499,7 +454,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <RescuerHeader />
+      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Nhiệm vụ" />
       {busy && <ActionLoading />}
 
       <ScrollView
@@ -514,15 +469,15 @@ const ActiveMissionScreen = ({ navigation, route }) => {
             {MISSION_STEPS.slice(0, 4).map((step, idx) => {
               const isPast = idx < stepIdx;
               const isCurrent = idx === stepIdx;
-              const color = isCurrent ? RCOLORS.primary : (isPast ? RCOLORS.statusGreen : RCOLORS.borderDark);
+              const color = isCurrent ? RCOLORS.action : (isPast ? RCOLORS.statusGreen : RCOLORS.borderDark);
               return (
                 <React.Fragment key={step.key}>
                   <View style={styles.stepItem}>
-                    <View style={[styles.stepCircle, { borderColor: color, backgroundColor: isCurrent ? RCOLORS.primary : (isPast ? RCOLORS.statusGreen : RCOLORS.bgWhite) }]}>
+                    <View style={[styles.stepCircle, { borderColor: color, backgroundColor: isCurrent ? RCOLORS.action : (isPast ? RCOLORS.statusGreen : RCOLORS.bgWhite) }]}>
                       <MaterialCommunityIcons
                         name={isPast ? 'check' : step.icon}
                         size={16}
-                        color={isPast || isCurrent ? '#FFF' : RCOLORS.textSecondary}
+                        color={isPast || isCurrent ? P.white : RCOLORS.textSecondary}
                       />
                     </View>
                     <Text style={[styles.stepLabel, isCurrent && styles.stepLabelActive]} numberOfLines={1}>
@@ -541,8 +496,8 @@ const ActiveMissionScreen = ({ navigation, route }) => {
         {/* ─── 2. THẺ CHỈ HUY HIỆN TRƯỜNG (TACTICAL COMMAND CARD) ───────── */}
         <View style={[styles.heroCard, mission.status === 'NEEDS_HELP' && styles.heroCardPanic]}>
           <View style={styles.heroTopRow}>
-            <View style={[styles.statusTag, { backgroundColor: mission.status === 'NEEDS_HELP' ? RCOLORS.primary : '#1E293B' }]}>
-              <View style={[styles.pulseDot, { backgroundColor: mission.status === 'NEEDS_HELP' ? '#FFF' : '#22C55E' }]} />
+            <View style={[styles.statusTag, { backgroundColor: mission.status === 'NEEDS_HELP' ? RCOLORS.primary : P.slate800 }]}>
+              <View style={[styles.pulseDot, { backgroundColor: mission.status === 'NEEDS_HELP' ? P.white : P.green600 }]} />
               <Text style={styles.statusTagText}>
                 {STATUS_TEXT[mission.status] || mission.status}
               </Text>
@@ -560,8 +515,8 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                 disabled={busy}
                 onPress={() => act('next')}
               >
-                <MaterialCommunityIcons name="checkbox-marked-circle-outline" size={22} color="#FFF" />
-                <Text style={styles.bigActionBtnText}>XÁC NHẬN NHẬN NHIỆM VỤ</Text>
+                <MaterialCommunityIcons name="checkbox-marked-circle-outline" size={22} color={P.white} />
+                <Text style={styles.bigActionBtnText}>Xác nhận nhận nhiệm vụ</Text>
               </TouchableOpacity>
             )}
 
@@ -571,19 +526,19 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                 disabled={busy}
                 onPress={() => act('next')}
               >
-                <MaterialCommunityIcons name="run-fast" size={22} color="#FFF" />
-                <Text style={styles.bigActionBtnText}>BẮT ĐẦU DI CHUYỂN</Text>
+                <MaterialCommunityIcons name="run-fast" size={22} color={P.white} />
+                <Text style={styles.bigActionBtnText}>Bắt đầu di chuyển</Text>
               </TouchableOpacity>
             )}
 
             {mission.status === 'ON_MY_WAY' && (
               <TouchableOpacity
-                style={[styles.bigActionBtn, { backgroundColor: RCOLORS.primary }]}
+                style={[styles.bigActionBtn, { backgroundColor: RCOLORS.action }]}
                 disabled={busy}
                 onPress={() => act('next')}
               >
-                <MaterialCommunityIcons name="map-marker-check" size={20} color="#FFF" />
-                <Text style={styles.bigActionBtnText} numberOfLines={1}>ĐÃ ĐẾN HIỆN TRƯỜNG</Text>
+                <MaterialCommunityIcons name="map-marker-check" size={20} color={P.white} />
+                <Text style={styles.bigActionBtnText} numberOfLines={1}>Đã đến hiện trường</Text>
               </TouchableOpacity>
             )}
 
@@ -599,7 +554,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
               style={styles.navQuickBtn}
               onPress={() => navigateToCoords(currentZone?.location_lat, currentZone?.location_lng, zoneName)}
             >
-              <MaterialCommunityIcons name="navigation-variant" size={22} color="#FFF" />
+              <MaterialCommunityIcons name="navigation-variant" size={22} color={P.white} />
               <Text style={styles.navQuickBtnText}>Dẫn đường</Text>
             </TouchableOpacity>
           </View>
@@ -610,18 +565,18 @@ const ActiveMissionScreen = ({ navigation, route }) => {
           <View style={styles.panicActiveCard}>
             <View style={styles.panicHeader}>
               <MaterialCommunityIcons name="alert-octagon" size={28} color={RCOLORS.primary} />
-              <Text style={styles.panicActiveTitle}>TÍN HIỆU CẦN CHI VIỆN ĐANG PHÁT ĐỘNG</Text>
+              <Text style={styles.panicActiveTitle}>Tín hiệu cần chi viện đang phát động</Text>
             </View>
             <Text style={styles.panicActiveDesc}>
-              Ban Chỉ Huy và các đội lân cận đã nhận toạ độ khẩn cấp của bạn. Hãy giữ an toàn vị trí hiện tại.
+              Ban Chỉ Huy đã nhận yêu cầu chi viện của đội. Hãy giữ an toàn tại vị trí hiện tại.
             </Text>
             <TouchableOpacity
               style={styles.panicResumeBtn}
               disabled={busy}
               onPress={() => act('resume')}
             >
-              <MaterialCommunityIcons name="check-bold" size={20} color="#FFF" />
-              <Text style={styles.panicResumeBtnText}>ĐÃ ĐƯỢC TIẾP CẬN / TIẾP TỤC NHIỆM VỤ</Text>
+              <MaterialCommunityIcons name="check-bold" size={20} color={P.white} />
+              <Text style={styles.panicResumeBtnText}>Đã được tiếp cận / tiếp tục nhiệm vụ</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -632,7 +587,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
               onPress={() => handleOpenNoteModal('needs_help', null, 'Báo động cần chi viện khẩn cấp')}
             >
               <MaterialCommunityIcons name="alert-octagon-outline" size={22} color={RCOLORS.primary} />
-              <Text style={styles.panicTriggerBtnText}>🚨 BÁO ĐỘNG CẦN CHI VIỆN KHẨN CẤP</Text>
+              <Text style={styles.panicTriggerBtnText}>Báo động cần chi viện khẩn cấp</Text>
             </TouchableOpacity>
           )
         )}
@@ -641,7 +596,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
             <View>
-              <Text style={styles.sectionTitle}>CÁC ĐIỂM CẦU CỨU TRONG VÙNG</Text>
+              <Text style={styles.sectionTitle}>Các điểm cầu cứu trong vùng</Text>
               <Text style={styles.sectionSub}>Còn {pendingSosCount} điểm đang chờ tiếp cận cứu nạn</Text>
             </View>
             <View style={styles.progressBadge}>
@@ -660,10 +615,8 @@ const ActiveMissionScreen = ({ navigation, route }) => {
               <Text style={styles.statBoxLabel}>Người đã hỗ trợ</Text>
             </View>
             <View style={styles.statBox}>
-              <Text style={[styles.statBoxVal, { color: pendingSosCount > 0 ? RCOLORS.primary : RCOLORS.statusGreen }]}>
-                {pendingSosCount}
-              </Text>
-              <Text style={styles.statBoxLabel}>Điểm còn nguy cấp</Text>
+              <Text style={styles.statBoxVal}>{pendingSosCount}</Text>
+              <Text style={styles.statBoxLabel}>Điểm chưa xong</Text>
             </View>
           </View>
 
@@ -673,56 +626,39 @@ const ActiveMissionScreen = ({ navigation, route }) => {
               const isResolved = ['RESOLVED', 'COMPLETED'].includes(sos.status);
               const draft = deliveryDrafts[sos.id] || {};
               const parsed = parseSosDetails(sos);
-              const supplyNeeds = getSosSupplyNeeds(sos).map(([item, quantity]) => {
-                const delivered = Number(sos.supplies_delivered?.[item] || 0);
-                const remaining = quantity === null ? null : Math.max(0, quantity - delivered);
-                return { item, quantity, delivered, remaining };
-              });
+              const supplyNeeds = getSosSupplyNeeds(sos);
 
               return (
                 <View
                   key={sos.id}
-                  style={[
-                    styles.sosCard,
-                    isResolved ? styles.sosCardResolved : styles.sosCardActive,
-                  ]}
+                  style={[styles.sosCard, isResolved && styles.sosCardResolved]}
                 >
-                  <SosCardSummary sos={sos} number={index + 1} isResolved={isResolved} />
-
-                  {/* Địa chỉ & mô tả (đã parse sạch) */}
-                  {parsed.name && parsed.name !== 'Người dân cầu cứu' && (
-                    <Text style={styles.sosVictimName}>
-                      👤 {parsed.name}
-                    </Text>
-                  )}
-                  <Text style={styles.sosAddress}>
-                    <MaterialCommunityIcons name="map-marker" size={15} color={RCOLORS.primary} />
-                    {' '}{parsed.address}
-                  </Text>
-                  {!!parsed.cleanNote && (
-                    <Text style={styles.sosNote} numberOfLines={2}>
-                      💬 {parsed.cleanNote}
-                    </Text>
-                  )}
-                  {!!sos.fake_sos_warning && (
-                    <View style={{ marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <MaterialCommunityIcons name="alert-circle" size={16} color="#DC2626" />
-                      <Text style={{ flex: 1, fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
-                        {sos.fake_sos_warning}
-                      </Text>
-                    </View>
-                  )}
+                  <SosInfo
+                    title={`${index + 1}. ${getEmergencyTypeLabel(sos.emergency_type)}`}
+                    people={sos.people_count}
+                    meta={[
+                      isResolved ? 'Đã cứu xong' : 'Chưa xong',
+                      getSosVerificationMeta(sos.verification_status).label,
+                      parsed.name !== 'Người dân cầu cứu' && parsed.name,
+                    ]}
+                    address={parsed.address}
+                    note={parsed.cleanNote}
+                    noteLines={3}
+                    supplies={supplyNeeds.map(([item]) => SUPPLY_LABELS[item] || item).join(', ')}
+                    warning={sos.fake_sos_warning}
+                  />
 
                   {/* Cụm liên lạc & dẫn đường */}
                   <View style={styles.sosContactRow}>
                     {!!parsed.phone && (
                       <TouchableOpacity
-                        style={styles.callBtn}
+                        style={styles.navSingleBtn}
+                        accessibilityLabel={`Gọi ${parsed.phone}`}
                         onPress={() => callVictim(parsed.phone)}
                         activeOpacity={0.85}
                       >
-                        <MaterialCommunityIcons name="phone" size={16} color="#FFF" />
-                        <Text style={styles.callBtnText}>Gọi ({parsed.phone})</Text>
+                        <MaterialCommunityIcons name="phone" size={16} color={RCOLORS.bgNavy} />
+                        <Text style={styles.navSingleBtnText}>Gọi</Text>
                       </TouchableOpacity>
                     )}
                     <TouchableOpacity
@@ -731,26 +667,9 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                       activeOpacity={0.85}
                     >
                       <MaterialCommunityIcons name="compass-outline" size={16} color={RCOLORS.bgNavy} />
-                      <Text style={styles.navSingleBtnText}>Dẫn đường GPS</Text>
+                      <Text style={styles.navSingleBtnText}>Dẫn đường</Text>
                     </TouchableOpacity>
                   </View>
-
-                  {/* TIẾP TẾ VẬT PHẨM (NẾU CÓ) */}
-                  {supplyNeeds.length > 0 && (
-                    <View style={styles.supplyPanel}>
-                      <Text style={styles.supplyPanelTitle}>📦 NHU CẦU TIẾP TẾ TẠI ĐIỂM NÀY</Text>
-                      {supplyNeeds.map(({ item }) => {
-
-                        return (
-                          <View key={item} style={styles.supplyItemRow}>
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.supplyItemName}>{SUPPLY_LABELS[item] || item}</Text>
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  )}
 
                   {isMissionOpen && OPEN_SOS_STATUSES.includes(sos.status) && (
                     <TouchableOpacity
@@ -758,7 +677,6 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                       disabled={busy}
                       onPress={() => handleOpenNoteModal('sos_options', sos.id, `Xử lý SOS #${index + 1}`)}
                     >
-                      <MaterialCommunityIcons name="dots-horizontal" size={18} color="#FFF" />
                       <Text style={styles.sosOptionsBtnText}>Xử lý SOS</Text>
                     </TouchableOpacity>
                   )}
@@ -775,34 +693,32 @@ const ActiveMissionScreen = ({ navigation, route }) => {
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <View>
-                <Text style={styles.sectionTitle}>SOS LÂN CẬN CHƯA CÓ ĐỘI TIẾP NHẬN</Text>
+                <Text style={styles.sectionTitle}>SOS lân cận chưa có đội tiếp nhận</Text>
                 <Text style={styles.sectionSub}>Có thể nhận thêm nếu đội còn đủ sức tải</Text>
               </View>
-              <View style={[styles.progressBadge, { backgroundColor: '#FDEAEA' }]}>
-                <Text style={[styles.progressBadgeText, { color: RCOLORS.primary }]}>{availableSos.length}</Text>
+              <View style={styles.progressBadge}>
+                <Text style={styles.progressBadgeText}>{availableSos.length}</Text>
               </View>
             </View>
 
             <PaginatedSosList key={mission.id} items={availableSos} renderItem={sos => {
               const parsedAvail = parseSosDetails(sos);
-              const timeAgo = formatTimeAgo(sos.created_at);
               return (
                 <View key={sos.id} style={styles.availableSosRow}>
-                  <SosCardSummary sos={sos} timeAgo={timeAgo} />
-                  <Text style={styles.availableSosAddress} numberOfLines={2}>
-                    📍 {parsedAvail.address}
-                  </Text>
-                  {!!parsedAvail.cleanNote && (
-                    <Text style={styles.availableSosNote} numberOfLines={2}>
-                      💬 {parsedAvail.cleanNote}
-                    </Text>
-                  )}
+                  <SosInfo
+                    title={getEmergencyTypeLabel(sos.emergency_type)}
+                    people={sos.people_count}
+                    meta={[formatTimeAgo(sos.created_at), getSosVerificationMeta(sos.verification_status).label]}
+                    address={parsedAvail.address}
+                    note={parsedAvail.cleanNote}
+                    noteLines={2}
+                  />
                   <TouchableOpacity
                     style={styles.claimSosBtn}
                     disabled={busy}
                     onPress={() => act('claim_sos', { sos_id: sos.id })}
                   >
-                    <MaterialCommunityIcons name="plus-box" size={18} color="#FFF" />
+                    <MaterialCommunityIcons name="plus-box" size={18} color={P.white} />
                     <Text style={styles.claimSosBtnText}>Nhận điểm</Text>
                   </TouchableOpacity>
                 </View>
@@ -811,7 +727,26 @@ const ActiveMissionScreen = ({ navigation, route }) => {
           </View>
         )}
 
-        {/* ─── 6. ĐIỀU PHỐI VẬT TƯ & KẾT THÚC NHIỆM VỤ ─────────────────── */}
+        {/* ─── 6. HOÀN THÀNH NHIỆM VỤ (chỉ khi đã tới hiện trường) ───────── */}
+        {canResolveSos && (
+          <View style={styles.sectionCard}>
+            {pendingSosCount > 0 && (
+              <Text style={styles.subText}>
+                Còn {pendingSosCount} điểm SOS chưa xử lý. Xử lý hoặc hủy nhận hết để báo hoàn thành.
+              </Text>
+            )}
+            <TouchableOpacity
+              style={[styles.completeMissionBtn, pendingSosCount > 0 && styles.completeMissionBtnOff]}
+              disabled={busy || pendingSosCount > 0}
+              onPress={() => handleOpenNoteModal('complete', null, 'Báo cáo hoàn thành nhiệm vụ')}
+            >
+              <MaterialCommunityIcons name="check-all" size={20} color={P.white} />
+              <Text style={styles.completeMissionBtnText}>Hoàn thành nhiệm vụ</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* ─── 7. YÊU CẦU VẬT TƯ & BÀN GIAO ─────────────────── */}
         <View style={styles.sectionCard}>
           <TouchableOpacity
             style={styles.collapsibleHeader}
@@ -819,7 +754,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <MaterialCommunityIcons name="tools" size={20} color={RCOLORS.bgNavy} />
-              <Text style={styles.sectionTitle}>YÊU CẦU THIẾT BỊ / KẾT THÚC</Text>
+              <Text style={styles.sectionTitle}>Yêu cầu thiết bị / bàn giao</Text>
             </View>
             <MaterialCommunityIcons
               name={showSupportSection ? 'chevron-up' : 'chevron-down'}
@@ -862,14 +797,14 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                     style={styles.qtyBtn}
                     onPress={() => setSupportQty(q => Math.max(1, q - 1))}
                   >
-                    <MaterialCommunityIcons name="minus" size={14} color="#0F172A" />
+                    <MaterialCommunityIcons name="minus" size={14} color={P.slate900} />
                   </TouchableOpacity>
                   <Text style={styles.qtyVal}>{supportQty}</Text>
                   <TouchableOpacity
                     style={styles.qtyBtn}
                     onPress={() => setSupportQty(q => q + 1)}
                   >
-                    <MaterialCommunityIcons name="plus" size={14} color="#0F172A" />
+                    <MaterialCommunityIcons name="plus" size={14} color={P.slate900} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -879,32 +814,11 @@ const ActiveMissionScreen = ({ navigation, route }) => {
                 disabled={busy || !supportType.trim()}
                 onPress={() => act('support', { resource_type: supportType, quantity: supportQty })}
               >
-                <MaterialCommunityIcons name="send" size={18} color="#FFF" />
+                <MaterialCommunityIcons name="send" size={18} color={P.white} />
                 <Text style={styles.sendSupportBtnText}>Gửi yêu cầu vật tư chi viện</Text>
               </TouchableOpacity>
 
               <View style={styles.divider} />
-
-              {/* Nút Hoàn thành toàn bộ nhiệm vụ */}
-              <TouchableOpacity
-                style={[styles.completeMissionBtn, pendingSosCount > 0 && { opacity: 0.7 }]}
-                disabled={busy}
-                onPress={() => {
-                  if (pendingSosCount > 0) {
-                    setModalConfig({
-                      visible: true,
-                      type: 'warning',
-                      title: 'Còn điểm chưa hoàn thành',
-                      message: `Còn ${pendingSosCount} điểm SOS chưa xử lý. Hãy xử lý hoặc bàn giao trước khi báo hoàn thành.`,
-                    });
-                  } else {
-                    handleOpenNoteModal('complete', null, 'Báo cáo hoàn thành nhiệm vụ');
-                  }
-                }}
-              >
-                <MaterialCommunityIcons name="check-all" size={20} color="#FFF" />
-                <Text style={styles.completeMissionBtnText}>BÁO CÁO HOÀN THÀNH TOÀN BỘ NHIỆM VỤ</Text>
-              </TouchableOpacity>
 
               {/* Nút Bàn giao nhiệm vụ */}
               <TouchableOpacity
@@ -1024,177 +938,139 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: RFONTS.base, color: RCOLORS.textSecondary, fontWeight: '500' },
   noMissionTitle: { fontSize: RFONTS.xl, fontWeight: '800', color: RCOLORS.textPrimary, marginTop: 8 },
   noMissionDesc: { fontSize: RFONTS.base, color: RCOLORS.textSecondary, textAlign: 'center', lineHeight: 22 },
-  backHubBtn: { backgroundColor: RCOLORS.primary, paddingHorizontal: 20, paddingVertical: 12, borderRadius: RRADIUS.md, marginTop: 8 },
-  backHubBtnText: { color: '#FFF', fontSize: RFONTS.base, fontWeight: '700' },
+  backHubBtn: { backgroundColor: RCOLORS.action, paddingHorizontal: 20, paddingVertical: 12, borderRadius: RRADIUS.md, marginTop: 8 },
+  backHubBtnText: { color: P.white, fontSize: RFONTS.base, fontWeight: '700' },
 
   // Stepper 4 bước
   stepperCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.md, paddingVertical: 12, paddingHorizontal: 10, ...RSHADOWS.card },
   stepperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   stepItem: { flex: 1, minWidth: 0, alignItems: 'center', gap: 4 },
   stepCircle: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  stepLabel: { fontSize: 10, color: RCOLORS.textSecondary, fontWeight: '500' },
-  stepLabelActive: { color: RCOLORS.primary, fontWeight: '700' },
+  stepLabel: { fontSize: 12, color: RCOLORS.textSecondary, fontWeight: '500' },
+  stepLabelActive: { color: RCOLORS.action, fontWeight: '700' },
   stepLine: { width: 12, flexShrink: 1, height: 2, marginBottom: 16 },
 
   // Hero Command Card
-  heroCard: { backgroundColor: '#0F172A', borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: RSPACING.md, ...RSHADOWS.card },
-  heroCardPanic: { backgroundColor: '#311B1B', borderWidth: 2, borderColor: RCOLORS.primary },
+  heroCard: { backgroundColor: P.slate900, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: RSPACING.md, ...RSHADOWS.card },
+  heroCardPanic: { backgroundColor: P.redNight, borderWidth: 2, borderColor: RCOLORS.primary },
   heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   statusTag: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RRADIUS.full },
   pulseDot: { width: 8, height: 8, borderRadius: 4 },
-  statusTagText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '700' },
-  missionCode: { color: '#94A3B8', fontSize: RFONTS.xs, fontWeight: '700', letterSpacing: 1 },
-  zoneHeading: { fontSize: RFONTS.xl, fontWeight: '800', color: '#FFF', lineHeight: 28 },
+  statusTagText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '700' },
+  missionCode: { color: P.slate400, fontSize: RFONTS.xs, fontWeight: '700' },
+  zoneHeading: { fontSize: RFONTS.xl, fontWeight: '800', color: P.white, lineHeight: 28 },
 
   primaryActionRow: { flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 4 },
   bigActionBtn: { flex: 1, height: 50, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 12 },
-  bigActionBtnText: { color: '#FFF', fontSize: RFONTS.base, fontWeight: '800', letterSpacing: 0.5 },
-  navQuickBtn: { height: 50, paddingHorizontal: 16, backgroundColor: '#334155', borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  navQuickBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '700' },
-  activeStatusPill: { flex: 1, height: 50, backgroundColor: '#1E293B', borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#334155' },
-  activeStatusPillText: { color: '#E2E8F0', fontSize: RFONTS.sm, fontWeight: '600' },
+  bigActionBtnText: { color: P.white, fontSize: RFONTS.base, fontWeight: '800' },
+  navQuickBtn: { height: 50, paddingHorizontal: 16, backgroundColor: P.slate700, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  navQuickBtnText: { color: P.white, fontSize: RFONTS.sm, fontWeight: '700' },
+  activeStatusPill: { flex: 1, height: 50, backgroundColor: P.slate800, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: P.slate700 },
+  activeStatusPillText: { color: P.slate200, fontSize: RFONTS.sm, fontWeight: '600' },
 
   // Panic Card / Trigger
-  panicActiveCard: { backgroundColor: '#FEF2F2', borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 2, borderColor: RCOLORS.primary, gap: 10 },
+  panicActiveCard: { backgroundColor: P.red50, borderRadius: RRADIUS.md, padding: RSPACING.base, borderWidth: 2, borderColor: RCOLORS.primary, gap: 10 },
   panicHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   panicActiveTitle: { color: RCOLORS.primary, fontSize: RFONTS.sm, fontWeight: '800' },
-  panicActiveDesc: { color: '#991B1B', fontSize: RFONTS.sm, lineHeight: 20 },
+  panicActiveDesc: { color: P.red900, fontSize: RFONTS.sm, lineHeight: 20 },
   panicResumeBtn: { backgroundColor: RCOLORS.statusGreen, borderRadius: RRADIUS.md, height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  panicResumeBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '700' },
+  panicResumeBtnText: { color: P.white, fontSize: RFONTS.sm, fontWeight: '700' },
 
-  panicTriggerBtn: { backgroundColor: '#FEF2F2', borderRadius: RRADIUS.md, height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1.5, borderColor: '#FCA5A5' },
+  panicTriggerBtn: { backgroundColor: P.red50, borderRadius: RRADIUS.md, height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1.5, borderColor: P.red300 },
   panicTriggerBtnText: { color: RCOLORS.primary, fontSize: RFONTS.sm, fontWeight: '800' },
 
   // Section Card
   sectionCard: { backgroundColor: RCOLORS.bgWhite, borderRadius: RRADIUS.lg, padding: RSPACING.base, gap: RSPACING.md, ...RSHADOWS.card },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sectionTitle: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.textPrimary, letterSpacing: 0.5 },
+  sectionTitle: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.textPrimary },
   sectionSub: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, marginTop: 2 },
-  progressBadge: { backgroundColor: '#F1F5F9', paddingHorizontal: 10, paddingVertical: 4, borderRadius: RRADIUS.full },
+  progressBadge: { backgroundColor: P.slate100, paddingHorizontal: 10, paddingVertical: 4, borderRadius: RRADIUS.full },
   progressBadgeText: { fontSize: RFONTS.xs, fontWeight: '800', color: RCOLORS.textPrimary },
 
-  progressBarBg: { height: 8, backgroundColor: '#F1F5F9', borderRadius: 4, overflow: 'hidden' },
+  progressBarBg: { height: 8, backgroundColor: P.slate100, borderRadius: 4, overflow: 'hidden' },
   progressBarFill: { height: '100%', backgroundColor: RCOLORS.statusGreen, borderRadius: 4 },
 
   statsSummaryRow: { flexDirection: 'row', gap: 10 },
-  statBox: { flex: 1, backgroundColor: '#F8FAFC', borderRadius: RRADIUS.sm, padding: 10, alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0' },
+  statBox: { flex: 1, backgroundColor: P.slate50, borderRadius: RRADIUS.sm, padding: 10, alignItems: 'center', borderWidth: 1, borderColor: P.slate200 },
   statBoxVal: { fontSize: RFONTS.lg, fontWeight: '800', color: RCOLORS.textPrimary },
   statBoxLabel: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, marginTop: 2 },
 
   pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: RSPACING.md },
-  pageButton: { minHeight: 44, minWidth: 64, paddingHorizontal: RSPACING.sm, borderRadius: RRADIUS.sm, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
+  pageButton: { minHeight: 44, minWidth: 64, paddingHorizontal: RSPACING.sm, borderRadius: RRADIUS.sm, backgroundColor: P.slate100, alignItems: 'center', justifyContent: 'center' },
   pageButtonDisabled: { opacity: 0.45 },
   pageButtonText: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
   pageIndicator: { fontSize: RFONTS.sm, fontWeight: '600', color: RCOLORS.textSecondary },
 
   // SOS Individual Card
-  sosCard: { borderRadius: RRADIUS.md, padding: RSPACING.base, gap: 10, borderWidth: 1.5 },
-  sosCardActive: { borderColor: '#FCA5A5', backgroundColor: '#FFF' },
-  sosCardResolved: { borderColor: '#E2E8F0', backgroundColor: '#F8FAFC', opacity: 0.8 },
-  sosSummary: { gap: 6 },
-  sosTagRow: { flexDirection: 'row', flexWrap: 'nowrap', gap: 4 },
-  sosBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-    minWidth: 0,
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: RRADIUS.sm,
-  },
-  sosBadgeText: { flexShrink: 1, minWidth: 0, fontSize: RFONTS.xs, fontWeight: '700' },
-  sosTypeBadge: { backgroundColor: '#FDEAEA' },
-  sosTypeBadgeResolved: { backgroundColor: '#E2E8F0' },
-  sosTypeBadgeText: { color: RCOLORS.primary },
-  sosTypeBadgeTextResolved: { color: RCOLORS.textSecondary },
-  rescueStateBadge: { flexShrink: 0 },
-  resolvedPill: { backgroundColor: '#DCFCE7' },
-  resolvedPillText: { color: '#166534' },
-  pendingPill: { backgroundColor: '#FEF3C7' },
-  pendingPillText: { color: '#92400E' },
-  sosPeopleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  peopleBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F1F5F9', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RRADIUS.sm },
-  peopleBadgeText: { fontSize: RFONTS.xs, fontWeight: '700', color: '#0F172A' },
+  sosCard: { borderRadius: RRADIUS.md, padding: 14, gap: 10, borderWidth: 1, borderColor: P.slate200, backgroundColor: P.white },
+  sosCardResolved: { backgroundColor: P.slate50, opacity: 0.8 },
 
-  sosVictimName: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.bgNavy },
-  sosAddress: { fontSize: RFONTS.base, fontWeight: '600', color: RCOLORS.textPrimary, lineHeight: 20 },
-  sosNote: { fontSize: RFONTS.sm, color: RCOLORS.textSecondary, lineHeight: 18, backgroundColor: '#F8FAFC', padding: 8, borderRadius: RRADIUS.sm },
 
   sosContactRow: { flexDirection: 'row', gap: 8 },
-  callBtn: { flex: 1, height: 40, backgroundColor: RCOLORS.statusGreen, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  callBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '700' },
-  navSingleBtn: { flex: 1, height: 40, backgroundColor: '#F1F5F9', borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: '#CBD5E1' },
+  navSingleBtn: { flex: 1, height: 40, minHeight: 44, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: P.slate300 },
   navSingleBtnText: { color: RCOLORS.bgNavy, fontSize: RFONTS.xs, fontWeight: '700' },
 
   // Tiếp tế panel
-  supplyPanel: { backgroundColor: '#FFFBEB', borderRadius: RRADIUS.sm, padding: 10, gap: 10, borderWidth: 1, borderColor: '#FDE68A' },
-  supplyPanelTitle: { fontSize: 11, fontWeight: '800', color: '#92400E', letterSpacing: 0.5 },
-  supplyItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  supplyItemName: { fontSize: RFONTS.sm, fontWeight: '700', color: '#0F172A' },
-  supplyItemMeta: { fontSize: RFONTS.xs, color: '#64748B', marginTop: 2 },
 
-  stepperBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFF', borderRadius: RRADIUS.sm, borderWidth: 1, borderColor: '#CBD5E1', overflow: 'hidden' },
-  stepBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F5F9' },
+  stepperBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: P.white, borderRadius: RRADIUS.sm, borderWidth: 1, borderColor: P.slate300, overflow: 'hidden' },
+  stepBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: P.slate100 },
   stepValBox: { width: 40, height: 36, alignItems: 'center', justifyContent: 'center' },
   stepValText: { fontSize: RFONTS.sm, fontWeight: '800', color: RCOLORS.textPrimary },
 
-  confirmDeliveryBtn: { backgroundColor: '#0D9488', borderRadius: RRADIUS.sm, height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4 },
-  confirmDeliveryBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '800' },
+  confirmDeliveryBtn: { backgroundColor: P.green700, borderRadius: RRADIUS.sm, height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4 },
+  confirmDeliveryBtnText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '800' },
 
-  sosOptionsBtn: { backgroundColor: RCOLORS.bgNavy, borderRadius: RRADIUS.md, height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4 },
-  sosOptionsBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '800' },
+  sosOptionsBtn: { backgroundColor: RCOLORS.action, borderRadius: RRADIUS.md, height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4 },
+  sosOptionsBtnText: { color: P.white, fontSize: RFONTS.sm, fontWeight: '800' },
 
   emptyNote: { textAlign: 'center', color: RCOLORS.textHint, fontSize: RFONTS.sm, marginVertical: 10 },
 
   // Available SOS
-  availableSosRow: { padding: 12, borderRadius: RRADIUS.md, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', gap: 8 },
-  availableSosTime: { fontSize: RFONTS.xs, fontWeight: '600', color: RCOLORS.textHint },
-  availableSosAddress: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary },
-  availableSosNote: { fontSize: RFONTS.xs, color: RCOLORS.textHint },
+  availableSosRow: { padding: 12, borderRadius: RRADIUS.md, backgroundColor: P.slate50, borderWidth: 1, borderColor: P.slate200, gap: 8 },
   claimSosBtn: { alignSelf: 'flex-end', backgroundColor: RCOLORS.bgNavy, paddingHorizontal: 12, height: 38, borderRadius: RRADIUS.sm, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  claimSosBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '700' },
+  claimSosBtnText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '700' },
 
   // Collapsible section
   collapsibleHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   subText: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, lineHeight: 18 },
   presetChipRow: { flexDirection: 'row', gap: 8, paddingVertical: 4 },
-  presetChip: { paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#F1F5F9', borderRadius: RRADIUS.full, borderWidth: 1, borderColor: '#E2E8F0' },
+  presetChip: { paddingHorizontal: 12, paddingVertical: 6, backgroundColor: P.slate100, borderRadius: RRADIUS.full, borderWidth: 1, borderColor: P.slate200 },
   presetChipActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
   presetChipText: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, fontWeight: '600' },
-  presetChipTextActive: { color: '#FFF' },
+  presetChipTextActive: { color: P.white },
 
   supportInputRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  supportTypeInput: { flex: 1, height: 44, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: RRADIUS.sm, paddingHorizontal: 12, fontSize: RFONTS.sm, color: RCOLORS.textPrimary, backgroundColor: '#FFF' },
-  qtyStepper: { flexDirection: 'row', alignItems: 'center', height: 44, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: RRADIUS.sm, backgroundColor: '#FFF' },
-  qtyBtn: { width: 34, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC' },
+  supportTypeInput: { flex: 1, height: 44, borderWidth: 1, borderColor: P.slate300, borderRadius: RRADIUS.sm, paddingHorizontal: 12, fontSize: RFONTS.sm, color: RCOLORS.textPrimary, backgroundColor: P.white },
+  qtyStepper: { flexDirection: 'row', alignItems: 'center', height: 44, borderWidth: 1, borderColor: P.slate300, borderRadius: RRADIUS.sm, backgroundColor: P.white },
+  qtyBtn: { width: 34, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: P.slate50 },
   qtyVal: { width: 34, textAlign: 'center', fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
 
   sendSupportBtn: { backgroundColor: RCOLORS.bgNavy, borderRadius: RRADIUS.md, height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  sendSupportBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '700' },
+  sendSupportBtnText: { color: P.white, fontSize: RFONTS.sm, fontWeight: '700' },
 
-  divider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 4 },
+  divider: { height: 1, backgroundColor: P.slate200, marginVertical: 4 },
   completeMissionBtn: { backgroundColor: RCOLORS.statusGreen, borderRadius: RRADIUS.md, height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  completeMissionBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '800' },
-  leaveMissionBtn: { height: 44, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#CBD5E1' },
+  completeMissionBtnOff: { backgroundColor: P.slate400 },
+  completeMissionBtnText: { color: P.white, fontSize: RFONTS.sm, fontWeight: '800' },
+  leaveMissionBtn: { height: 44, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: P.slate300 },
   leaveMissionBtnText: { color: RCOLORS.textSecondary, fontSize: RFONTS.sm, fontWeight: '600' },
 
   // Modal
   modalKeyboardArea: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
   modalOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: RSPACING.md },
-  modalCard: { width: '100%', maxWidth: 400, flexGrow: 0, flexShrink: 1, backgroundColor: '#FFF', borderRadius: RRADIUS.lg },
+  modalCard: { width: '100%', maxWidth: 400, flexGrow: 0, flexShrink: 1, backgroundColor: P.white, borderRadius: RRADIUS.lg },
   modalContent: { padding: RSPACING.base, gap: 14 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   modalTitle: { flex: 1, fontSize: RFONTS.md, fontWeight: '800', color: RCOLORS.textPrimary },
-  modalInput: { height: 100, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: RRADIUS.md, padding: 12, textAlignVertical: 'top', fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
+  modalInput: { height: 100, borderWidth: 1, borderColor: P.slate300, borderRadius: RRADIUS.md, padding: 12, textAlignVertical: 'top', fontSize: RFONTS.sm, color: RCOLORS.textPrimary },
   modalActionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end' },
-  modalCancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: RRADIUS.sm, backgroundColor: '#F1F5F9' },
+  modalCancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: RRADIUS.sm, backgroundColor: P.slate100 },
   modalCancelBtnText: { fontSize: RFONTS.sm, fontWeight: '600', color: RCOLORS.textSecondary },
-  modalSubmitBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: RRADIUS.sm, backgroundColor: RCOLORS.primary },
+  modalSubmitBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: RRADIUS.sm, backgroundColor: RCOLORS.action },
   releaseSosBtnText: { color: RCOLORS.primary },
   modalResolveBtn: { backgroundColor: RCOLORS.statusGreen },
   modalSubmitDisabled: { opacity: 0.5 },
-  modalSubmitBtnText: { fontSize: RFONTS.sm, fontWeight: '700', color: '#FFF' },
+  modalSubmitBtnText: { fontSize: RFONTS.sm, fontWeight: '700', color: P.white },
 });
 
 export default ActiveMissionScreen;

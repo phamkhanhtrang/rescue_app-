@@ -98,8 +98,9 @@ class SOSSignal(models.Model):
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default='PENDING', verbose_name='Trạng thái')
 
     # Vị trí GPS (TODO: nâng cấp PostGIS)
-    location_lat = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Vĩ độ')
-    location_lng = models.DecimalField(max_digits=10, decimal_places=7, verbose_name='Kinh độ')
+    # Chỉ trống với SOS từ phao Bluetooth chưa bắt được GPS.
+    location_lat = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='Vĩ độ')
+    location_lng = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='Kinh độ')
 
     emergency_type = models.CharField(
         max_length=100, blank=True, null=True,

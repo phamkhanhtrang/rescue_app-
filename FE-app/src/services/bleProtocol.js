@@ -44,6 +44,9 @@ export const DEFAULT_PATH_LOSS_EXPONENT = 3.0; // môi trường nhiều vật c
 
 // Tin nhắn soạn sẵn: chỉ truyền 1 byte mã, hai phía tự tra ra câu chữ.
 export const CITIZEN_MESSAGES = [
+  { code: 6, text: 'Đang ở trên mái nhà' },
+  { code: 7, text: 'Nước đang dâng nhanh' },
+  { code: 8, text: 'Có người bị thương' },
   { code: 1, text: 'Đang ở gác lửng sau nhà' },
   { code: 2, text: 'Cửa cuốn kẹt không mở được' },
   { code: 3, text: 'Có trẻ nhỏ bị sốt cao' },
@@ -55,11 +58,18 @@ export const RESCUER_MESSAGES = [
   { code: 101, text: 'Ca-nô đã tới đầu ngõ' },
   { code: 102, text: 'Hãy giơ cao đèn flash / vẫy khăn' },
   { code: 103, text: 'Giữ nguyên vị trí, đang tiếp cận gác lửng' },
-  { code: 104, text: 'Đã đưa phao cứu sinh vào cửa sổ' },
+  { code: 104, text: 'Đã đưa áo phao vào cửa sổ' },
   { code: 105, text: 'Toàn bộ gia đình bình tĩnh, ưu tiên trẻ em' },
 ];
 
-const MESSAGE_TEXT = {};
+// Máy nạn nhân tự trả lời lệnh gọi còi bằng gói MSG mang một trong các mã này.
+export const PING_ACK = { SIREN: 90, MUTED: 91, COOLDOWN: 92 };
+
+const MESSAGE_TEXT = {
+  [PING_ACK.SIREN]: 'Máy đã nhận lệnh, đang hú còi',
+  [PING_ACK.MUTED]: 'Máy đã nhận lệnh nhưng đang tắt âm còi',
+  [PING_ACK.COOLDOWN]: 'Máy vừa hú còi, chưa hú lại',
+};
 [...CITIZEN_MESSAGES, ...RESCUER_MESSAGES].forEach((m) => { MESSAGE_TEXT[m.code] = m.text; });
 
 export function messageTextForCode(code) {
@@ -169,6 +179,33 @@ function sha256(data) {
   const outView = new DataView(out.buffer);
   for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i], false);
   return out;
+}
+
+/** Khoá bí mật của chủ phao: chỉ gửi lên máy chủ khi chính chủ báo đã an toàn. */
+export function generateBeaconSecret() {
+  const bytes = new Uint8Array(16);
+  const webCrypto = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+  if (webCrypto?.getRandomValues) {
+    webCrypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return bytesToHex(bytes);
+}
+
+/** ID phao suy ra từ khoá bí mật. Phải khớp sos_id_from_secret() ở backend. */
+export function beaconIdFromSecret(secretHex) {
+  const digest = sha256(utf8ToBytes(`gp-beacon:${String(secretHex).toUpperCase()}`));
+  return new DataView(digest.buffer).getUint32(0, false);
+}
+
+/** Tạo cặp { sosId, secret }, tránh ID 0 và giá trị "tất cả". */
+export function generateBeaconIdentity() {
+  for (;;) {
+    const secret = generateBeaconSecret();
+    const sosId = beaconIdFromSecret(secret);
+    if (sosId !== 0 && sosId !== BROADCAST_ID) return { sosId, secret };
+  }
 }
 
 function keyToBytes(key) {

@@ -19,8 +19,16 @@ import CustomModal from '../../../components/common/CustomModal';
 import ActionLoading from '../../../components/common/ActionLoading';
 import usePendingAction from '../../../hooks/usePendingAction';
 import API from '../../../services/api';
-import { getEmergencyTypeWithIcon, getSosVerification, SOS_STATUS } from '../../../constants/symbols';
+import { EMERGENCY_TYPE, getSosVerification, SOS_STATUS } from '../../../constants/symbols';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS, LAYOUT } from '../../../constants/citizen/theme';
+import Ico from '../../../components/common/Ico';
+import { getEmergencyIconName } from '../../../constants/icons';
+import { P } from '../../../constants/palette';
+import { calculateDistanceKm, formatTimeAgo } from '../../../utils/rescuerFormatters';
+
+const CANCEL_REASONS = ['Tôi đã an toàn', 'Đã có người giúp', 'Bấm nhầm'];
+
+const formatKm = (km) => (km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1).replace('.', ',')} km`);
 
 const parseSosNote = (data) => {
   const rawNote = String(data?.note || '').trim();
@@ -73,6 +81,8 @@ export default function SOSTrackingScreen({ navigation, route }) {
   const [error, setError] = useState('');
   const { busy, run: runSosAction } = usePendingAction();
   const [message, setMessage] = useState('');
+  const [cancelVisible, setCancelVisible] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
 
   // Custom Modal State
   const [modalConfig, setModalConfig] = useState({
@@ -130,6 +140,25 @@ export default function SOSTrackingScreen({ navigation, route }) {
     });
   };
 
+  const openCancel = () => {
+    setCancelReason('');
+    setCancelVisible(true);
+  };
+
+  const confirmCancel = () => {
+    setCancelVisible(false);
+    return runSosAction(async () => {
+      try {
+        // Máy chủ luôn lưu lý do vào nhật ký nên vẫn gửi một câu khi người dùng bỏ qua.
+        setData(await API.sos.action(sosId, 'cancel', cancelReason || 'Người gửi không nêu lý do'));
+        setMessage('');
+        showModal('success', 'Đã hủy yêu cầu SOS', 'Nếu cần giúp lại, bạn có thể gửi SOS mới bất cứ lúc nào.');
+      } catch (e) {
+        showModal('error', 'Chưa hủy được', e.message || 'Đã xảy ra lỗi.');
+      }
+    });
+  };
+
   const upload = () => runSosAction(async () => {
     try {
       const choice = await ImagePicker.launchImageLibraryAsync({ quality: 0.65 });
@@ -154,11 +183,32 @@ export default function SOSTrackingScreen({ navigation, route }) {
 
   const lat = Number(data?.location_lat);
   const lng = Number(data?.location_lng);
-  const valid = Number.isFinite(lat) && Number.isFinite(lng);
+  const valid = Boolean(lat && lng); // SOS từ phao Bluetooth có thể chưa có vị trí
+
+  // Máy chủ chỉ trả vị trí đội khi nhiệm vụ đang chạy.
+  const team = data?.assigned_rescuer;
+  const teamDistanceKm = valid && data?.status !== 'RESOLVED' && data?.status !== 'CANCELLED'
+    ? calculateDistanceKm(lat, lng, team?.lat, team?.lng)
+    : null;
+  const teamCoord = teamDistanceKm === null ? null : { latitude: Number(team.lat), longitude: Number(team.lng) };
+  const mapRegion = teamCoord ? {
+    latitude: (lat + teamCoord.latitude) / 2,
+    longitude: (lng + teamCoord.longitude) / 2,
+    latitudeDelta: Math.max(0.01, Math.abs(lat - teamCoord.latitude) * 1.8),
+    longitudeDelta: Math.max(0.01, Math.abs(lng - teamCoord.longitude) * 1.4),
+  } : { latitude: lat, longitude: lng, latitudeDelta: 0.01, longitudeDelta: 0.01 };
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <SentinelHeader showBack onBack={() => navigation.goBack()} />
+      <SentinelHeader
+        showBack onBack={() => navigation.goBack()}
+        title="Theo dõi yêu cầu SOS"
+        right={(
+          <TouchableOpacity onPress={load} hitSlop={10} accessibilityRole="button" accessibilityLabel="Tải lại">
+            <Ico name="refresh" size={22} color={COLORS.textPrimary} />
+          </TouchableOpacity>
+        )}
+      />
       {busy && <ActionLoading />}
 
       <ScrollView
@@ -167,21 +217,9 @@ export default function SOSTrackingScreen({ navigation, route }) {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Header Title */}
-        <View style={styles.titleRow}>
-          <View style={styles.pulseDot} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>THEO DÕI TRỰC TIẾP</Text>
-            <Text style={styles.title}>Trạng Thái Cứu Hộ</Text>
-          </View>
-          <TouchableOpacity style={styles.refreshBtn} onPress={load} activeOpacity={0.8}>
-            <Text style={styles.refreshIcon}>↻</Text>
-          </TouchableOpacity>
-        </View>
-
         {!!error && (
           <View style={styles.errorBox}>
-            <Text style={styles.errorText}>⚠️ {error}</Text>
+            <Text style={styles.errorText}><Ico name="alert-outline" /> {error}</Text>
           </View>
         )}
 
@@ -214,20 +252,20 @@ export default function SOSTrackingScreen({ navigation, route }) {
                     </Text>
                   </View>
                   {!!data.emergency_type && (
-                    <View style={[styles.badge, { backgroundColor: '#F1F5F9' }]}>
-                      <Text style={[styles.badgeText, { color: '#334155' }]}>
-                        {getEmergencyTypeWithIcon(data.emergency_type)}
+                    <View style={[styles.badge, { backgroundColor: P.slate100 }]}>
+                      <Text style={[styles.badgeText, { color: P.slate700 }]}>
+                        <Ico name={getEmergencyIconName(data.emergency_type)} size={14} /> {EMERGENCY_TYPE[data.emergency_type]?.label || data.emergency_type}
                       </Text>
                     </View>
                   )}
                 </View>
 
                 {data.verification_status === 'CHECKING' && (
-                  <View style={{ marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#FFF8E1', borderWidth: 1, borderColor: '#FFE082' }}>
-                    <Text style={{ color: '#E65100', fontWeight: '700', fontSize: 13, marginBottom: 4 }}>
+                  <View style={{ marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: P.amber50, borderWidth: 1, borderColor: P.amber200 }}>
+                    <Text style={{ color: P.orange600, fontWeight: '700', fontSize: 13, marginBottom: 4 }}>
                       Yêu cầu đang được kiểm tra lại
                     </Text>
-                    <Text style={{ color: '#BF360C', fontSize: 12, lineHeight: 18 }}>
+                    <Text style={{ color: P.amber700, fontSize: 12, lineHeight: 18 }}>
                       Thông tin hiện tại chưa đủ rõ hoặc cần đối chiếu thêm. Nếu đây là tình huống khẩn cấp, vui lòng cập nhật mô tả chi tiết bên dưới để được hỗ trợ nhanh hơn.
                     </Text>
                   </View>
@@ -238,18 +276,18 @@ export default function SOSTrackingScreen({ navigation, route }) {
                   const reasonText = flags.map(f => f.text).filter(Boolean).join(' ')
                     || 'Thông tin gửi lên có dấu hiệu chưa hợp lệ hoặc là tin thử nghiệm.';
                   return (
-                    <View style={{ marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#FFEBEE', borderWidth: 1, borderColor: '#FFCDD2' }}>
-                      <Text style={{ color: '#C62828', fontWeight: '700', fontSize: 13, marginBottom: 4 }}>
+                    <View style={{ marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: P.red50, borderWidth: 1, borderColor: P.red200 }}>
+                      <Text style={{ color: P.red600, fontWeight: '700', fontSize: 13, marginBottom: 4 }}>
                         Yêu cầu SOS không được chấp nhận
                       </Text>
-                      <Text style={{ color: '#B71C1C', fontSize: 12, lineHeight: 18 }}>
+                      <Text style={{ color: P.red700, fontSize: 12, lineHeight: 18 }}>
                         {reasonText}
                       </Text>
                       <TouchableOpacity
-                        style={{ marginTop: 8, backgroundColor: '#C62828', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignSelf: 'flex-start' }}
+                        style={{ marginTop: 8, backgroundColor: P.red600, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignSelf: 'flex-start' }}
                         onPress={() => navigation.replace('SOSScreen')}
                       >
-                        <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 12 }}>Gửi lại SOS mới</Text>
+                        <Text style={{ color: P.white, fontWeight: '700', fontSize: 12 }}>Gửi lại SOS mới</Text>
                       </TouchableOpacity>
                     </View>
                   );
@@ -266,12 +304,12 @@ export default function SOSTrackingScreen({ navigation, route }) {
 
                 <View style={styles.lineDivider} />
 
-                <Text style={styles.metaLabel}>MÃ THEO DÕI SOS</Text>
+                <Text style={styles.metaLabel}>Mã theo dõi SOS</Text>
                 <Text selectable style={styles.metaValue}>
                   #{String(data.id || '').slice(0, 8).toUpperCase()}
                 </Text>
-                <Text style={styles.infoText}>👥 Số người cần trợ giúp: {data.people_count} người</Text>
-                {!!data.note && <Text style={styles.infoText}>📝 Ghi chú:</Text>}
+                <Text style={styles.infoText}><Ico name="account-group-outline" /> Số người cần trợ giúp: {data.people_count} người</Text>
+                {!!data.note && <Text style={styles.infoText}><Ico name="text" /> Ghi chú:</Text>}
 
                 {(() => {
                   const parsed = parseSosNote(data);
@@ -313,13 +351,16 @@ export default function SOSTrackingScreen({ navigation, route }) {
                 <MapView
                   provider={PROVIDER_GOOGLE}
                   style={StyleSheet.absoluteFillObject}
-                  initialRegion={{ latitude: lat, longitude: lng, latitudeDelta: 0.01, longitudeDelta: 0.01 }}
+                  region={mapRegion}
                   scrollEnabled={false}
                 >
-                  <Marker coordinate={{ latitude: lat, longitude: lng }} title="Vị trí của bạn" />
+                  <Marker coordinate={{ latitude: lat, longitude: lng }} title="Vị trí cần cứu" />
+                  {teamCoord && (
+                    <Marker coordinate={teamCoord} pinColor="blue" title="Đội cứu hộ" description={team.name} />
+                  )}
                 </MapView>
                 <View style={styles.mapLabel}>
-                  <Text style={styles.mapLabelText}>📍 {data.address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`}</Text>
+                  <Text style={styles.mapLabelText}><Ico name="map-marker-outline" /> {data.address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`}</Text>
                 </View>
               </View>
             )}
@@ -328,14 +369,19 @@ export default function SOSTrackingScreen({ navigation, route }) {
             {data.assigned_rescuer && (
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>Đội phụ trách cứu hộ</Text>
-                <Text style={styles.rescuerName}>🚒 {data.assigned_rescuer.name}</Text>
+                <Text style={styles.rescuerName}><Ico name="fire-truck" /> {data.assigned_rescuer.name}</Text>
+                {teamCoord && (
+                  <Text style={styles.infoText}>
+                    <Ico name="map-marker-distance" /> Cách khoảng {formatKm(teamDistanceKm)} (đường chim bay){team.location_updated_at ? ` · vị trí gửi ${formatTimeAgo(team.location_updated_at).toLowerCase()}` : ''}
+                  </Text>
+                )}
                 {!!data.assigned_rescuer.phone && (
                   <TouchableOpacity
                     style={styles.callBtn}
                     onPress={() => Linking.openURL(`tel:${data.assigned_rescuer.phone}`)}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.callBtnText}>📞 GỌI ĐỘI PHỤ TRÁCH ({data.assigned_rescuer.phone})</Text>
+                    <Text style={styles.callBtnText}><Ico name="phone" /> Gọi đội phụ trách ({data.assigned_rescuer.phone})</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -351,7 +397,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
                     <View
                       style={[
                         styles.eventDot,
-                        i === (data.events.length - 1) && { backgroundColor: COLORS.primary },
+                        i === (data.events.length - 1) && { backgroundColor: COLORS.action },
                       ]}
                     />
                     <View style={{ flex: 1 }}>
@@ -388,7 +434,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
                       onPress={() => act('update')}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.primaryBtnText}>GỬI THÔNG TIN BỔ SUNG</Text>
+                      <Text style={styles.primaryBtnText}>Gửi thông tin bổ sung</Text>
                     </TouchableOpacity>
 
                     <View style={styles.btnRow}>
@@ -397,7 +443,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
                         onPress={upload}
                         disabled={busy}
                       >
-                        <Text style={styles.secondaryBtnText}>📷 THÊM ẢNH</Text>
+                        <Text style={styles.secondaryBtnText}><Ico name="camera-outline" /> Thêm ảnh</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -405,16 +451,16 @@ export default function SOSTrackingScreen({ navigation, route }) {
                         onPress={() => act('worsened')}
                         disabled={busy}
                       >
-                        <Text style={styles.dangerBtnText}>🚨 KHẨN CẤP HƠN</Text>
+                        <Text style={styles.dangerBtnText}><Ico name="alarm-light-outline" /> Khẩn cấp hơn</Text>
                       </TouchableOpacity>
                     </View>
 
                     <TouchableOpacity
                       style={styles.secondaryBtn}
-                      onPress={() => act('cancel')}
+                      onPress={openCancel}
                       disabled={busy}
                     >
-                      <Text style={styles.secondaryBtnText}>HỦY YÊU CẦU (KHÔNG CẦN GIÚP NỮA)</Text>
+                      <Text style={styles.secondaryBtnText}>Hủy yêu cầu (không cần giúp nữa)</Text>
                     </TouchableOpacity>
                   </>
                 )}
@@ -426,7 +472,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
                       disabled={busy}
                       onPress={() => act('confirmed')}
                     >
-                      <Text style={styles.primaryBtnText}>✓ ĐÃ ĐƯỢC HỖ TRỢ</Text>
+                      <Text style={styles.primaryBtnText}><Ico name="check" /> Đã được hỗ trợ</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -434,7 +480,7 @@ export default function SOSTrackingScreen({ navigation, route }) {
                       disabled={busy}
                       onPress={() => act('still_need_help')}
                     >
-                      <Text style={styles.dangerBtnText}>⚠ VẪN CẦN GIÚP</Text>
+                      <Text style={styles.dangerBtnText}><Ico name="alert-outline" /> Vẫn cần giúp</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -442,9 +488,38 @@ export default function SOSTrackingScreen({ navigation, route }) {
             )}
           </>
         ) : (
-          <ActivityIndicator size="large" color={COLORS.primary} style={{ marginVertical: 30 }} />
+          <ActivityIndicator size="large" color={COLORS.action} style={{ marginVertical: 30 }} />
         )}
       </ScrollView>
+
+      <CustomModal
+        visible={cancelVisible}
+        type="danger"
+        title="Hủy yêu cầu SOS?"
+        message="Đội cứu hộ sẽ không đến nữa. Chỉ hủy khi bạn không còn cần giúp."
+        confirmText="Hủy yêu cầu"
+        cancelText="Giữ lại"
+        onConfirm={confirmCancel}
+        onCancel={() => setCancelVisible(false)}
+      >
+        <View style={styles.reasonBox}>
+          <Text style={styles.reasonLabel}>Lý do (không bắt buộc)</Text>
+          {CANCEL_REASONS.map(reason => {
+            const selected = cancelReason === reason;
+            return (
+              <TouchableOpacity
+                key={reason}
+                style={[styles.reasonChip, selected && styles.reasonChipActive]}
+                onPress={() => setCancelReason(selected ? '' : reason)}
+                activeOpacity={0.8}
+                accessibilityState={{ selected }}
+              >
+                <Text style={[styles.reasonText, selected && styles.reasonTextActive]}>{reason}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </CustomModal>
 
       {/* Custom Alert Modal */}
       <CustomModal
@@ -462,23 +537,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bgLight },
   content: { padding: LAYOUT.screenPadding, paddingBottom: 36, gap: SPACING.md },
 
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  pulseDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.statusGreen },
-  kicker: { fontSize: 11, fontWeight: '800', color: COLORS.statusGreen, letterSpacing: 1 },
-  title: { fontSize: 22, fontWeight: '900', color: COLORS.textPrimary },
-  refreshBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.bgWhite,
-  },
-  refreshIcon: { fontSize: 20, color: COLORS.textPrimary },
-
-  errorBox: { padding: 12, borderRadius: RADIUS.md, backgroundColor: '#FFEBEE' },
+  errorBox: { padding: 12, borderRadius: RADIUS.md, backgroundColor: P.red50 },
   errorText: { color: COLORS.primary, fontSize: 13 },
 
   statusCard: {
@@ -496,11 +555,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  badgeText: { fontSize: 11, fontWeight: '800' },
+  badgeText: { fontSize: 12, fontWeight: '800' },
   statusTitle: { fontSize: 20, fontWeight: '900', color: COLORS.textPrimary },
   mutedText: { fontSize: 12, color: COLORS.textHint },
   lineDivider: { height: 1, backgroundColor: COLORS.border, marginVertical: 4 },
-  metaLabel: { fontSize: 10, fontWeight: '800', color: COLORS.textHint, letterSpacing: 1 },
+  metaLabel: { fontSize: 12, fontWeight: '800', color: COLORS.textHint },
   metaValue: { fontSize: 14, fontWeight: '700', color: COLORS.textPrimary },
   infoText: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 19 },
   infoLabel: { fontWeight: '700', color: COLORS.textPrimary },
@@ -516,7 +575,7 @@ const styles = StyleSheet.create({
     padding: 8,
     borderRadius: 8,
   },
-  mapLabelText: { color: '#FFF', fontSize: 12, fontWeight: '600' },
+  mapLabelText: { color: P.white, fontSize: 12, fontWeight: '600' },
 
   card: {
     backgroundColor: COLORS.bgWhite,
@@ -530,17 +589,17 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 16, fontWeight: '900', color: COLORS.textPrimary },
   rescuerName: { fontSize: 15, fontWeight: '700', color: COLORS.textPrimary },
   callBtn: {
-    backgroundColor: '#1565C0',
+    backgroundColor: P.blue700,
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
     marginTop: 4,
   },
-  callBtnText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
+  callBtnText: { color: P.white, fontWeight: '800', fontSize: 13 },
 
   eventRow: { flexDirection: 'row', gap: 10, paddingVertical: 4 },
   eventDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.border, marginTop: 5 },
-  eventTime: { fontSize: 11, fontWeight: '700', color: COLORS.textHint },
+  eventTime: { fontSize: 12, fontWeight: '700', color: COLORS.textHint },
   eventMessage: { fontSize: 13, color: COLORS.textSecondary, marginTop: 2 },
 
   input: {
@@ -556,11 +615,11 @@ const styles = StyleSheet.create({
   primaryBtn: {
     height: 48,
     borderRadius: 12,
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.action,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryBtnText: { color: '#FFF', fontSize: 10, fontWeight: '700' },
+  primaryBtnText: { color: P.white, fontSize: 12, fontWeight: '700' },
   secondaryBtn: {
     height: 44,
     borderRadius: 12,
@@ -568,9 +627,9 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: P.slate50,
   },
-  secondaryBtnText: { color: COLORS.textSecondary, fontSize: 10, fontWeight: '700' },
+  secondaryBtnText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
   dangerOutlineBtn: {
     height: 44,
     borderRadius: 12,
@@ -579,6 +638,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dangerBtnText: { color: COLORS.primary, fontSize: 10, fontWeight: '700' },
+  dangerBtnText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   btnRow: { flexDirection: 'row', gap: 8 },
+
+  reasonBox: { alignSelf: 'stretch', gap: 8, marginBottom: 16 },
+  reasonLabel: { fontSize: 13, color: COLORS.textSecondary },
+  reasonChip: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.bgWhite,
+  },
+  reasonChipActive: { borderColor: COLORS.action, backgroundColor: P.blue50 },
+  reasonText: { fontSize: 14, color: COLORS.textPrimary },
+  reasonTextActive: { color: COLORS.action, fontWeight: '700' },
 });

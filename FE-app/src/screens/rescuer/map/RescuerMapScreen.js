@@ -33,7 +33,7 @@ import API from '../../../services/api';
 import { layoutPoints, zoomFromRegion } from '../../../utils/mapLayout';
 import { getReportRoad, isMapPointValid, reportToPoint, sosToPoint, teamToPoint, zoneToPoint } from '../../../utils/mapPoints';
 import {
-  ACTIVE_MISSION_STATUSES, getHazardIcon, getSosVerification, SEVERITY, SOS_STATUS, TEAM, ZONE,
+  ACTIVE_MISSION_STATUSES, getHazardIcon, getSosVerification, SEVERITY, SOS_STATUS,
 } from '../../../constants/symbols';
 import { MapClusters, MapLegendRows, RoundPin, SosPin, TeamPin, ZoneArea, ZonePin } from '../../../components/common/MapSymbols';
 import { useAuth } from '../../../context/AuthContext';
@@ -45,6 +45,9 @@ import {
   formatDistanceKm,
   getEmergencyTypeLabel,
 } from '../../../utils/rescuerFormatters';
+import Ico from '../../../components/common/Ico';
+import { getHazardIconName, TEAM_ICON_NAME, ZONE_ICON_NAME } from '../../../constants/icons';
+import { P } from '../../../constants/palette';
 
 
 const RescuerMapScreen = ({ navigation }) => {
@@ -158,7 +161,6 @@ const RescuerMapScreen = ({ navigation }) => {
       return;
     }
     try {
-      setVotingHazard(true);
       if (verdict === 'HIDE') {
         await API.fieldReports.vote(reportId, { verdict: 'HIDE', mark_rejected: true });
         setSelectedItem(null);
@@ -166,7 +168,7 @@ const RescuerMapScreen = ({ navigation }) => {
         setModalConfig({
           visible: true,
           type: 'success',
-          title: '✓ Đã ẩn điểm báo cáo',
+          title: 'Đã ẩn điểm báo cáo',
           message: 'Điểm ngập/chặn đã được ẩn khỏi bản đồ chung.',
         });
         return;
@@ -185,7 +187,7 @@ const RescuerMapScreen = ({ navigation }) => {
       setModalConfig({
         visible: true,
         type: 'success',
-        title: '✓ Đã cập nhật hiện trường',
+        title: 'Đã cập nhật hiện trường',
         message: `Đã ghi nhận đánh giá của Đội cứu hộ (${updated.status_display || updated.status}).`,
       });
     } catch (err) {
@@ -207,7 +209,7 @@ const RescuerMapScreen = ({ navigation }) => {
             visible: true,
             type: 'warning',
             title: 'Quyền GPS chưa cấp',
-            message: 'Ứng dụng cần quyền vị trí để định vị và điều hướng tác chiến.',
+            message: 'Ứng dụng cần quyền vị trí để định vị và dẫn đường.',
           });
         } else {
           const lastLoc = await Location.getLastKnownPositionAsync();
@@ -307,7 +309,7 @@ const RescuerMapScreen = ({ navigation }) => {
             style={[styles.filterChip, filterMode === 'ALL' && styles.filterChipActiveNavy]}
             onPress={() => setFilterMode('ALL')}
           >
-            <MaterialCommunityIcons name="layers-outline" size={16} color={filterMode === 'ALL' ? '#FFF' : RCOLORS.textSecondary} />
+            <MaterialCommunityIcons name="layers-outline" size={16} color={filterMode === 'ALL' ? P.white : RCOLORS.textSecondary} />
             <Text style={[styles.filterChipText, filterMode === 'ALL' && styles.filterChipTextActive]}>
               Tất cả ({sosList.length + zones.length + fieldReports.length + otherRescuers.length})
             </Text>
@@ -317,7 +319,7 @@ const RescuerMapScreen = ({ navigation }) => {
             style={[styles.filterChip, filterMode === 'SOS' && styles.filterChipActiveRed]}
             onPress={() => setFilterMode('SOS')}
           >
-            <MaterialCommunityIcons name="alert-octagon" size={16} color={filterMode === 'SOS' ? '#FFF' : RCOLORS.primary} />
+            <MaterialCommunityIcons name="alert-octagon" size={16} color={filterMode === 'SOS' ? P.white : RCOLORS.primary} />
             <Text style={[styles.filterChipText, filterMode === 'SOS' && styles.filterChipTextActive]}>
               Điểm SOS ({sosList.length})
             </Text>
@@ -327,7 +329,7 @@ const RescuerMapScreen = ({ navigation }) => {
             style={[styles.filterChip, filterMode === 'HAZARDS' && styles.filterChipActiveOrange]}
             onPress={() => setFilterMode('HAZARDS')}
           >
-            <MaterialCommunityIcons name="waves" size={16} color={filterMode === 'HAZARDS' ? '#FFF' : '#EA580C'} />
+            <MaterialCommunityIcons name="waves" size={16} color={filterMode === 'HAZARDS' ? P.white : P.orange600} />
             <Text style={[styles.filterChipText, filterMode === 'HAZARDS' && styles.filterChipTextActive]}>
               Điểm ngập/Chặn ({fieldReports.length})
             </Text>
@@ -337,7 +339,7 @@ const RescuerMapScreen = ({ navigation }) => {
             style={[styles.filterChip, filterMode === 'ZONES' && styles.filterChipActiveOrange]}
             onPress={() => setFilterMode('ZONES')}
           >
-            <MaterialCommunityIcons name="map-marker-radius" size={16} color={filterMode === 'ZONES' ? '#FFF' : '#EA580C'} />
+            <MaterialCommunityIcons name="map-marker-radius" size={16} color={filterMode === 'ZONES' ? P.white : P.orange600} />
             <Text style={[styles.filterChipText, filterMode === 'ZONES' && styles.filterChipTextActive]}>
               Vùng sự cố ({zones.length})
             </Text>
@@ -347,7 +349,7 @@ const RescuerMapScreen = ({ navigation }) => {
             style={[styles.filterChip, filterMode === 'RESCUERS' && styles.filterChipActiveBlue]}
             onPress={() => setFilterMode('RESCUERS')}
           >
-            <MaterialCommunityIcons name="account-group" size={16} color={filterMode === 'RESCUERS' ? '#FFF' : RCOLORS.bgBlue} />
+            <MaterialCommunityIcons name="account-group" size={16} color={filterMode === 'RESCUERS' ? P.white : RCOLORS.bgBlue} />
             <Text style={[styles.filterChipText, filterMode === 'RESCUERS' && styles.filterChipTextActive]}>
               Đồng đội ({otherRescuers.length})
             </Text>
@@ -359,8 +361,8 @@ const RescuerMapScreen = ({ navigation }) => {
       <View style={styles.mapContainer}>
         {loading ? (
           <View style={styles.center}>
-            <ActivityIndicator size="large" color={RCOLORS.primary} />
-            <Text style={styles.loadingText}>Đang tải bản đồ tác chiến...</Text>
+            <ActivityIndicator size="large" color={RCOLORS.action} />
+            <Text style={styles.loadingText}>Đang tải bản đồ...</Text>
           </View>
         ) : (
           <>
@@ -389,7 +391,7 @@ const RescuerMapScreen = ({ navigation }) => {
                   anchor={{ x: 0.5, y: 0.5 }}
                 >
                   <View style={styles.myLocationPin} collapsable={false} pointerEvents="none">
-                    <MaterialCommunityIcons name="shield-account" size={20} color="#FFF" />
+                    <MaterialCommunityIcons name="shield-account" size={20} color={P.white} />
                   </View>
                 </Marker>
               )}
@@ -447,7 +449,7 @@ const RescuerMapScreen = ({ navigation }) => {
                 const isReceding = rep.status === 'RECEDING';
                 const isVer = rep.status === 'VERIFIED' || rep.is_verified;
                 const isCleared = rep.status === 'CLEARED';
-                const col = isCleared ? '#16A34A' : isReceding ? '#D97706' : isVer ? '#DC2626' : '#EA580C';
+                const col = isCleared ? P.green600 : isReceding ? P.amber600 : isVer ? P.red600 : P.orange600;
                 const roadCoords = getReportRoad(rep);
                 const hasSegment = roadCoords.length >= 2;
                 const voteCount = rep.total_votes || rep.report_count || 1;
@@ -457,7 +459,7 @@ const RescuerMapScreen = ({ navigation }) => {
                       <>
                         <Polyline
                           coordinates={roadCoords}
-                          strokeColor="#FFFFFF"
+                          strokeColor={P.white}
                           strokeWidth={9}
                           zIndex={2}
                         />
@@ -493,7 +495,7 @@ const RescuerMapScreen = ({ navigation }) => {
                             color={col}
                             icon={getHazardIcon(rep.hazard_type)}
                             size={26}
-                            borderColor={isReceding ? '#FEF08A' : '#FFFFFF'}
+                            borderColor={isReceding ? P.amber200 : P.white}
                           />
                         </View>
                         <View
@@ -503,15 +505,15 @@ const RescuerMapScreen = ({ navigation }) => {
                             minWidth: 16,
                             height: 16,
                             borderRadius: 8,
-                            backgroundColor: '#0F172A',
+                            backgroundColor: P.slate900,
                             borderWidth: 1.5,
-                            borderColor: '#FFF',
+                            borderColor: P.white,
                             alignItems: 'center',
                             justifyContent: 'center',
                             paddingHorizontal: 3,
                           }}
                         >
-                          <Text style={{ color: '#FFF', fontSize: 9, fontWeight: '800', includeFontPadding: false }}>{voteCount}</Text>
+                          <Text style={{ color: P.white, fontSize: 12, fontWeight: '800', includeFontPadding: false }}>{voteCount}</Text>
                         </View>
                       </View>
                     </Marker>
@@ -543,9 +545,9 @@ const RescuerMapScreen = ({ navigation }) => {
                 <MaterialCommunityIcons
                   name="format-list-bulleted"
                   size={16}
-                  color={showSideMenu ? '#FFF' : RCOLORS.bgNavy}
+                  color={showSideMenu ? P.white : RCOLORS.bgNavy}
                 />
-                <Text style={[styles.mapPillText, showSideMenu && { color: '#FFF' }]}>Danh sách</Text>
+                <Text style={[styles.mapPillText, showSideMenu && { color: P.white }]}>Danh sách</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -555,13 +557,13 @@ const RescuerMapScreen = ({ navigation }) => {
                 <MaterialCommunityIcons
                   name="information-outline"
                   size={16}
-                  color={showLegend ? '#FFF' : RCOLORS.bgNavy}
+                  color={showLegend ? P.white : RCOLORS.bgNavy}
                 />
-                <Text style={[styles.mapPillText, showLegend && { color: '#FFF' }]}>Chú giải</Text>
+                <Text style={[styles.mapPillText, showLegend && { color: P.white }]}>Chú giải</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.mapPillBtn, { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' }]}
+                style={[styles.mapPillBtn, { backgroundColor: P.red50, borderColor: P.red300 }]}
                 onPress={() =>
                   navigation.navigate('FieldReportScreen', {
                     initialCoords: currentLocation
@@ -570,8 +572,8 @@ const RescuerMapScreen = ({ navigation }) => {
                   })
                 }
               >
-                <MaterialCommunityIcons name="alert-plus-outline" size={16} color="#DC2626" />
-                <Text style={[styles.mapPillText, { color: '#DC2626' }]}>Báo ngập/chặn</Text>
+                <MaterialCommunityIcons name="alert-plus-outline" size={16} color={P.red600} />
+                <Text style={[styles.mapPillText, { color: P.red600 }]}>Báo ngập/chặn</Text>
               </TouchableOpacity>
             </View>
 
@@ -588,7 +590,7 @@ const RescuerMapScreen = ({ navigation }) => {
                   }
                 }}
               >
-                <MaterialCommunityIcons name="crosshairs-gps" size={22} color="#1D4ED8" />
+                <MaterialCommunityIcons name="crosshairs-gps" size={22} color={P.blue700} />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -598,7 +600,7 @@ const RescuerMapScreen = ({ navigation }) => {
                 <MaterialCommunityIcons
                   name={mapType === 'standard' ? 'satellite-variant' : 'map'}
                   size={22}
-                  color={mapType === 'satellite' ? '#FFF' : RCOLORS.bgNavy}
+                  color={mapType === 'satellite' ? P.white : RCOLORS.bgNavy}
                 />
               </TouchableOpacity>
 
@@ -608,7 +610,7 @@ const RescuerMapScreen = ({ navigation }) => {
                 disabled={refreshing}
               >
                 {refreshing ? (
-                  <ActivityIndicator size="small" color={RCOLORS.primary} />
+                  <ActivityIndicator size="small" color={RCOLORS.action} />
                 ) : (
                   <MaterialCommunityIcons name="refresh" size={22} color={RCOLORS.bgNavy} />
                 )}
@@ -618,8 +620,8 @@ const RescuerMapScreen = ({ navigation }) => {
             {/* Chú giải nổi */}
             {showLegend && (
               <View style={styles.legendPanel}>
-                <Text style={styles.legendTitle}>CHÚ GIẢI BẢN ĐỒ</Text>
-                <MapLegendRows showSos color="#E2E8F0" />
+                <Text style={styles.legendTitle}>Chú giải bản đồ</Text>
+                <MapLegendRows showSos color={P.slate200} />
                 <View style={styles.legendRow}>
                   <View style={[styles.legendDot, { backgroundColor: RCOLORS.statusGreen }]} />
                   <Text style={styles.legendLabel}>Vị trí của bạn</Text>
@@ -634,10 +636,10 @@ const RescuerMapScreen = ({ navigation }) => {
       {!loading && (
         <View style={styles.bottomCommandBar}>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.commandBarLabel}>KHU VỰC NHIỆM VỤ ĐANG THỰC HIỆN</Text>
+            <Text style={styles.commandBarLabel}>Khu vực nhiệm vụ đang thực hiện</Text>
             <Text style={styles.commandBarValue} numberOfLines={1}>
               {deployedZone
-                ? `📍 ${formatZoneDisplayName(deployedZone.name, deployedZone.description, deployedZone.id)}`
+                ? `${formatZoneDisplayName(deployedZone.name, deployedZone.description, deployedZone.id)}`
                 : (activeMission ? 'Nhiệm vụ trực tiếp' : 'Chưa nhận nhiệm vụ')}
             </Text>
             {deployedZone && currentLocation && validCoords(deployedZone.location_lat, deployedZone.location_lng) ? (
@@ -660,15 +662,15 @@ const RescuerMapScreen = ({ navigation }) => {
                 formatZoneDisplayName(deployedZone.name, deployedZone.description, deployedZone.id)
               )}
             >
-              <MaterialCommunityIcons name="navigation-variant" size={18} color="#FFF" />
-              <Text style={styles.commandNavBtnText}>DẪN ĐƯỜNG</Text>
+              <MaterialCommunityIcons name="navigation-variant" size={18} color={P.white} />
+              <Text style={styles.commandNavBtnText}>Dẫn đường</Text>
             </TouchableOpacity>
           ) : (
             <TouchableOpacity
               style={styles.commandSelectBtn}
               onPress={() => navigation.navigate('MissionsTab', { screen: 'ZoneListScreen' })}
             >
-              <Text style={styles.commandSelectBtnText}>CHỌN VÙNG →</Text>
+              <Text style={styles.commandSelectBtnText}>Chọn vùng</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -732,10 +734,12 @@ const RescuerMapScreen = ({ navigation }) => {
                 return (
                   <View style={styles.detailBox}>
                     <View style={styles.detailTitleRow}>
-                      <View style={[styles.detailTypeIcon, { backgroundColor: type === 'sos' ? '#FEF2F2' : type === 'zone' || type === 'hazard' ? '#FFF7ED' : '#EFF6FF' }]}>
-                        <Text style={{ fontSize: 22 }}>
-                          {type === 'sos' ? '🆘' : type === 'hazard' ? getHazardIcon(item.hazard_type) : type === 'zone' ? ZONE.icon : TEAM.icon}
-                        </Text>
+                      <View style={[styles.detailTypeIcon, { backgroundColor: type === 'sos' ? P.red50 : type === 'zone' || type === 'hazard' ? P.amber50 : P.blue50 }]}>
+                        <Ico
+                          name={type === 'sos' ? 'alarm-light-outline' : type === 'hazard' ? getHazardIconName(item.hazard_type) : type === 'zone' ? ZONE_ICON_NAME : TEAM_ICON_NAME}
+                          size={24}
+                          color={type === 'sos' ? P.red700 : type === 'zone' || type === 'hazard' ? P.orange600 : P.blue700}
+                        />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.detailHeaderTitle}>{title}</Text>
@@ -760,16 +764,16 @@ const RescuerMapScreen = ({ navigation }) => {
                     {type === 'sos' && (
                       <View style={styles.detailDataBox}>
                         <Text style={styles.detailItemText}>
-                          👥 Số lượng cần cứu: <Text style={{ fontWeight: '700', color: RCOLORS.textPrimary }}>{item.people_count || 1} người</Text>
+                          <Ico name="account-group-outline" /> Số lượng cần cứu: <Text style={{ fontWeight: '700', color: RCOLORS.textPrimary }}>{item.people_count || 1} người</Text>
                         </Text>
-                        <Text style={styles.detailItemText}>📍 Địa chỉ: {parsedSos?.address || item.address || 'Đang cập nhật'}</Text>
+                        <Text style={styles.detailItemText}><Ico name="map-marker-outline" /> Địa chỉ: {parsedSos?.address || item.address || 'Đang cập nhật'}</Text>
                         {!!parsedSos?.cleanNote && (
-                          <Text style={styles.detailItemText}>💬 Tình huống: {parsedSos.cleanNote}</Text>
+                          <Text style={styles.detailItemText}><Ico name="message-text-outline" /> Tình huống: {parsedSos.cleanNote}</Text>
                         )}
                         {!!item.fake_sos_warning && (
-                          <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5' }}>
-                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
-                              ⚠️ {item.fake_sos_warning}
+                          <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: P.red50, borderWidth: 1, borderColor: P.red300 }}>
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: P.red900 }}>
+                              <Ico name="alert-outline" /> {item.fake_sos_warning}
                             </Text>
                           </View>
                         )}
@@ -790,38 +794,38 @@ const RescuerMapScreen = ({ navigation }) => {
                         <View style={styles.detailDataBox}>
                           {votingHazard && <ActionLoading label="Đang gửi đánh giá…" />}
                           <Text style={styles.detailItemText}>
-                            📍 Vị trí: {item.address || `${Number(item.location_lat).toFixed(5)}, ${Number(item.location_lng).toFixed(5)}`}
+                            <Ico name="map-marker-outline" /> Vị trí: {item.address || `${Number(item.location_lat).toFixed(5)}, ${Number(item.location_lng).toFixed(5)}`}
                           </Text>
                           {!!item.description && (
-                            <Text style={styles.detailItemText}>📝 Mô tả: {item.description}</Text>
+                            <Text style={styles.detailItemText}><Ico name="text" /> Mô tả: {item.description}</Text>
                           )}
 
                           {/* Tổng hợp vote cộng đồng & cứu hộ */}
-                          <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#E2E8F0', gap: 5 }}>
+                          <View style={{ backgroundColor: P.slate50, borderRadius: 8, padding: 8, borderWidth: 1, borderColor: P.slate200, gap: 5 }}>
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <Text style={{ fontSize: 11, fontWeight: '800', color: '#0F172A' }}>
+                              <Text style={{ fontSize: 12, fontWeight: '800', color: P.slate900 }}>
                                 Tổng hợp xác nhận ({voteCount} lượt)
                               </Text>
                               {!!myVote && (
-                                <Text style={{ fontSize: 10, fontWeight: '700', color: '#0369A1' }}>
+                                <Text style={{ fontSize: 12, fontWeight: '700', color: P.blue700 }}>
                                   Đội đã chọn: {myVote === 'CONFIRM_DANGER' ? 'Đang ngập' : myVote === 'RECEDING' ? 'Nước rút' : myVote === 'CLEARED' ? 'Đã thông' : myVote}
                                 </Text>
                               )}
                             </View>
-                            <View style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: '#E2E8F0' }}>
-                              {confirmCnt > 0 && <View style={{ flex: confirmCnt / sumTotal, backgroundColor: '#DC2626' }} />}
-                              {recedingCnt > 0 && <View style={{ flex: recedingCnt / sumTotal, backgroundColor: '#D97706' }} />}
-                              {clearedCnt > 0 && <View style={{ flex: clearedCnt / sumTotal, backgroundColor: '#16A34A' }} />}
-                              {falseCnt > 0 && <View style={{ flex: falseCnt / sumTotal, backgroundColor: '#64748B' }} />}
+                            <View style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: P.slate200 }}>
+                              {confirmCnt > 0 && <View style={{ flex: confirmCnt / sumTotal, backgroundColor: P.red600 }} />}
+                              {recedingCnt > 0 && <View style={{ flex: recedingCnt / sumTotal, backgroundColor: P.amber600 }} />}
+                              {clearedCnt > 0 && <View style={{ flex: clearedCnt / sumTotal, backgroundColor: P.green600 }} />}
+                              {falseCnt > 0 && <View style={{ flex: falseCnt / sumTotal, backgroundColor: P.slate500 }} />}
                             </View>
-                            <Text style={{ fontSize: 11, color: '#475569' }}>
+                            <Text style={{ fontSize: 12, color: P.slate600 }}>
                               Ngập/Chặn: {confirmCnt} · Nước rút: {recedingCnt} · Đã thông: {clearedCnt} · Báo sai: {falseCnt}
                             </Text>
                           </View>
 
                           {item.votes && item.votes.length > 0 && item.votes[0].note ? (
                             <Text style={styles.detailItemText}>
-                              💬 Ghi chú mới nhất ({item.votes[0].voter_name}): "{item.votes[0].note}"
+                              <Ico name="message-text-outline" /> Ghi chú mới nhất ({item.votes[0].voter_name}): "{item.votes[0].note}"
                             </Text>
                           ) : null}
 
@@ -830,51 +834,51 @@ const RescuerMapScreen = ({ navigation }) => {
                               disabled={votingHazard}
                               style={{
                                 flex: 1,
-                                backgroundColor: '#DC2626',
+                                backgroundColor: P.red600,
                                 paddingVertical: 10,
                                 borderRadius: 8,
                                 alignItems: 'center',
                                 borderWidth: myVote === 'CONFIRM_DANGER' ? 2 : 0,
-                                borderColor: '#0F172A',
+                                borderColor: P.slate900,
                               }}
                               onPress={() => handleRescuerHazardVote(item.id, 'CONFIRM_DANGER', 'Đội cứu hộ xác nhận tại hiện trường: Đường đang ngập sâu / không thể đi qua.')}
                             >
-                              <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
-                                {myVote === 'CONFIRM_DANGER' ? '✓ ' : ''}🔴 Đang ngập/Chặn
+                              <Text style={{ color: P.white, fontSize: 12, fontWeight: '800' }}>
+                                {myVote === 'CONFIRM_DANGER' && <Ico name="check" />} Đang ngập/Chặn
                               </Text>
                             </TouchableOpacity>
                             <TouchableOpacity
                               disabled={votingHazard}
                               style={{
                                 flex: 1,
-                                backgroundColor: '#D97706',
+                                backgroundColor: P.amber600,
                                 paddingVertical: 10,
                                 borderRadius: 8,
                                 alignItems: 'center',
                                 borderWidth: myVote === 'RECEDING' ? 2 : 0,
-                                borderColor: '#0F172A',
+                                borderColor: P.slate900,
                               }}
                               onPress={() => handleRescuerHazardVote(item.id, 'RECEDING', 'Đội cứu hộ cập nhật: Nước đang rút nhưng mặt đường vẫn còn ngập nhẹ.')}
                             >
-                              <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
-                                {myVote === 'RECEDING' ? '✓ ' : ''}🟡 Nước đang rút
+                              <Text style={{ color: P.white, fontSize: 12, fontWeight: '800' }}>
+                                {myVote === 'RECEDING' && <Ico name="check" />} Nước đang rút
                               </Text>
                             </TouchableOpacity>
                             <TouchableOpacity
                               disabled={votingHazard}
                               style={{
                                 flex: 1,
-                                backgroundColor: '#16A34A',
+                                backgroundColor: P.green600,
                                 paddingVertical: 10,
                                 borderRadius: 8,
                                 alignItems: 'center',
                                 borderWidth: myVote === 'CLEARED' ? 2 : 0,
-                                borderColor: '#0F172A',
+                                borderColor: P.slate900,
                               }}
                               onPress={() => handleRescuerHazardVote(item.id, 'CLEARED', 'Đội cứu hộ xác nhận: Đường đã thông hoàn toàn, mở khóa dẫn đường.')}
                             >
-                              <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>
-                                {myVote === 'CLEARED' ? '✓ ' : ''}🟢 Đường đã thông
+                              <Text style={{ color: P.white, fontSize: 12, fontWeight: '800' }}>
+                                {myVote === 'CLEARED' && <Ico name="check" />} Đường đã thông
                               </Text>
                             </TouchableOpacity>
                           </View>
@@ -889,9 +893,9 @@ const RescuerMapScreen = ({ navigation }) => {
                                 gap: 5,
                                 paddingVertical: 9,
                                 borderRadius: 8,
-                                backgroundColor: '#EFF6FF',
+                                backgroundColor: P.blue50,
                                 borderWidth: 1,
-                                borderColor: '#BFDBFE',
+                                borderColor: P.blue200,
                               }}
                               onPress={() => {
                                 const reportId = item.id;
@@ -899,8 +903,8 @@ const RescuerMapScreen = ({ navigation }) => {
                                 navigation.navigate('CommunityVerifyScreen', { reportId });
                               }}
                             >
-                              <Ionicons name="images-outline" size={14} color="#1D4ED8" />
-                              <Text style={{ fontSize: 12, fontWeight: '700', color: '#1D4ED8' }}>Chi tiết & Ảnh</Text>
+                              <Ionicons name="images-outline" size={14} color={P.blue700} />
+                              <Text style={{ fontSize: 12, fontWeight: '700', color: P.blue700 }}>Chi tiết & Ảnh</Text>
                             </TouchableOpacity>
 
                             <TouchableOpacity
@@ -913,14 +917,14 @@ const RescuerMapScreen = ({ navigation }) => {
                                 paddingHorizontal: 12,
                                 paddingVertical: 9,
                                 borderRadius: 8,
-                                backgroundColor: '#F1F5F9',
+                                backgroundColor: P.slate100,
                                 borderWidth: 1,
-                                borderColor: '#CBD5E1',
+                                borderColor: P.slate300,
                               }}
                               onPress={() => handleRescuerHazardVote(item.id, 'HIDE')}
                             >
-                              <Ionicons name="eye-off-outline" size={14} color="#475569" />
-                              <Text style={{ fontSize: 12, fontWeight: '700', color: '#475569' }}>Ẩn điểm</Text>
+                              <Ionicons name="eye-off-outline" size={14} color={P.slate600} />
+                              <Text style={{ fontSize: 12, fontWeight: '700', color: P.slate600 }}>Ẩn điểm</Text>
                             </TouchableOpacity>
                           </View>
                         </View>
@@ -930,7 +934,7 @@ const RescuerMapScreen = ({ navigation }) => {
                     {type === 'zone' && (
                       <View style={styles.detailDataBox}>
                         <Text style={styles.detailItemText}>
-                          ⚠️ Nhu cầu cứu nạn: {item.rescuers_needed || 0} đội · Ảnh hưởng: {item.people_affected || 0} người
+                          <Ico name="alert-outline" /> Nhu cầu cứu nạn: {item.rescuers_needed || 0} đội · Ảnh hưởng: {item.people_affected || 0} người
                         </Text>
                         <Text style={styles.detailItemText}>{item.description || 'Chưa có thông tin mô tả chi tiết vùng.'}</Text>
                       </View>
@@ -938,8 +942,8 @@ const RescuerMapScreen = ({ navigation }) => {
 
                     {type === 'rescuer' && (
                       <View style={styles.detailDataBox}>
-                        <Text style={styles.detailItemText}>👤 Đội trưởng / Người phụ trách: {item.full_name || item.username}</Text>
-                        <Text style={styles.detailItemText}>📞 Số điện thoại: {item.phone || 'Chưa cập nhật'}</Text>
+                        <Text style={styles.detailItemText}><Ico name="account-outline" /> Đội trưởng / Người phụ trách: {item.full_name || item.username}</Text>
+                        <Text style={styles.detailItemText}><Ico name="phone" /> Số điện thoại: {item.phone || 'Chưa cập nhật'}</Text>
                         <Text style={styles.detailItemText}>Vị trí được GPS tự động cập nhật từ hiện trường.</Text>
                       </View>
                     )}
@@ -952,7 +956,7 @@ const RescuerMapScreen = ({ navigation }) => {
                             style={[styles.sheetCallBtn, { flex: 1 }]}
                             onPress={() => callContact(phone)}
                           >
-                            <MaterialCommunityIcons name="phone" size={18} color="#FFF" />
+                            <MaterialCommunityIcons name="phone" size={18} color={P.white} />
                             <Text style={styles.sheetCallBtnText}>Gọi điện</Text>
                           </TouchableOpacity>
                         )}
@@ -962,7 +966,7 @@ const RescuerMapScreen = ({ navigation }) => {
                             style={[styles.sheetNavBtn, { flex: 1 }]}
                             onPress={() => navigateToPoint(lat, lng, title)}
                           >
-                            <MaterialCommunityIcons name="navigation-variant" size={18} color="#FFF" />
+                            <MaterialCommunityIcons name="navigation-variant" size={18} color={P.white} />
                             <Text style={styles.sheetNavBtnText}>Dẫn đường GPS</Text>
                           </TouchableOpacity>
                         )}
@@ -980,7 +984,7 @@ const RescuerMapScreen = ({ navigation }) => {
                             });
                           }}
                         >
-                          <Text style={styles.sheetZoneDetailBtnText}>Xem vùng cứu hộ của điểm này →</Text>
+                          <Text style={styles.sheetZoneDetailBtnText}>Xem vùng cứu hộ của điểm này</Text>
                         </TouchableOpacity>
                       )}
 
@@ -995,7 +999,7 @@ const RescuerMapScreen = ({ navigation }) => {
                             });
                           }}
                         >
-                          <Text style={styles.sheetZoneDetailBtnText}>Xem chi tiết vùng sự cố →</Text>
+                          <Text style={styles.sheetZoneDetailBtnText}>Xem chi tiết vùng sự cố</Text>
                         </TouchableOpacity>
                       )}
                     </View>
@@ -1008,7 +1012,7 @@ const RescuerMapScreen = ({ navigation }) => {
                   </Text>
 
                   {/* Danh sách các điểm SOS cần hỗ trợ */}
-                  <Text style={styles.sideMenuSectionTitle}>CÁC ĐIỂM SOS GẦN BẠN</Text>
+                  <Text style={styles.sideMenuSectionTitle}>Các điểm SOS gần bạn</Text>
                   {sosList.slice(0, 8).map(s => (
                     <TouchableOpacity
                       key={s.id}
@@ -1017,10 +1021,10 @@ const RescuerMapScreen = ({ navigation }) => {
                     >
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={styles.sideMenuRowTitle}>
-                          🆘 {s.contact_name || (s.emergency_type && getEmergencyTypeLabel(s.emergency_type)) || 'SOS khẩn cấp'} · {s.people_count || 1} người
+                          <Ico name="lifebuoy" /> {s.contact_name || (s.emergency_type && getEmergencyTypeLabel(s.emergency_type)) || 'SOS khẩn cấp'} · {s.people_count || 1} người
                         </Text>
                         <Text style={styles.sideMenuRowSub} numberOfLines={1}>
-                          📍 {s.address || 'Hiện trường chưa rõ địa chỉ'}
+                          <Ico name="map-marker-outline" /> {s.address || 'Hiện trường chưa rõ địa chỉ'}
                         </Text>
                       </View>
                       <MaterialCommunityIcons name="chevron-right" size={20} color={RCOLORS.textSecondary} />
@@ -1028,7 +1032,7 @@ const RescuerMapScreen = ({ navigation }) => {
                   ))}
 
                   {/* Danh sách đồng đội */}
-                  <Text style={[styles.sideMenuSectionTitle, { marginTop: 10 }]}>LỰC LƯỢNG ĐỒNG ĐỘI</Text>
+                  <Text style={[styles.sideMenuSectionTitle, { marginTop: 10 }]}>Lực lượng đồng đội</Text>
                   {otherRescuers.map(r => (
                     <TouchableOpacity
                       key={r.id}
@@ -1037,10 +1041,10 @@ const RescuerMapScreen = ({ navigation }) => {
                     >
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={styles.sideMenuRowTitle}>
-                          {TEAM.icon} {r.rescuer_profile?.unit_name || r.full_name || 'Đội cứu hộ'}
+                          <Ico name={TEAM_ICON_NAME} /> {r.rescuer_profile?.unit_name || r.full_name || 'Đội cứu hộ'}
                         </Text>
                         <Text style={styles.sideMenuRowSub}>
-                          📞 {r.phone || 'Chưa cập nhật SĐT'}
+                          <Ico name="phone" /> {r.phone || 'Chưa cập nhật SĐT'}
                         </Text>
                       </View>
                       <MaterialCommunityIcons name="chevron-right" size={20} color={RCOLORS.textSecondary} />
@@ -1066,58 +1070,58 @@ const RescuerMapScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0B1220' },
-  filterContainer: { backgroundColor: RCOLORS.bgWhite, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#E2E8F0', ...RSHADOWS.card },
+  safe: { flex: 1, backgroundColor: P.night },
+  filterContainer: { backgroundColor: RCOLORS.bgWhite, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: P.slate200, ...RSHADOWS.card },
   filterScroll: { paddingHorizontal: 12, gap: 8 },
-  filterChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F8FAFC', paddingHorizontal: 12, paddingVertical: 8, borderRadius: RRADIUS.full, borderWidth: 1, borderColor: '#E2E8F0' },
+  filterChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: P.slate50, paddingHorizontal: 12, paddingVertical: 8, borderRadius: RRADIUS.full, borderWidth: 1, borderColor: P.slate200 },
   filterChipActiveNavy: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
   filterChipActiveRed: { backgroundColor: RCOLORS.primary, borderColor: RCOLORS.primary },
-  filterChipActiveOrange: { backgroundColor: '#EA580C', borderColor: '#EA580C' },
+  filterChipActiveOrange: { backgroundColor: P.orange600, borderColor: P.orange600 },
   filterChipActiveBlue: { backgroundColor: RCOLORS.bgBlue, borderColor: RCOLORS.bgBlue },
-  filterChipText: { fontSize: 11, fontWeight: '600', color: RCOLORS.textSecondary },
-  filterChipTextActive: { color: '#FFF', fontWeight: '700' },
+  filterChipText: { fontSize: 12, fontWeight: '600', color: RCOLORS.textSecondary },
+  filterChipTextActive: { color: P.white, fontWeight: '700' },
 
   mapContainer: { flex: 1, position: 'relative' },
   map: { width: '100%', height: '100%' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 },
-  loadingText: { fontSize: RFONTS.sm, color: '#FFF' },
+  loadingText: { fontSize: RFONTS.sm, color: P.white },
 
   // Marker Pins
-  myLocationPin: { width: 36, height: 36, borderRadius: 18, backgroundColor: RCOLORS.statusGreen, borderWidth: 3, borderColor: '#FFF', alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
+  myLocationPin: { width: 36, height: 36, borderRadius: 18, backgroundColor: RCOLORS.statusGreen, borderWidth: 3, borderColor: P.white, alignItems: 'center', justifyContent: 'center', ...RSHADOWS.elevated },
 
   // Top-left map pills
   topLeftPills: { position: 'absolute', top: 12, left: 12, right: 12, flexDirection: 'row', flexWrap: 'wrap', gap: 8, zIndex: 10 },
-  mapPillBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.94)', paddingHorizontal: 11, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: '#E2E8F0', ...RSHADOWS.card },
+  mapPillBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.94)', paddingHorizontal: 11, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: P.slate200, ...RSHADOWS.card },
   mapPillBtnActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
   mapPillText: { fontSize: 12, fontWeight: '700', color: RCOLORS.bgNavy },
 
   // Right FAB controls
   rightControls: { position: 'absolute', right: 14, bottom: 20, gap: 10, alignItems: 'center' },
-  fabBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: RCOLORS.bgWhite, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#E2E8F0', ...RSHADOWS.elevated },
+  fabBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: RCOLORS.bgWhite, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: P.slate200, ...RSHADOWS.elevated },
   fabBtnActive: { backgroundColor: RCOLORS.bgNavy, borderColor: RCOLORS.bgNavy },
 
   // Legend
-  legendPanel: { position: 'absolute', top: 54, left: 12, backgroundColor: 'rgba(15,23,42,0.94)', borderRadius: RRADIUS.md, padding: 12, gap: 6, borderWidth: 1, borderColor: '#334155', zIndex: 12 },
-  legendTitle: { fontSize: 10, fontWeight: '800', color: '#CBD5E1', letterSpacing: 0.5 },
+  legendPanel: { position: 'absolute', top: 54, left: 12, backgroundColor: 'rgba(15,23,42,0.94)', borderRadius: RRADIUS.md, padding: 12, gap: 6, borderWidth: 1, borderColor: P.slate700, zIndex: 12 },
+  legendTitle: { fontSize: 12, fontWeight: '800', color: P.slate300 },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   legendDot: { width: 10, height: 10, borderRadius: 5 },
-  legendLabel: { fontSize: 11, color: '#E2E8F0', fontWeight: '500' },
+  legendLabel: { fontSize: 12, color: P.slate200, fontWeight: '500' },
 
   // Bottom Command Bar
-  bottomCommandBar: { backgroundColor: '#0F172A', paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTopWidth: 1, borderTopColor: '#334155' },
-  commandBarLabel: { fontSize: 10, fontWeight: '700', color: '#94A3B8', letterSpacing: 0.5 },
-  commandBarValue: { fontSize: RFONTS.sm, fontWeight: '800', color: '#FFF' },
-  commandBarDistance: { fontSize: 11, fontWeight: '600', color: '#38BDF8' },
-  commandNavBtn: { height: 42, paddingHorizontal: 16, backgroundColor: RCOLORS.primary, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  commandNavBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '800', letterSpacing: 0.5 },
-  commandSelectBtn: { height: 42, paddingHorizontal: 16, backgroundColor: '#334155', borderRadius: RRADIUS.md, justifyContent: 'center' },
-  commandSelectBtnText: { color: '#FFF', fontSize: RFONTS.xs, fontWeight: '700' },
+  bottomCommandBar: { backgroundColor: P.slate900, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTopWidth: 1, borderTopColor: P.slate700 },
+  commandBarLabel: { fontSize: 12, fontWeight: '700', color: P.slate400 },
+  commandBarValue: { fontSize: RFONTS.sm, fontWeight: '800', color: P.white },
+  commandBarDistance: { fontSize: 12, fontWeight: '600', color: P.sky400 },
+  commandNavBtn: { height: 42, paddingHorizontal: 16, backgroundColor: RCOLORS.action, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  commandNavBtnText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '800' },
+  commandSelectBtn: { height: 42, paddingHorizontal: 16, backgroundColor: P.slate700, borderRadius: RRADIUS.md, justifyContent: 'center' },
+  commandSelectBtnText: { color: P.white, fontSize: RFONTS.xs, fontWeight: '700' },
 
   // Sheet
   sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   sheetContainer: { maxHeight: '75%', backgroundColor: RCOLORS.bgWhite, borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden', paddingTop: 8 },
-  sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 4 },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
+  sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: P.slate300, alignSelf: 'center', marginBottom: 4 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: P.slate200 },
   sheetTitle: { fontSize: RFONTS.md, fontWeight: '800', color: RCOLORS.textPrimary },
   sheetCloseBtn: { padding: 4 },
   sheetBody: { padding: 18, paddingBottom: 32, gap: 14 },
@@ -1127,23 +1131,23 @@ const styles = StyleSheet.create({
   detailTypeIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   detailHeaderTitle: { fontSize: RFONTS.md, fontWeight: '800', color: RCOLORS.textPrimary },
   detailHeaderSub: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary, marginTop: 2 },
-  distBadge: { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  distBadgeText: { fontSize: 11, fontWeight: '800', color: '#1D4ED8' },
-  detailDataBox: { backgroundColor: '#F8FAFC', borderRadius: RRADIUS.md, padding: 12, gap: 8, borderWidth: 1, borderColor: '#E2E8F0' },
+  distBadge: { backgroundColor: P.blue50, borderWidth: 1, borderColor: P.blue200, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+  distBadgeText: { fontSize: 12, fontWeight: '800', color: P.blue700 },
+  detailDataBox: { backgroundColor: P.slate50, borderRadius: RRADIUS.md, padding: 12, gap: 8, borderWidth: 1, borderColor: P.slate200 },
   detailItemText: { fontSize: RFONTS.sm, color: RCOLORS.textPrimary, lineHeight: 20 },
 
   detailActionGrid: { gap: 8, marginTop: 4 },
   detailActionRow: { flexDirection: 'row', gap: 10 },
   sheetCallBtn: { height: 44, backgroundColor: RCOLORS.statusGreen, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  sheetCallBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '700' },
+  sheetCallBtnText: { color: P.white, fontSize: RFONTS.sm, fontWeight: '700' },
   sheetNavBtn: { height: 44, backgroundColor: RCOLORS.bgNavy, borderRadius: RRADIUS.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  sheetNavBtnText: { color: '#FFF', fontSize: RFONTS.sm, fontWeight: '700' },
-  sheetZoneDetailBtn: { height: 44, borderWidth: 1.5, borderColor: RCOLORS.primary, borderRadius: RRADIUS.md, alignItems: 'center', justifyContent: 'center' },
-  sheetZoneDetailBtnText: { color: RCOLORS.primary, fontSize: RFONTS.sm, fontWeight: '700' },
+  sheetNavBtnText: { color: P.white, fontSize: RFONTS.sm, fontWeight: '700' },
+  sheetZoneDetailBtn: { height: 44, borderWidth: 1.5, borderColor: RCOLORS.action, borderRadius: RRADIUS.md, alignItems: 'center', justifyContent: 'center' },
+  sheetZoneDetailBtnText: { color: RCOLORS.action, fontSize: RFONTS.sm, fontWeight: '700' },
 
   sideMenuStat: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary },
-  sideMenuSectionTitle: { fontSize: 11, fontWeight: '800', color: RCOLORS.textSecondary, letterSpacing: 0.5 },
-  sideMenuRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, borderRadius: RRADIUS.md, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' },
+  sideMenuSectionTitle: { fontSize: 12, fontWeight: '800', color: RCOLORS.textSecondary },
+  sideMenuRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, borderRadius: RRADIUS.md, backgroundColor: P.slate50, borderWidth: 1, borderColor: P.slate200 },
   sideMenuRowTitle: { fontSize: RFONTS.sm, fontWeight: '700', color: RCOLORS.textPrimary },
   sideMenuRowSub: { fontSize: RFONTS.xs, color: RCOLORS.textSecondary },
 });
