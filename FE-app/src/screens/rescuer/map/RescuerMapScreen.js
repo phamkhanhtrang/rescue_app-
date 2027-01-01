@@ -1,12 +1,12 @@
 /**
  * src/screens/rescuer/map/RescuerMapScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
- * Bản đồ Tác chiến & Hiệp đồng Cứu nạn Thực địa (Tab 2: BẢN ĐỒ).
+ * Bản đồ Hoạt động cứu hộ & Hiệp đồng Cứu nạn Thực địa (Tab 2: BẢN ĐỒ).
  * Tối ưu hóa:
- *  - Bộ lọc chip tác chiến: Tất cả | 🚨 SOS khẩn cấp | 📍 Vùng sự cố | 🛟 Đồng đội.
+ *  - Bộ lọc chip hoạt động cứu hộ: Tất cả | 🚨 SOS khẩn cấp | 📍 Vùng sự cố | 🛟 Đồng đội.
  *  - Cụm phím điều khiển nổi (FAB): Định vị GPS, Chuyển bản đồ vệ tinh, Bảng chú giải, Menu danh sách, Làm mới.
  *  - Khi chạm vào Marker SOS: Bảng lệnh chi tiết hỗ trợ Gọi điện ngay cho người dân và Dẫn đường GPS turn-by-turn.
- *  - Khi chạm vào Marker Đồng đội: Gọi điện hiệp đồng tác chiến tức thời.
+ *  - Khi chạm vào Marker Đồng đội: Gọi điện hiệp đồng hoạt động cứu hộ tức thời.
  *  - Thanh điều hướng đáy (Bottom Command Bar) hiển thị nhiệm vụ hiện tại và nút Dẫn đường.
  * ─────────────────────────────────────────────────────────────────────────────
  */
@@ -302,7 +302,7 @@ const RescuerMapScreen = ({ navigation }) => {
     <ScreenSafeArea style={styles.safe}>
       <RescuerHeader />
 
-      {/* ─── 1. BỘ LỌC TÁC CHIẾN (CHIP TABS) ─────────────────────────── */}
+      {/* ─── 1. BỘ LỌC HOẠT ĐỘNG CỨU HỘ (CHIP TABS) ─────────────────────────── */}
       <View style={styles.filterContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
           <TouchableOpacity
@@ -357,7 +357,7 @@ const RescuerMapScreen = ({ navigation }) => {
         </ScrollView>
       </View>
 
-      {/* ─── 2. BẢN ĐỒ TÁC CHIẾN ────────────────────────────────────── */}
+      {/* ─── 2. BẢN ĐỒ HOẠT ĐỘNG CỨU HỘ ────────────────────────────────────── */}
       <View style={styles.mapContainer}>
         {loading ? (
           <View style={styles.center}>
@@ -577,7 +577,7 @@ const RescuerMapScreen = ({ navigation }) => {
               </TouchableOpacity>
             </View>
 
-            {/* Cụm Nút Điều Khiển Tác Chiến Bên Phải (Tinh gọn 3 nút cốt lõi) */}
+            {/* Cụm Nút Điều Khiển Hoạt động cứu hộ Bên Phải (Tinh gọn 3 nút cốt lõi) */}
             <View style={styles.rightControls}>
               <TouchableOpacity
                 style={styles.fabBtn}

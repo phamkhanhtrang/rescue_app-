@@ -153,7 +153,7 @@ export default function AIAssignment({
             <AlertTriangle size={36} className="text-slate-300 mx-auto" />
             <p className="text-sm font-semibold text-slate-700">Không có đề xuất phân công nào</p>
             <p className="text-xs text-slate-400 max-w-sm mx-auto">
-              {summary.message || "Tất cả các khu vực đã có đủ lực lượng cứu hộ hoặc hiện không có nhân sự rảnh."}
+              {summary.message || "Tất cả các khu vực đã có đủ lực lượng cứu hộ hoặc hiện không có thành viên rảnh."}
             </p>
           </div>
         ) : (
@@ -187,7 +187,7 @@ export default function AIAssignment({
                           className={`w-1.5 h-1.5 rounded-full ${isOnDuty ? "bg-emerald-500" : "bg-slate-400"
                             }`}
                         />
-                        {isOnDuty ? "Đang trực (ON)" : "Tạm nghỉ (OFF)"}
+                        {isOnDuty ? "Sẵn sàng hỗ trợ (ON)" : "Tạm ngừng hỗ trợ (OFF)"}
                       </span>
                       <span className="badge border text-xs bg-slate-50 text-slate-600 border-slate-200">
                         {rec.rescuer_specialty || "Cứu hộ tổng hợp"}

@@ -11,7 +11,7 @@
  *    - Số điện thoại
  *    - Email
  *  Bước 2 - THÔNG TIN ĐỘI:
- *    - Đơn vị cứu hộ / Tổ chức
+ *    - Đội / Nhóm cứu hộ / Tổ chức
  *    - Số hiệu đội
  *    - Tỉnh/Thành phố
  *    - Chuyên môn (Multi-select: Tìm kiếm/Y tế/Hậu cần)
@@ -183,7 +183,7 @@ export default function RescuerRegisterScreen({ navigation }) {
       if (!phone.trim()) { setError('Vui lòng nhập số điện thoại.'); shake(); return false; }
     }
     if (step === 2) {
-      if (!unit.trim())     { setError('Vui lòng nhập đơn vị cứu hộ.'); shake(); return false; }
+      if (!unit.trim())     { setError('Vui lòng nhập đội / nhóm cứu hộ.'); shake(); return false; }
       if (!province)        { setError('Vui lòng chọn tỉnh/thành phố.'); shake(); return false; }
       if (specs.length < 1) { setError('Chọn ít nhất 1 chuyên môn.'); shake(); return false; }
     }

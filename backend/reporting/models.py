@@ -154,11 +154,11 @@ class MissionEvent(models.Model):
 
 
 class RescuerAnomalyLog(models.Model):
-    """Lưu trữ lịch sử và bằng chứng các dấu hiệu bất thường của đội cứu hộ."""
+    """Lưu trữ lịch sử và bằng chứng các dấu hiệu cảnh báo cần xác minh cứu hộ."""
     ANOMALY_TYPE_CHOICES = (
         ('GPS_SPOOF', 'Nghi vấn nhảy tọa độ / Fake GPS'),
-        ('WRONG_ZONE', 'Sai vùng phân công khi tác chiến'),
-        ('ABANDONED_MISSION', 'Bỏ nhiệm vụ sau khi đã chấp nhận'),
+        ('WRONG_ZONE', 'Sai vùng phân công khi hoạt động cứu hộ'),
+        ('ABANDONED_MISSION', 'Ngừng tham gia sau khi đã chấp nhận'),
         ('ACCEPTANCE_TIMEOUT', 'Quá hạn xác nhận nhiệm vụ được giao'),
         ('LOW_ACCEPTANCE', 'Ít xác nhận nhiệm vụ được giao'),
     )

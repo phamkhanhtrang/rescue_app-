@@ -98,7 +98,7 @@ class SystemActivityNotificationTests(TestCase):
         )
         self.assertTrue(
             Alert.objects.filter(
-                recipient_user=self.citizen, category='sos_status', title='Đã phân công đội cứu hộ cho SOS'
+                recipient_user=self.citizen, category='sos_status', title='Đã gửi thông báo hỗ trợ cho SOS'
             ).exists()
         )
 

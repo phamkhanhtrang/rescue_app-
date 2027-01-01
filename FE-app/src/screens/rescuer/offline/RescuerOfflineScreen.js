@@ -3,11 +3,11 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * Radar cứu nạn ngoại tuyến BLE (Rescuer).
  *
- * Giao diện tác chiến gồm:
+ * Giao diện hoạt động cứu hộ gồm:
  * 1. Thanh điều khiển quét sóng & badge đồng bộ nhanh.
  * 2. Radar Sonar chuyên nghiệp (TacticalRadarScope): tia quét hình quạt xoay mượt,
  *    vạch chia độ la bàn, thang đo động (30m/50m/150m/Tự động), mục tiêu phân màu.
- * 3. Cụm Tab tác chiến phía dưới:
+ * 3. Cụm Tab hoạt động cứu hộ phía dưới:
  *    - Tab "Mục tiêu": Danh sách phao cuộn ngang + Chi tiết cự ly/hướng + PING / Đã cứu.
  *    - Tab "Nhắn tin": Khung chat 2 chiều chuẩn chat app (BleQuickChatPanel).
  *    - Tab "Đồng bộ": Bồ câu đưa thư số (Store-and-Forward).

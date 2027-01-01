@@ -41,7 +41,7 @@ def mission_list(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def mission_create(request):
-    """Tạo / Giao nhiệm vụ cứu hộ. Sau khi lưu, tính lại điểm ưu tiên của Zone."""
+    """Tạo / Mời tham gia hỗ trợ cứu hộ. Sau khi lưu, tính lại điểm ưu tiên của Zone."""
     serializer = MissionSerializer(data=request.data)
     if serializer.is_valid():
         mission = serializer.save()
@@ -161,7 +161,7 @@ def resource_list(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def resource_create(request):
-    """Khai báo nguồn lực mới."""
+    """Cập nhật khả năng hỗ trợ mới."""
     serializer = ResourceSerializer(data=request.data)
     if serializer.is_valid():
         serializer.save()
@@ -225,7 +225,7 @@ def mission_history(request, rescuer_id):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def anomaly_list(request):
-    """Danh sách lịch sử và bằng chứng dấu hiệu bất thường của đội cứu hộ (Admin/Operator)."""
+    """Danh sách lịch sử và bằng chứng dấu hiệu cảnh báo cần xác minh cứu hộ (Admin/Operator)."""
     from rescue_operations.flow import admin as is_admin
     from .anomalies import reclaim_timed_out_missions
 

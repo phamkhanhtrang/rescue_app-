@@ -14,6 +14,7 @@ def notify_user(
     severity: str = 'LOW',
     message_type: str = 'BROADCAST',
     audience: str | None = None,
+    zone=None,
 ):
     """Create a personal system Alert for a single user without raising on failure."""
     if not user or not getattr(user, 'pk', None):
@@ -22,6 +23,7 @@ def notify_user(
     try:
         return Alert.objects.create(
             recipient_user=user,
+            zone=zone,
             audience=resolved_audience,
             source='SYSTEM',
             category=category,

@@ -1,7 +1,7 @@
 /**
  * src/screens/rescuer/dashboard/DashboardScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
- * Màn hình Tác chiến — Trung tâm Tác chiến Thực địa (Tab 1 TÁC CHIẾN).
+ * Màn hình Hoạt động cứu hộ — Trung tâm Hoạt động cứu hộ Thực địa (Tab 1 HOẠT ĐỘNG CỨU HỘ).
  * Tối ưu hoá cho lực lượng cứu hộ:
  *  1. Thẻ Nhiệm vụ đang thực hiện (Hero Card) đặt trên cùng với nút Dẫn đường & Xử lý.
  *  2. Nếu rảnh việc: Hiển thị trạng thái Trực chiến & Danh sách SOS cần ứng cứu gần nhất.
@@ -16,6 +16,7 @@ import {
   View, Text, StyleSheet, ScrollView,
   TouchableOpacity, ActivityIndicator,
   RefreshControl, Linking,
+  Modal, TextInput, Pressable, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/common/ScreenSafeArea';
 import { readableContent } from '../../../constants/layout';
@@ -108,6 +109,9 @@ const DashboardScreen = ({ navigation }) => {
     cancelText: 'Hủy',
     onConfirm: null,
   });
+  const [declineModal, setDeclineModal] = useState({ visible: false, missionId: null });
+  const [declineReason, setDeclineReason] = useState('');
+  const [declining, setDeclining] = useState(false);
 
   const loadNews = useCallback(async isCurrent => {
     try {
@@ -162,7 +166,9 @@ const DashboardScreen = ({ navigation }) => {
 
       // Trang chính chỉ hiện SOS đơn lẻ; SOS thuộc vùng xem ở tab Khu vực.
       setPendingSos(openSos.filter(sos =>
-        !sos.assigned_mission && !sos.zone && sos.verification_status !== 'INCORRECT'));
+        (!sos.assigned_mission || sos.mission_status === 'PENDING_ACCEPTANCE') &&
+        !sos.zone &&
+        sos.verification_status !== 'INCORRECT'));
 
     } catch (err) {
       if (requestId === dataRequest.current) {
@@ -237,7 +243,7 @@ const DashboardScreen = ({ navigation }) => {
     });
   };
 
-  // Nhận một SOS đơn lẻ: máy chủ tạo nhiệm vụ mới và kiểm tra đội còn rảnh, đã khai báo nguồn lực.
+  // Nhận một SOS đơn lẻ: máy chủ tạo nhiệm vụ mới và kiểm tra đội còn rảnh, đã cập nhật khả năng hỗ trợ.
   const acceptSos = (sos) => runAccept(async () => {
     try {
       const mission = await API.missions.create({ sos_ids: [sos.id], role: 'Đội Cứu hộ' });
@@ -334,45 +340,80 @@ const DashboardScreen = ({ navigation }) => {
 
                 {/* Các nút hành động chính */}
                 <View style={styles.heroActionsRow}>
-                  <TouchableOpacity
-                    style={styles.heroBtnPrimary}
-                    onPress={() => navigation.navigate('MissionsTab', {
-                      screen: 'ActiveMissionScreen',
-                      params: {
-                        missionId: topActiveMission._mission?.id,
-                        zoneId: topActiveMission._isDirect ? null : topActiveMission.id,
-                        zoneName: topActiveMission.name,
-                      }
-                    })}
-                    activeOpacity={0.85}
-                  >
-                    <MaterialCommunityIcons name="shield-check" size={20} color={P.white} />
-                    <Text style={styles.heroBtnPrimaryText}>Vào nhiệm vụ</Text>
-                  </TouchableOpacity>
+                  {topActiveMission._mission?.status === 'PENDING_ACCEPTANCE' ? (
+                    <>
+                      <TouchableOpacity
+                        style={styles.heroBtnPrimary}
+                        onPress={() => navigation.navigate('MissionsTab', {
+                          screen: 'ActiveMissionScreen',
+                          params: {
+                            missionId: topActiveMission._mission?.id,
+                            zoneId: topActiveMission._isDirect ? null : topActiveMission.id,
+                            zoneName: topActiveMission.name,
+                          }
+                        })}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons name="file-document-outline" size={20} color={P.white} />
+                        <Text style={styles.heroBtnPrimaryText}>Chi tiết NV</Text>
+                      </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.heroBtnSecondary}
-                    onPress={() => navigation.navigate('MapTab', {
-                      screen: 'MissionNavScreen',
-                      params: {
-                        // Nhiệm vụ SOS trực tiếp không có tọa độ vùng nên dẫn tới điểm SOS đầu tiên.
-                        targetLat: topActiveMission.location_lat ?? topActiveMission._openSos[0]?.location_lat,
-                        targetLng: topActiveMission.location_lng ?? topActiveMission._openSos[0]?.location_lng,
-                        zoneName: topActiveMission.name,
-                      }
-                    })}
-                    activeOpacity={0.85}
-                  >
-                    <MaterialCommunityIcons name="navigation-variant" size={20} color={RCOLORS.action} />
-                    <Text style={styles.heroBtnSecondaryText}>Dẫn đường</Text>
-                  </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.heroBtnDanger}
+                        disabled={declining}
+                        onPress={() => {
+                          setDeclineReason('');
+                          setDeclineModal({ visible: true, missionId: topActiveMission._mission?.id });
+                        }}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons name="close-circle-outline" size={20} color={P.red700} />
+                        <Text style={styles.heroBtnDangerText}>Hủy nhiệm vụ</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
+                      <TouchableOpacity
+                        style={styles.heroBtnPrimary}
+                        onPress={() => navigation.navigate('MissionsTab', {
+                          screen: 'ActiveMissionScreen',
+                          params: {
+                            missionId: topActiveMission._mission?.id,
+                            zoneId: topActiveMission._isDirect ? null : topActiveMission.id,
+                            zoneName: topActiveMission.name,
+                          }
+                        })}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons name="shield-check" size={20} color={P.white} />
+                        <Text style={styles.heroBtnPrimaryText}>Vào nhiệm vụ</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.heroBtnSecondary}
+                        onPress={() => navigation.navigate('MapTab', {
+                          screen: 'MissionNavScreen',
+                          params: {
+                            // Nhiệm vụ SOS trực tiếp không có tọa độ vùng nên dẫn tới điểm SOS đầu tiên.
+                            targetLat: topActiveMission.location_lat ?? topActiveMission._openSos[0]?.location_lat,
+                            targetLng: topActiveMission.location_lng ?? topActiveMission._openSos[0]?.location_lng,
+                            zoneName: topActiveMission.name,
+                          }
+                        })}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons name="navigation-variant" size={20} color={RCOLORS.action} />
+                        <Text style={styles.heroBtnSecondaryText}>Dẫn đường</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
                 </View>
               </View>
             ) : (
               <View style={styles.standbyCard}>
                 <View style={styles.standbyHeader}>
                   <View style={styles.standbyDot} />
-                  <Text style={styles.standbyTitle}>Đang trực · Sẵn sàng nhận lệnh</Text>
+                  <Text style={styles.standbyTitle}>Sẵn sàng hỗ trợ · Sẵn sàng nhận nhiệm vụ</Text>
                 </View>
                 <Text style={styles.standbyDesc}>
                   Bạn chưa được chỉ định nhiệm vụ mới. SOS đơn lẻ hiện ngay bên dưới, SOS theo vùng xem ở tab Khu vực.
@@ -403,7 +444,7 @@ const DashboardScreen = ({ navigation }) => {
               </View>
             )}
 
-            {/* ─── TÁC CHIẾN NGOẠI TUYẾN BLE (RADAR SONAR) ─── */}
+            {/* ─── HOẠT ĐỘNG CỨU HỘ NGOẠI TUYẾN BLE (RADAR SONAR) ─── */}
             <TouchableOpacity
               style={styles.bleTacticalCard}
               onPress={() => navigation.navigate('RescuerOfflineScreen')}
@@ -525,11 +566,11 @@ const DashboardScreen = ({ navigation }) => {
                   </View>
                 </View>
                 <Text style={styles.statValue}>{extraStats.staff}</Text>
-                <Text style={styles.statSub}>Thành viên đang trực</Text>
+                <Text style={styles.statSub}>Thành viên sẵn sàng hỗ trợ</Text>
               </View>
             </View>
 
-            {/* ─── 4. KHAI BÁO NGUỒN LỰC ─── */}
+            {/* ─── 4. CẬP NHẬT KHẢ NĂNG HỖ TRỢ ─── */}
             <TouchableOpacity
               style={styles.resourceRow}
               onPress={() => navigation.navigate('ResourceDeclareScreen')}
@@ -538,7 +579,7 @@ const DashboardScreen = ({ navigation }) => {
               <View style={styles.resourceIcon}>
                 <MaterialCommunityIcons name="package-variant-closed" size={24} color={P.green600} />
               </View>
-              <Text style={styles.resourceLabel}>Khai báo nguồn lực</Text>
+              <Text style={styles.resourceLabel}>Cập nhật khả năng hỗ trợ</Text>
               <MaterialCommunityIcons name="chevron-right" size={22} color={P.slate500} />
             </TouchableOpacity>
 
@@ -642,6 +683,73 @@ const DashboardScreen = ({ navigation }) => {
         onConfirm={modalConfig.onConfirm}
         onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
       />
+
+      <Modal
+        visible={declineModal.visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDeclineModal({ visible: false, missionId: null })}
+      >
+        <KeyboardAvoidingView style={styles.declineBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.declineCenter}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setDeclineModal({ visible: false, missionId: null })}
+            />
+            <View style={styles.declineCard}>
+              <Text style={styles.declineTitle}>Hủy nhiệm vụ đang chờ</Text>
+              <Text style={styles.declineSub}>Nhập lý do hủy nếu cần (tùy chọn):</Text>
+              <TextInput
+                style={styles.declineInput}
+                value={declineReason}
+                onChangeText={setDeclineReason}
+                placeholder="Lý do hủy (tùy chọn)..."
+                placeholderTextColor={P.slate400}
+                multiline
+              />
+              <View style={styles.declineActions}>
+                <TouchableOpacity
+                  style={styles.declineCancelBtn}
+                  disabled={declining}
+                  onPress={() => setDeclineModal({ visible: false, missionId: null })}
+                >
+                  <Text style={styles.declineCancelText}>Đóng</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.declineConfirmBtn, declining && { opacity: 0.6 }]}
+                  disabled={declining}
+                  onPress={async () => {
+                    if (!declineModal.missionId || declining) return;
+                    setDeclining(true);
+                    try {
+                      const payload = declineReason.trim() ? { message: declineReason.trim() } : {};
+                      await API.missions.action(declineModal.missionId, 'decline', payload);
+                      setDeclineModal({ visible: false, missionId: null });
+                      setDeclineReason('');
+                      await fetchData();
+                    } catch (err) {
+                      setDeclineModal({ visible: false, missionId: null });
+                      setModalConfig({
+                        visible: true,
+                        type: 'error',
+                        title: 'Không thể hủy nhiệm vụ',
+                        message: err?.message || 'Vui lòng thử lại sau.',
+                        confirmText: 'Đóng',
+                        cancelText: '',
+                        onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false })),
+                      });
+                    } finally {
+                      setDeclining(false);
+                    }
+                  }}
+                >
+                  <Text style={styles.declineConfirmText}>{declining ? 'Đang hủy...' : 'Xác nhận hủy'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <PermissionPromptModal
         visible={permModal.visible}
@@ -775,6 +883,46 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 14,
   },
+  heroBtnDanger: {
+    flexGrow: 1,
+    flexBasis: 132,
+    backgroundColor: P.red50,
+    borderWidth: 1,
+    borderColor: P.red300,
+    borderRadius: 10,
+    minHeight: 48,
+    padding: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  heroBtnDangerText: {
+    flexShrink: 1,
+    color: P.red700,
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  declineBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)' },
+  declineCenter: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
+  declineCard: { width: '100%', maxWidth: 400, backgroundColor: P.white, borderRadius: 16, padding: 18, gap: 12 },
+  declineTitle: { fontSize: 17, fontWeight: '800', color: P.slate900 },
+  declineSub: { fontSize: 13, color: P.slate600 },
+  declineInput: {
+    height: 96,
+    borderWidth: 1,
+    borderColor: P.slate300,
+    borderRadius: 10,
+    padding: 12,
+    textAlignVertical: 'top',
+    fontSize: 14,
+    color: P.slate900,
+  },
+  declineActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 4 },
+  declineCancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: P.slate100 },
+  declineCancelText: { fontSize: 13, fontWeight: '700', color: P.slate700 },
+  declineConfirmBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 8, backgroundColor: P.red700 },
+  declineConfirmText: { fontSize: 13, fontWeight: '800', color: P.white },
 
   // Standby Ready Card
   standbyCard: {

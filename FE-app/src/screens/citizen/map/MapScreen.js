@@ -805,7 +805,7 @@ const MapScreen = ({ navigation, route }) => {
                       </View>
                       {m.rescuer_on_duty && (
                         <View style={styles.onDutyBadge}>
-                          <Text style={styles.onDutyText}>Đang trực</Text>
+                          <Text style={styles.onDutyText}>Sẵn sàng hỗ trợ</Text>
                         </View>
                       )}
                     </View>

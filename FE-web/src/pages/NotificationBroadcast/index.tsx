@@ -158,11 +158,6 @@ export default function NotificationBroadcastPage() {
     };
   }, [articleId]);
 
-  useEffect(() => {
-    if (focusAlertId && alertsList.length)
-      document.getElementById(`alert-${focusAlertId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [focusAlertId, alertsList.length]);
-
   const handleSend = async () => {
     if (submitting || sourceLoading || (articleId && (!sourceArticle || sourceArticle.linked_alert_id))) return;
     if (!formData.title.trim() || !formData.message.trim()) {
@@ -214,6 +209,7 @@ export default function NotificationBroadcastPage() {
       if (articleId) setSourceArticle((prev: any) => ({ ...prev, linked_alert_id: result.data.id }));
       toast.success("Đã đăng bản tin. Kết quả gửi push và lượt đọc được cập nhật trong danh sách bên dưới.");
       setFormData((prev) => ({ ...prev, title: "", message: "" }));
+      setCurrentPage(1);
       fetchAlerts();
     } catch (err: any) {
       console.error(err);
@@ -278,6 +274,18 @@ export default function NotificationBroadcastPage() {
   useEffect(() => {
     setCurrentPage(1);
   }, [alertFilter]);
+
+  useEffect(() => {
+    if (!focusAlertId || !displayedAlerts.length) return;
+    const index = displayedAlerts.findIndex((item) => String(item.id) === String(focusAlertId));
+    if (index === -1) return;
+    const targetPage = Math.floor(index / PAGE_SIZE) + 1;
+    if (targetPage !== safePage) {
+      setCurrentPage(targetPage);
+      return;
+    }
+    document.getElementById(`alert-${focusAlertId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusAlertId, displayedAlerts.length, safePage]);
 
   return (
     <AdminLayout>

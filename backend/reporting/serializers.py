@@ -118,7 +118,7 @@ class ResourceSerializer(serializers.ModelSerializer):
 
     def validate_number_staff(self, value):
         if isinstance(value, bool) or value < 1 or value > 1000:
-            raise serializers.ValidationError('Số nhân sự phải từ 1 đến 1000.')
+            raise serializers.ValidationError('Số thành viên phải từ 1 đến 1000.')
         return value
 
     def validate_vehicle_count(self, value):

@@ -134,7 +134,7 @@ function MapController({
 }
 
 // Hàm tạo Leaflet DivIcon tùy biến cao cho Đội cứu hộ
-// Đội luôn là 🛟 nền xanh dương; chấm ở góc thể hiện trạng thái tác chiến.
+// Đội luôn là 🛟 nền xanh dương; chấm ở góc thể hiện trạng thái hoạt động cứu hộ.
 const createRescuerDivIcon = (status: string, unitName?: string) => {
   let bgColor = "#16A34A"; // Sẵn sàng (Green)
   let pinColor = TEAM.hex;
@@ -145,9 +145,11 @@ const createRescuerDivIcon = (status: string, unitName?: string) => {
     isPulse = true;
   } else if (status === "Đang cứu hộ") {
     bgColor = "#EA580C"; // Amber/Orange
+  } else if (status === "Chờ phản hồi") {
+    bgColor = "#D97706"; // Amber
   } else if (status === "Đang di chuyển") {
     bgColor = "#2563EB"; // Blue
-  } else if (status === "Tạm dừng" || status === "Nghỉ ca") {
+  } else if (status === "Tạm dừng" || status === "Tạm ngừng hỗ trợ") {
     bgColor = "#64748B"; // Slate Gray
     pinColor = TEAM.offDutyHex;
   }
@@ -200,7 +202,7 @@ const SPECIALTY_LABELS: Record<string, string> = {
   SEARCH_RESCUE: "Tìm kiếm & Cứu nạn",
   MEDICAL: "Y tế cấp cứu",
   LOGISTICS: "Hậu cần & Tiếp tế",
-  COMMAND: "Chỉ huy tác chiến",
+  COMMAND: "Chỉ huy hoạt động cứu hộ",
 };
 
 export default function FollowTheRescueTeamPage() {
@@ -331,18 +333,20 @@ export default function FollowTheRescueTeamPage() {
       if (activeMission) {
         if (activeMission.status === "NEEDS_HELP") {
           computedStatus = "Cần hỗ trợ";
+        } else if (activeMission.status === "PENDING_ACCEPTANCE") {
+          computedStatus = "Chờ phản hồi";
         } else if (activeMission.status === "ACTIVE" || isInZone) {
           computedStatus = "Đang cứu hộ";
         } else if (activeMission.status === "ON_MY_WAY" || activeMission.status === "ACCEPTED") {
           computedStatus = "Đang di chuyển";
         } else {
-          computedStatus = "Đang di chuyển";
+          computedStatus = "Chờ phản hồi";
         }
       } else {
         if (profile.is_on_duty) {
           computedStatus = "Sẵn sàng";
         } else {
-          computedStatus = "Nghỉ ca";
+          computedStatus = "Tạm ngừng hỗ trợ";
         }
       }
 
@@ -396,11 +400,11 @@ export default function FollowTheRescueTeamPage() {
         assignedZoneName &&
         currentZone.name !== assignedZoneName
       ) {
-        teamAnomalies.push("Sai vùng phân công");
+        teamAnomalies.push("Đội đang ngoài vùng dự kiến");
         detectedAnomalies.push({
           id: `wrong-zone-${team.id}`,
           type: "danger",
-          title: "Sai vùng phân công",
+          title: "Đội đang ngoài vùng dự kiến",
           desc: `Đội ${profile.unit_name || team.full_name} đang cứu hộ tại ${currentZone.name} nhưng nhiệm vụ được phân công là ở ${assignedZoneName}.`,
           teamId: team.id,
         });
@@ -409,9 +413,9 @@ export default function FollowTheRescueTeamPage() {
       // 4. Dấu hiệu bất thường từ Backend (lưu lịch sử & bằng chứng)
       const backendAnomalies = fetchedAnomalies.filter((a: any) => String(a.rescuer_id) === String(team.id));
       const ANOMALY_BADGES: Record<string, string> = {
-        GPS_SPOOF: "Nghi vấn GPS",
-        WRONG_ZONE: "Sai vùng",
-        ABANDONED_MISSION: "Bỏ nhiệm vụ",
+        GPS_SPOOF: "Tín hiệu vị trí bất thường",
+        WRONG_ZONE: "Đội đang ngoài vùng dự kiến",
+        ABANDONED_MISSION: "Đội đã ngừng tham gia",
         ACCEPTANCE_TIMEOUT: "Quá hạn nhận NV",
         LOW_ACCEPTANCE: "Ít xác nhận NV",
       };
@@ -702,7 +706,7 @@ export default function FollowTheRescueTeamPage() {
       moving: rescuers.filter((r) => r.computed.status === "Đang di chuyển").length,
       rescuing: rescuers.filter((r) => r.computed.status === "Đang cứu hộ").length,
       needsHelp: rescuers.filter((r) => r.computed.status === "Cần hỗ trợ").length,
-      offDuty: rescuers.filter((r) => r.computed.status === "Nghỉ ca" || r.computed.status === "Tạm dừng").length,
+      offDuty: rescuers.filter((r) => r.computed.status === "Tạm ngừng hỗ trợ" || r.computed.status === "Tạm dừng").length,
     };
   }, [rescuers]);
 
@@ -729,7 +733,7 @@ export default function FollowTheRescueTeamPage() {
         (statusFilter === "MOVING" && team.computed.status === "Đang di chuyển") ||
         (statusFilter === "RESCUING" && team.computed.status === "Đang cứu hộ") ||
         (statusFilter === "NEEDS_HELP" && team.computed.status === "Cần hỗ trợ") ||
-        (statusFilter === "OFF_DUTY" && (team.computed.status === "Nghỉ ca" || team.computed.status === "Tạm dừng"));
+        (statusFilter === "OFF_DUTY" && (team.computed.status === "Tạm ngừng hỗ trợ" || team.computed.status === "Tạm dừng"));
 
       const matchSpecialty =
         specialtyFilter === "ALL" || profile.specialty === specialtyFilter;
@@ -746,7 +750,7 @@ export default function FollowTheRescueTeamPage() {
     () => rescuers
       .filter((team) => team.computed.hasGps && team.computed.lat && team.computed.lng)
       .map((team) => {
-        const offDuty = team.computed.status === "Tạm dừng" || team.computed.status === "Nghỉ ca";
+        const offDuty = team.computed.status === "Tạm dừng" || team.computed.status === "Tạm ngừng hỗ trợ";
         return {
           id: String(team.id), kind: "team", icon: TEAM.icon,
           lat: Number(team.computed.lat), lng: Number(team.computed.lng),
@@ -898,7 +902,7 @@ export default function FollowTheRescueTeamPage() {
                 <option value="MOVING">Đang di chuyển</option>
                 <option value="RESCUING">Đang cứu hộ</option>
                 <option value="NEEDS_HELP">Cần hỗ trợ khẩn</option>
-                <option value="OFF_DUTY">Tạm dừng / Nghỉ ca</option>
+                <option value="OFF_DUTY">Tạm dừng / Tạm ngừng hỗ trợ</option>
               </select>
             </div>
 
@@ -915,7 +919,7 @@ export default function FollowTheRescueTeamPage() {
                 <option value="SEARCH_RESCUE">Tìm kiếm & Cứu nạn</option>
                 <option value="MEDICAL">Y tế cấp cứu</option>
                 <option value="LOGISTICS">Hậu cần & Tiếp tế</option>
-                <option value="COMMAND">Chỉ huy tác chiến</option>
+                <option value="COMMAND">Chỉ huy hoạt động cứu hộ</option>
               </select>
             </div>
 
@@ -934,7 +938,7 @@ export default function FollowTheRescueTeamPage() {
           </div>
         )}
 
-        {/* ── KHU VỰC BẢN ĐỒ TÁC CHIẾN & CẢNH BÁO ── */}
+        {/* ── KHU VỰC BẢN ĐỒ HOẠT ĐỘNG CỨU HỘ & CẢNH BÁO ── */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
           {/* Bản đồ định vị GPS */}
           <div
@@ -1081,86 +1085,88 @@ export default function FollowTheRescueTeamPage() {
 
                 {/* Marker Các Đội cứu hộ */}
                 <MapLayout points={teamPoints} labels={{ team: "đội cứu hộ" }}>
-                {(singles) => rescuers.map((team) => {
-                  const pin = singles.get(`team:${team.id}`);
-                  if (!pin) return null;
-                  const profile = team.rescuer_profile || {};
+                  {(singles) => rescuers.map((team) => {
+                    const pin = singles.get(`team:${team.id}`);
+                    if (!pin) return null;
+                    const profile = team.rescuer_profile || {};
 
-                  return (
-                    <Marker
-                      key={`team-${team.id}`}
-                      position={[pin.lat, pin.lng]}
-                      icon={createRescuerDivIcon(
-                        team.computed.status,
-                        profile.unit_name || team.full_name
-                      )}
-                    >
-                      <Popup>
-                        <div className="p-2 min-w-[240px]">
-                          <div className="flex items-center justify-between gap-2 border-b pb-2 mb-2">
-                            <div>
-                              <h3 className="font-bold text-slate-900 text-sm">
-                                {profile.unit_name || team.full_name}
-                              </h3>
-                              <p className="text-xs text-slate-500">
-                                Chỉ huy: {team.full_name}
-                              </p>
-                            </div>
-                            <span
-                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${team.computed.status === "Cần hỗ trợ"
-                                ? "bg-red-100 text-red-700"
-                                : team.computed.status === "Đang cứu hộ"
-                                  ? "bg-amber-100 text-amber-700"
-                                  : team.computed.status === "Đang di chuyển"
-                                    ? "bg-blue-100 text-blue-700"
-                                    : "bg-green-100 text-green-700"
-                                }`}
-                            >
-                              {team.computed.status}
-                            </span>
-                          </div>
-
-                          <div className="space-y-1 text-xs text-slate-600">
-                            <p>
-                              Chuyên môn: <b>{SPECIALTY_LABELS[profile.specialty] || "Cứu hộ tổng hợp"}</b>
-                            </p>
-                            <p>
-                              Vùng phụ trách: <b>{team.computed.assignedZoneName ? `Vùng ${team.computed.assignedZoneName}` : "Chưa có"}</b>
-                            </p>
-                            <p>
-                              Số điện thoại: <b>{team.phone || "Chưa cập nhật"}</b>
-                            </p>
-                            {team.computed.anomalies?.length > 0 && (
-                              <p className="text-red-600 font-bold bg-red-50 p-1.5 rounded mt-2">
-                                {team.computed.anomalies.join(", ")}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Nút thao tác từ popup */}
-                          <div className="mt-3 flex items-center gap-2">
-                            <button
-                              onClick={() => setSelectedDetailTeam(team)}
-                              className="flex-1 bg-slate-800 hover:bg-slate-900 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
-                            >
-                              <Eye size={13} />
-                              <span>Chi tiết đội</span>
-                            </button>
-                            {team.computed.status === "Sẵn sàng" && (
-                              <button
-                                onClick={() => setAssigningTeam(team)}
-                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                    return (
+                      <Marker
+                        key={`team-${team.id}`}
+                        position={[pin.lat, pin.lng]}
+                        icon={createRescuerDivIcon(
+                          team.computed.status,
+                          profile.unit_name || team.full_name
+                        )}
+                      >
+                        <Popup>
+                          <div className="p-2 min-w-[240px]">
+                            <div className="flex items-center justify-between gap-2 border-b pb-2 mb-2">
+                              <div>
+                                <h3 className="font-bold text-slate-900 text-sm">
+                                  {profile.unit_name || team.full_name}
+                                </h3>
+                                <p className="text-xs text-slate-500">
+                                  Chỉ huy: {team.full_name}
+                                </p>
+                              </div>
+                              <span
+                                className={`text-xs font-bold px-2 py-0.5 rounded-full ${team.computed.status === "Cần hỗ trợ"
+                                  ? "bg-red-100 text-red-700"
+                                  : team.computed.status === "Đang cứu hộ"
+                                    ? "bg-amber-100 text-amber-700"
+                                    : team.computed.status === "Đang di chuyển"
+                                      ? "bg-blue-100 text-blue-700"
+                                      : team.computed.status === "Chờ phản hồi"
+                                        ? "bg-yellow-100 text-yellow-800"
+                                        : "bg-green-100 text-green-700"
+                                  }`}
                               >
-                                <UserPlus size={13} />
-                                <span>Giao việc</span>
+                                {team.computed.status}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1 text-xs text-slate-600">
+                              <p>
+                                Chuyên môn: <b>{SPECIALTY_LABELS[profile.specialty] || "Cứu hộ tổng hợp"}</b>
+                              </p>
+                              <p>
+                                Vùng phụ trách: <b>{team.computed.assignedZoneName ? `Vùng ${team.computed.assignedZoneName}` : "Chưa có"}</b>
+                              </p>
+                              <p>
+                                Số điện thoại: <b>{team.phone || "Chưa cập nhật"}</b>
+                              </p>
+                              {team.computed.anomalies?.length > 0 && (
+                                <p className="text-red-600 font-bold bg-red-50 p-1.5 rounded mt-2">
+                                  {team.computed.anomalies.join(", ")}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Nút thao tác từ popup */}
+                            <div className="mt-3 flex items-center gap-2">
+                              <button
+                                onClick={() => setSelectedDetailTeam(team)}
+                                className="flex-1 bg-slate-800 hover:bg-slate-900 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                              >
+                                <Eye size={13} />
+                                <span>Chi tiết đội</span>
                               </button>
-                            )}
+                              {team.computed.status === "Sẵn sàng" && (
+                                <button
+                                  onClick={() => setAssigningTeam(team)}
+                                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                                >
+                                  <UserPlus size={13} />
+                                  <span>Mời hỗ trợ</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </Popup>
-                    </Marker>
-                  );
-                })}
+                        </Popup>
+                      </Marker>
+                    );
+                  })}
                 </MapLayout>
 
                 {/* Chú giải trạng thái trên bản đồ - đặt trong MapContainer để popup (z-1000) đè lên trên */}
@@ -1187,14 +1193,14 @@ export default function FollowTheRescueTeamPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-3 h-3 rounded-full bg-slate-500"></span>
-                    <span>Tạm dừng / Nghỉ ca</span>
+                    <span>Tạm dừng / Tạm ngừng hỗ trợ</span>
                   </div>
                 </div>
               </MapContainer>
             </div>
           </div>
 
-          {/* Cột Cảnh báo Tác chiến & Gợi ý Điều phối */}
+          {/* Cột Cảnh báo Hoạt động cứu hộ & Gợi ý Điều phối */}
           {!mapExpanded && (
             <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex flex-col h-[560px]">
               <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
@@ -1208,7 +1214,7 @@ export default function FollowTheRescueTeamPage() {
               </div>
 
               <div className="space-y-4 flex-1 overflow-y-auto pr-1">
-                {/* Bất thường GPS / Tác chiến */}
+                {/* Bất thường GPS / Hoạt động cứu hộ */}
                 <div>
                   <p className="text-xs font-bold text-slate-400 mb-2">
                     Bất thường phát hiện
@@ -1247,7 +1253,7 @@ export default function FollowTheRescueTeamPage() {
                     <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-center">
                       <CheckCircle2 size={24} className="text-green-500 mx-auto mb-1.5" />
                       <p className="text-xs font-semibold text-slate-600">
-                        Không có bất thường tác chiến nào.
+                        Không có cảnh báo cần xác minh nào.
                       </p>
                     </div>
                   )}
@@ -1332,14 +1338,14 @@ export default function FollowTheRescueTeamPage() {
         </div>
       </div>
 
-      {/* ── MODAL GIAO NHIỆM VỤ TRỰC TIẾP ── */}
+      {/* ── MODAL MỜI THAM GIA HỖ TRỢ TRỰC TIẾP ── */}
       {assigningTeam && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in">
           <div className="bg-white rounded-modal w-full max-w-lg shadow-xl p-6 border border-slate-100">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  Giao nhiệm vụ Cứu hộ
+                  Mời tham gia hỗ trợ Cứu hộ
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Phân công cho: <b>{assigningTeam.rescuer_profile?.unit_name || assigningTeam.full_name}</b>
@@ -1401,7 +1407,7 @@ export default function FollowTheRescueTeamPage() {
                   disabled={submittingAssign}
                   className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition disabled:opacity-50"
                 >
-                  {submittingAssign ? "Đang giao..." : "Xác nhận Giao việc"}
+                  {submittingAssign ? "Đang gửi..." : "Gửi lời mời hỗ trợ "}
                 </button>
               </div>
             </form>
@@ -1620,9 +1626,11 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
                     ? "bg-amber-100 text-amber-800"
                     : computed.status === "Đang di chuyển"
                       ? "bg-blue-100 text-blue-800"
-                      : computed.status === "Sẵn sàng"
-                        ? "bg-green-100 text-green-800"
-                        : "bg-slate-100 text-slate-600"
+                      : computed.status === "Chờ phản hồi"
+                        ? "bg-yellow-100 text-yellow-800"
+                        : computed.status === "Sẵn sàng"
+                          ? "bg-green-100 text-green-800"
+                          : "bg-slate-100 text-slate-600"
                   }`}
               >
                 {computed.status}
@@ -1662,7 +1670,7 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
               Vùng phụ trách
             </span>
             <p className="text-sm font-bold text-slate-800">
-              {computed.assignedZoneName ? `Vùng ${computed.assignedZoneName}` : <span className="text-slate-400 italic">Chưa giao việc</span>}
+              {computed.assignedZoneName ? `Vùng ${computed.assignedZoneName}` : <span className="text-slate-400 italic">Chưa có nhiệm vụ</span>}
             </p>
             {computed.currentZone && (
               <span className="text-xs text-slate-500 block mt-0.5">
@@ -1710,15 +1718,13 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
               Cấp bậc / trực
             </span>
             <p className="text-xs font-bold text-slate-700">
-              {profile.rank || "Hạng 1"} • {profile.is_on_duty ? "Đang trực ca" : "Nghỉ ca"}
+              {profile.rank || "Hạng 1"} • {profile.is_on_duty ? "Sẵn sàng hỗ trợ" : "Tạm ngừng hỗ trợ"}
             </p>
             {computed.anomalies?.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
-                {computed.anomalies.map((anom: string, i: number) => (
-                  <span key={i} className="text-xs font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded">
-                    {anom}
-                  </span>
-                ))}
+                <span className="text-xs font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded">
+                  Phát hiện bất thường
+                </span>
               </div>
             )}
           </div>
@@ -1751,7 +1757,7 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
                 ? [
                   {
                     key: "assign",
-                    label: "Giao việc",
+                    label: "Mời hỗ trợ",
                     icon: <UserPlus size={14} />,
                     onClick: onQuickAssign,
                     className: "text-emerald-700 hover:bg-emerald-50",
@@ -1778,7 +1784,7 @@ function TeamCard({ team, onLocate, onQuickAssign, onViewDetail }: TeamCardProps
             <div className="flex items-center justify-between mb-5 border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  Lịch sử Nhiệm vụ Tác chiến
+                  Lịch sử Nhiệm vụ Hoạt động cứu hộ
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Đội: <b>{profile.unit_name || team.full_name}</b> ({team.phone || "Không SĐT"})

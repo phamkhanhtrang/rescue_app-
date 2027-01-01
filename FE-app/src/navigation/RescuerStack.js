@@ -203,7 +203,7 @@ const RescuerTabNavigator = ({ userId }) => {
       tabBarHideOnKeyboard: true,
     }}
   >
-    {/* ── 1. TÁC CHIẾN ─────────────────────────────────────────────────── */}
+    {/* ── 1. HOẠT ĐỘNG CỨU HỘ ─────────────────────────────────────────────────── */}
     <Tab.Screen
       name="DashboardTab"
       component={DashboardScreen}
@@ -290,7 +290,7 @@ const RescuerStack = () => (
 
     {/* ── Root-level modals (không có tab bar) ──────────────────────────── */}
 
-    {/* Khai báo Nguồn lực — slide từ dưới, có thể swipe down đóng */}
+    {/* Cập nhật khả năng hỗ trợ — slide từ dưới, có thể swipe down đóng */}
     <RootStack.Screen
       name="ResourceDeclareScreen"
       component={ResourceDeclareScreen}

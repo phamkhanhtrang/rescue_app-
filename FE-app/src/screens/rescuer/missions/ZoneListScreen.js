@@ -2,7 +2,7 @@
  * src/screens/rescuer/missions/ZoneListScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
  * Danh sách Vùng Cứu Hộ Hoạt Động (Tab 3: KHU VỰC).
- * Tối ưu hóa tác chiến thực địa:
+ * Tối ưu hóa hoạt động cứu hộ thực địa:
  *  - Bộ lọc thông minh: Tất cả, Nguy cấp, Thiếu quân số, Gần nhất.
  *  - Tính khoảng cách GPS thời gian thực (Haversine) sắp xếp gần -> xa.
  *  - Cảnh báo thiếu hụt nhân lực cứu hộ (Shortage badge).
@@ -86,7 +86,7 @@ const ZoneListScreen = ({ navigation }) => {
       let fetchedZones = zonesRes.results || zonesRes || [];
       const fetchedSos = sosRes.results || sosRes || [];
       const fetchedMissions = missionsRes.results || missionsRes || [];
-      const ACTIVE_MISSION_STATUSES = new Set(['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP']);
+      const ACTIVE_MISSION_STATUSES = new Set(['ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP']);
 
       // Lọc các SOS còn hoạt động
       const activeSos = fetchedSos.filter(s => ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'].includes(s.status));

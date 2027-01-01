@@ -302,7 +302,7 @@ export default function RescueZoneManagementPage() {
           const activeMissions = rawMissions.filter(
             (m: any) =>
               m.zone === z.id &&
-              ["PENDING_ACCEPTANCE", "ACCEPTED", "ACTIVE", "ON_MY_WAY", "NEEDS_HELP"].includes(m.status),
+              ["ACCEPTED", "ACTIVE", "ON_MY_WAY", "NEEDS_HELP"].includes(m.status),
           );
           return {
             ...z,
@@ -1507,7 +1507,7 @@ export default function RescueZoneManagementPage() {
                                       className="w-full px-4 py-2 text-xs font-bold text-[#B7131A] hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
                                     >
                                       <Users className="w-3.5 h-3.5" />
-                                      <span>Phân công đội</span>
+                                      <span>Gửi thông báo hỗ trợ</span>
                                     </button>
                                     <div className="my-1 border-t border-slate-100" />
                                     <button
@@ -2529,7 +2529,7 @@ export default function RescueZoneManagementPage() {
         </div>
       )}
 
-      {/* Modal 6: Điều phối SOS đơn lẻ (Phân công đội) */}
+      {/* Modal 6: Điều phối SOS đơn lẻ (Gửi thông báo hỗ trợ) */}
       {selectedSingleSos && (
         <AssignTeamDialog
           sos={selectedSingleSos}

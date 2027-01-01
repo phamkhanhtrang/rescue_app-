@@ -261,7 +261,7 @@ def run_assignment_recommendation(
     zone_active_missions = {}
     for zone in zone_qs:
         active = Mission.objects.filter(
-            zone=zone, status__in=['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP']
+            zone=zone, status__in=['ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP']
         ).count()
         zone_active_missions[str(zone.id)] = active
         if active < (zone.rescuers_needed or 0):

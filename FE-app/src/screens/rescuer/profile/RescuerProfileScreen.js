@@ -5,7 +5,7 @@
  * Tối ưu hóa:
  *  - Giao diện nền sáng rõ ràng, độ tương phản cao, đọc rõ ngoài trời nắng/mưa.
  *  - Thẻ Hotline khẩn cấp trực ban Ban Chỉ Huy (Gọi 114 / Trực ban khi mất 4G).
- *  - Phím tắt khai báo nguồn lực, chế độ ngoại tuyến, đổi mật khẩu.
+ *  - Phím tắt cập nhật khả năng hỗ trợ, chế độ ngoại tuyến, đổi mật khẩu.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -105,6 +105,17 @@ const RescuerProfileScreen = ({ navigation }) => {
             : prev
         );
       }
+      setModalConfig({
+        visible: true,
+        type: confirmed ? 'success' : 'info',
+        title: confirmed ? 'Đã bật chia sẻ vị trí' : 'Đã hủy chia sẻ trạng thái',
+        message: confirmed
+          ? 'Bạn đã chia sẻ vị trí hiện tại cho admin.'
+          : 'Bạn đã hủy chia sẻ trạng thái.',
+        confirmText: 'Đóng',
+        cancelText: '',
+        onConfirm: () => setModalConfig(prev => ({ ...prev, visible: false })),
+      });
     } catch (error) {
       setIsOnDuty(prevValue);
       setModalConfig({
@@ -186,7 +197,7 @@ const RescuerProfileScreen = ({ navigation }) => {
               </Text>
               <Text style={styles.dutySub}>
                 {isOnDuty
-                  ? 'Đang trực, sẵn sàng nhận điều phối'
+                  ? 'Sẵn sàng hỗ trợ, sẵn sàng nhận điều phối'
                   : 'Đang tạm nghỉ — không nhận điều phối mới'}
               </Text>
             </View>
@@ -249,7 +260,7 @@ const RescuerProfileScreen = ({ navigation }) => {
 
           <MenuButton
             icon="truck-cargo-container"
-            label="Khai báo nguồn lực & phương tiện"
+            label="Cập nhật khả năng hỗ trợ & phương tiện"
             onPress={() => navigation.navigate('ResourceDeclareScreen')}
           />
 

@@ -14,7 +14,7 @@ const FILTERS = [
   { value: "unread", label: "Chưa đọc" },
 ] as const;
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 10;
 const relativeTime = new Intl.RelativeTimeFormat("vi", { numeric: "auto" });
 const dateTime = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 
@@ -42,7 +42,7 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["value"]>("all");
   const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [currentPage, setCurrentPage] = useState(1);
   const [expanded, setExpanded] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const savingRef = useRef(false);
@@ -93,6 +93,9 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
     const matchesFilter = filter === "all" || !row.is_read;
     return matchesFilter && (!search || `${row.title} ${row.message}`.toLocaleLowerCase("vi").includes(search));
   });
+  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginated = visible.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const markRead = async (items: AdminNotification[]) => {
     if (savingRef.current || !items.length) return;
@@ -146,7 +149,7 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
               key={value}
               type="button"
               aria-pressed={filter === value}
-              onClick={() => { setFilter(value); setLimit(PAGE_SIZE); }}
+              onClick={() => { setFilter(value); setCurrentPage(1); }}
               className={`whitespace-nowrap rounded-full border px-2.5 py-1.5 sm:px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 ${filter === value
                 ? "border-slate-950 bg-slate-950 text-white"
                 : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -182,7 +185,7 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
       )}
 
       <ul className="space-y-2">
-        {visible.slice(0, limit).map((item) => {
+        {paginated.map((item) => {
           const isUnread = !item.is_read;
           const isExpanded = expanded === item.id;
           const target = item.mission_id
@@ -245,9 +248,63 @@ export default function NotificationFeed({ compact = false }: { compact?: boolea
         })}
       </ul>
 
-      {visible.length > limit && (
-        <div className="text-center">
-          <button type="button" className="btn-secondary text-xs" onClick={() => setLimit((value) => value + PAGE_SIZE)}>Xem thêm</button>
+      {!loading && visible.length > 0 && (
+        <div className="flex flex-col items-center justify-between gap-3 border-t border-slate-200 pt-3.5 text-xs text-slate-500 sm:flex-row">
+          <span>
+            Hiển thị{" "}
+            <b className="text-slate-800">
+              {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, visible.length)}
+            </b>{" "}
+            / <b className="text-slate-800">{visible.length}</b> thông báo
+          </span>
+
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Trước
+              </button>
+              {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                .filter((page) => page === 1 || page === totalPages || Math.abs(page - safePage) <= 1)
+                .reduce<(number | "...")[]>((acc, page, idx, arr) => {
+                  if (idx > 0 && page - arr[idx - 1] > 1) acc.push("...");
+                  acc.push(page);
+                  return acc;
+                }, [])
+                .map((entry, idx) =>
+                  entry === "..." ? (
+                    <span key={`dots-${idx}`} className="px-1.5 text-slate-400">
+                      ...
+                    </span>
+                  ) : (
+                    <button
+                      key={entry}
+                      type="button"
+                      onClick={() => setCurrentPage(entry)}
+                      className={`h-[30px] min-w-[30px] cursor-pointer rounded-lg px-2 font-semibold transition-colors ${
+                        entry === safePage
+                          ? "bg-slate-900 text-white"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {entry}
+                    </button>
+                  )
+                )}
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Sau
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

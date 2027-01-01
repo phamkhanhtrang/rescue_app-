@@ -69,3 +69,7 @@ backend/media/
 backend/ai/nlp/sos_phobert_model/model.safetensors
 *.safetensors
 *.bin
+
+*.docx
+*.pptx
+~$*

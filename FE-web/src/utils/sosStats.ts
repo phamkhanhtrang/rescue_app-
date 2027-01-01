@@ -10,7 +10,7 @@ export function isCriticalSos(sos: any): boolean {
   );
 }
 
-/** SOS khẩn cấp chưa có đội: chưa giao nhiệm vụ riêng và vùng chứa nó cũng chưa có đội nào. */
+/** SOS khẩn cấp chưa có đội: chưa mời tham gia hỗ trợ riêng và vùng chứa nó cũng chưa có đội nào. */
 export function isCriticalWithoutTeam(sos: any, zoneIdsWithTeam: { has(id: string): boolean }): boolean {
   return (
     isCriticalSos(sos) &&

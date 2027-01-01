@@ -21,7 +21,7 @@ export const RCOLORS = {
   bgDark:        P.slate900,   // Header tối, bản đồ đêm
   bgNavy:        P.slate800,   // Card tối command center
   bgNavyLight:   P.slate700,   // Card navy nhạt hơn
-  bgTeal:        P.green700,   // Hỗ trợ tác chiến
+  bgTeal:        P.green700,   // Hỗ trợ hoạt động cứu hộ
   bgBlue:        P.blue700,   // Blue accent
 
   // ── Văn bản ────────────────────────────────────

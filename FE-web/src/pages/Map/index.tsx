@@ -221,7 +221,6 @@ const LegendDots = ({ items }: { items: { label: string; hex: string }[] }) => (
 );
 
 const ACTIVE_MISSION_STATUSES = new Set([
-  "PENDING_ACCEPTANCE",
   "ACCEPTED",
   "ACTIVE",
   "ON_MY_WAY",
@@ -864,7 +863,7 @@ export default function AdminMapPage() {
             ) : (
               <ChevronLeft className="w-3.5 h-3.5" />
             )}
-            <span>{tacticalOpen ? "Thu gọn bảng" : "Mở bảng tác chiến"}</span>
+            <span>{tacticalOpen ? "Thu gọn bảng" : "Mở bảng hoạt động cứu hộ"}</span>
           </button>
         </div>
       </div>
@@ -1478,7 +1477,7 @@ export default function AdminMapPage() {
                                 : "bg-slate-100 text-slate-500"
                                 }`}
                             >
-                              {isOnDuty ? "Đang trực chiến" : "Nghỉ ca"}
+                              {isOnDuty ? "Sẵn sàng hỗ trợ" : "Tạm ngừng hỗ trợ"}
                             </span>
                             <span className="text-xs text-blue-700 font-bold">
                               {team.rescuer_profile?.specialty || "Cứu hộ"}
@@ -1581,7 +1580,7 @@ export default function AdminMapPage() {
 
             <button
               onClick={() => setTacticalOpen(false)}
-              title="Đóng thanh tác chiến"
+              title="Đóng thanh hoạt động cứu hộ"
               className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition cursor-pointer shrink-0"
             >
               <ChevronRight className="w-4 h-4" />
@@ -1892,7 +1891,7 @@ export default function AdminMapPage() {
                             : "bg-slate-100 text-slate-500"
                             }`}
                         >
-                          {isOnDuty ? "Đang trực chiến" : "Nghỉ ca"}
+                          {isOnDuty ? "Sẵn sàng hỗ trợ" : "Tạm ngừng hỗ trợ"}
                         </span>
 
                         <span className="text-xs font-bold text-blue-700">

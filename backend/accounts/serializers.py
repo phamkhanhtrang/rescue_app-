@@ -57,6 +57,13 @@ class RescuerProfileSerializer(ContactValidation, serializers.ModelSerializer):
                   'status', 'is_on_duty', 'current_lat', 'current_lng', 'full_name', 'phone', 'address']
         read_only_fields = ['status']
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not instance.is_on_duty:
+            data['current_lat'] = None
+            data['current_lng'] = None
+        return data
+
     @transaction.atomic
     def update(self, instance, validated_data):
         instance = RescuerProfile.objects.select_for_update().get(pk=instance.pk)

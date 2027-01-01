@@ -1,7 +1,7 @@
 /**
  * src/screens/rescuer/resources/ResourceDeclareScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
- * Màn hình Khai báo Nguồn lực.
+ * Màn hình Cập nhật khả năng hỗ trợ.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -215,17 +215,17 @@ const ResourceDeclareScreen = ({ navigation }) => {
 
   return (
     <ScreenSafeArea style={styles.safe}>
-      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Khai báo nguồn lực" />
+      <RescuerHeader showBack onBack={() => navigation.goBack()} title="Cập nhật khả năng hỗ trợ" />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.pageDesc}>
-          Chỉ khai báo nguồn lực có thể triển khai ngay. Thông tin sẽ được trung tâm dùng khi điều phối nhiệm vụ.
+          Chỉ cập nhật khả năng hỗ trợ có thể triển khai ngay. Thông tin sẽ được trung tâm dùng khi điều phối nhiệm vụ.
         </Text>
         {resourceState?.reserved && (
           <View style={styles.integrityCard}>
             <Text style={styles.integrityTitle}>Đội đang trong nhiệm vụ</Text>
             <Text style={styles.integrityDesc}>
-              Bạn vẫn có thể cập nhật hàng hóa / vật tư tiếp tế và thêm vật tư khác, nhưng không thể xóa bớt chuyên môn hoặc đổi phương tiện/nhân sự.
+              Bạn vẫn có thể cập nhật hàng hóa / vật tư tiếp tế và thêm vật tư khác, nhưng không thể xóa bớt chuyên môn hoặc đổi phương tiện/thành viên.
             </Text>
           </View>
         )}
@@ -303,7 +303,7 @@ const ResourceDeclareScreen = ({ navigation }) => {
           <View style={styles.staffInfo}>
             <MaterialCommunityIcons name="account-group-outline" size={24} color={P.slate500} />
             <View>
-              <Text style={styles.staffLabel}>Nhân sự đi cùng</Text>
+              <Text style={styles.staffLabel}>Thành viên đi cùng</Text>
               <Text style={styles.staffSubLabel}>Bao gồm cả đội trưởng</Text>
             </View>
           </View>

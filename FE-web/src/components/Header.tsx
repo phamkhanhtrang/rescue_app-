@@ -11,7 +11,7 @@ interface HeaderProps {
 
 const PAGE_TITLES: Record<string, string> = {
   "/dashboard": "Trang chủ",
-  "/map": "Bản đồ tác chiến",
+  "/map": "Bản đồ hoạt động cứu hộ",
   "/sos": "Tất cả SOS",
   "/rescue-zone-management": "Quản lý khu vực",
   "/follow-the-rescue-team": "Đội cứu hộ",

@@ -94,7 +94,7 @@ const TEAM_STATUS_CONFIG = {
     badge: "bg-red-50 text-red-700 border-red-200",
   },
   OFF_DUTY: {
-    label: "Nghỉ ca",
+    label: "Tạm ngừng hỗ trợ",
     dot: "bg-slate-400",
     badge: "bg-slate-50 text-slate-600 border-slate-200",
   },
@@ -147,7 +147,9 @@ export default function AdminDashboard() {
 
     for (const mission of missionsData) {
       if (!activeStatuses.has(mission.status)) continue;
-      if (mission.zone) missionsByZone.set(mission.zone, (missionsByZone.get(mission.zone) || 0) + 1);
+      if (mission.zone && mission.status !== "PENDING_ACCEPTANCE") {
+        missionsByZone.set(mission.zone, (missionsByZone.get(mission.zone) || 0) + 1);
+      }
       if (mission.rescuer && !missionsByRescuer.has(mission.rescuer)) missionsByRescuer.set(mission.rescuer, mission);
     }
 

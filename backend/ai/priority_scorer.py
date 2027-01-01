@@ -55,7 +55,7 @@ SEVERITY_SCORES = {
     'LOW':      0.20,
 }
 
-ACTIVE_MISSION_STATUSES = ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP']
+ACTIVE_MISSION_STATUSES = ['ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP']
 OPEN_SOS_STATUSES = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS']
 
 # ─── Hàm thành phần ──────────────────────────────────────────────────────────

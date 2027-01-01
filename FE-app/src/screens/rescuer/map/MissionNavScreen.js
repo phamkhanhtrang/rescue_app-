@@ -472,7 +472,7 @@ const MissionNavScreen = ({ navigation, route }) => {
           </View>
         </View>
 
-        {/* Hàng nút tác chiến */}
+        {/* Hàng nút hoạt động cứu hộ */}
         <View style={styles.hudActionsRow}>
           <TouchableOpacity
             style={styles.stepsTriggerBtn}

@@ -72,21 +72,18 @@ def check_gps_anomalies(profile, new_lat, new_lng, now=None):
                     },
                 )
 
-    # 2. Wrong-zone check when team is actively operating in a mission
+    # 2. Wrong-zone check when team is actively operating in a mission (even if outside every zone)
     if active_mission and active_mission.status in ['ACTIVE', 'NEEDS_HELP'] and active_mission.zone_id:
-        closest_zone = None
-        min_dist_km = float('inf')
-        for z in Zone.objects.filter(status__in=['ACTIVE', 'STABILIZING']):
-            if z.location_lat is None or z.location_lng is None:
-                continue
-            d = haversine_km(new_lat_f, new_lng_f, float(z.location_lat), float(z.location_lng))
-            if d < min_dist_km:
-                min_dist_km = d
-                closest_zone = z
-
-        if closest_zone and closest_zone.pk != active_mission.zone_id:
-            zone_radius_km = max(3.0, float(closest_zone.radius_meters or 0) / 1000.0)
-            if min_dist_km <= zone_radius_km:
+        assigned_zone = active_mission.zone
+        if assigned_zone and assigned_zone.location_lat is not None and assigned_zone.location_lng is not None:
+            dist_assigned_km = haversine_km(
+                new_lat_f,
+                new_lng_f,
+                float(assigned_zone.location_lat),
+                float(assigned_zone.location_lng),
+            )
+            assigned_radius_km = max(3.0, float(assigned_zone.radius_meters or 0) / 1000.0)
+            if dist_assigned_km > assigned_radius_km:
                 cooldown_cutoff = now - timedelta(minutes=WRONG_ZONE_COOLDOWN_MINUTES)
                 recent_exists = RescuerAnomalyLog.objects.filter(
                     rescuer=profile.user,
@@ -96,33 +93,45 @@ def check_gps_anomalies(profile, new_lat, new_lng, now=None):
                     created_at__gte=cooldown_cutoff,
                 ).exists()
                 if not recent_exists:
-                    assigned_zone = active_mission.zone
-                    dist_assigned_km = (
-                        haversine_km(
-                            new_lat_f,
-                            new_lng_f,
-                            float(assigned_zone.location_lat),
-                            float(assigned_zone.location_lng),
-                        )
-                        if assigned_zone and assigned_zone.location_lat is not None
-                        else None
+                    closest_zone = None
+                    min_dist_km = float('inf')
+                    for z in Zone.objects.filter(status__in=['ACTIVE', 'STABILIZING']):
+                        if z.location_lat is None or z.location_lng is None:
+                            continue
+                        d = haversine_km(new_lat_f, new_lng_f, float(z.location_lat), float(z.location_lng))
+                        if d < min_dist_km:
+                            min_dist_km = d
+                            closest_zone = z
+                    in_other_zone = (
+                        closest_zone is not None
+                        and closest_zone.pk != active_mission.zone_id
+                        and min_dist_km <= max(3.0, float(closest_zone.radius_meters or 0) / 1000.0)
                     )
+                    if in_other_zone:
+                        description = (
+                            f'Đội đang hoạt động cứu hộ tại vùng {closest_zone.name} '
+                            f'nhưng nhiệm vụ được phân công tại {assigned_zone.name} '
+                            f'(cách {dist_assigned_km:.2f} km).'
+                        )
+                    else:
+                        description = (
+                            f'Đội đang ngoài vùng được phân công {assigned_zone.name} '
+                            f'(cách tâm vùng {dist_assigned_km:.2f} km, vượt bán kính {assigned_radius_km:.2f} km).'
+                        )
                     RescuerAnomalyLog.objects.create(
                         rescuer=profile.user,
                         mission=active_mission,
                         anomaly_type='WRONG_ZONE',
                         severity='MEDIUM',
-                        description=(
-                            f'Đội đang tác chiến tại vùng {closest_zone.name} '
-                            f'nhưng nhiệm vụ được phân công tại {assigned_zone.name if assigned_zone else "N/A"}.'
-                        ),
+                        description=description,
                         evidence={
                             'assigned_zone_id': str(active_mission.zone_id),
-                            'assigned_zone_name': assigned_zone.name if assigned_zone else '',
-                            'actual_zone_id': str(closest_zone.pk),
-                            'actual_zone_name': closest_zone.name,
-                            'distance_to_actual_km': round(min_dist_km, 2),
-                            'distance_to_assigned_km': round(dist_assigned_km, 2) if dist_assigned_km is not None else None,
+                            'assigned_zone_name': assigned_zone.name,
+                            'actual_zone_id': str(closest_zone.pk) if in_other_zone else None,
+                            'actual_zone_name': closest_zone.name if in_other_zone else 'Ngoài các vùng sự cố chính',
+                            'distance_to_actual_km': round(min_dist_km, 2) if in_other_zone else None,
+                            'distance_to_assigned_km': round(dist_assigned_km, 2),
+                            'zone_radius_km': round(assigned_radius_km, 2),
                             'lat': new_lat_f,
                             'lng': new_lng_f,
                         },
@@ -157,13 +166,19 @@ def reclaim_timed_out_missions(timeout_seconds=None):
     Auto-reclaim PENDING_ACCEPTANCE missions that exceeded the confirmation timeout,
     release assigned SOS signals for re-dispatch, and flag teams with 3 consecutive timeouts.
     """
+    from communications.models import Notification
     from rescue_operations.flow import OPEN, event
     from .models import Mission, MissionEvent, RescuerAnomalyLog
 
     if timeout_seconds is None:
-        timeout_seconds = getattr(settings, 'MISSION_ACCEPTANCE_TIMEOUT_SECONDS', 300)
+        timeout_seconds = getattr(settings, 'MISSION_ACCEPTANCE_TIMEOUT_SECONDS',7200)
     now = timezone.now()
     cutoff = now - timedelta(seconds=timeout_seconds)
+    timeout_label = (
+        f'{int(timeout_seconds) // 60} phút'
+        if int(timeout_seconds) >= 60 and int(timeout_seconds) % 60 == 0
+        else f'{int(timeout_seconds)} giây'
+    )
 
     if not Mission.objects.filter(status='PENDING_ACCEPTANCE', joined_at__lt=cutoff).exists():
         return 0
@@ -180,22 +195,32 @@ def reclaim_timed_out_missions(timeout_seconds=None):
                 sos.assigned_mission = None
                 sos.status = 'PENDING'
                 sos.save(update_fields=['assigned_mission', 'status'])
-                event(sos, 'HANDOVER', 'Hệ thống tự động thu hồi do đội cứu hộ quá hạn xác nhận.', None)
+                event(sos, 'HANDOVER', f'Hệ thống tự động thu hồi đề nghị do đội cứu hộ quá hạn xác nhận ({timeout_label}).', None)
 
             m.status = 'CANCELLED'
             m.completed_at = now
-            m.outcome_note = f'Tự động thu hồi do quá hạn xác nhận nhiệm vụ ({int(timeout_seconds)}s).'
+            m.outcome_note = f'Tự động thu hồi đề nghị do quá hạn xác nhận ({timeout_label}).'
             m.save(update_fields=['status', 'completed_at', 'outcome_note'])
             MissionEvent.objects.create(
                 mission=m,
-                message='Hệ thống: Tự động thu hồi nhiệm vụ do đội không phản hồi trong thời gian quy định.',
+                message=f'Hệ thống: Tự động thu hồi đề nghị do đội không phản hồi sau {timeout_label}.',
+            )
+            zone_name = m.zone.name if m.zone else 'SOS đơn lẻ'
+            team_name = (m.rescuer.full_name or m.rescuer.username) if m.rescuer else 'Đội cứu hộ'
+            Notification.objects.create(
+                title=f'Đã thu hồi đề nghị hỗ trợ: {zone_name}'[:255],
+                message=(
+                    f'{team_name} quá hạn xác nhận sau {timeout_label} tại {zone_name}. '
+                    f'Hệ thống đã tự động thu hồi đề nghị để điều phối đội khác.'
+                ),
+                zone=m.zone,
+                mission=m,
             )
             reclaimed_count += 1
 
             profile = getattr(m.rescuer, 'rescuer_profile', None) if m.rescuer else None
             if m.rescuer_id and (profile is None or profile.is_on_duty):
                 waited_seconds = int((now - m.joined_at).total_seconds())
-                zone_name = m.zone.name if m.zone else 'SOS đơn lẻ'
                 RescuerAnomalyLog.objects.create(
                     rescuer=m.rescuer,
                     mission=m,

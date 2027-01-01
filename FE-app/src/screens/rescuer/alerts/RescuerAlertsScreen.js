@@ -4,7 +4,7 @@
  * Màn hình Thông báo & Chi viện Đội ngũ (Tab 4: ĐỘI NGŨ).
  * Tối ưu hóa:
  *  - Cảnh báo chi viện đồng đội khẩn cấp (Hero Banner khi có đội cần hỗ trợ).
- *  - Thanh chuyển phân loại tác chiến mượt mà với số lượng đếm thực tế.
+ *  - Thanh chuyển phân loại hoạt động cứu hộ mượt mà với số lượng đếm thực tế.
  *  - Thiết kế thẻ hiện đại, phân định rõ Cảnh báo đỏ, Yêu cầu vật tư, Bản tin chỉ huy.
  *  - Thao tác 1-chạm: Tiếp nhận chi viện và dẫn vào ActiveMission ngay lập tức.
  * ─────────────────────────────────────────────────────────────────────────────
@@ -119,7 +119,7 @@ const RescuerAlertsScreen = ({ navigation, notifications }) => {
     <ScreenSafeArea style={styles.safe}>
       <RescuerHeader />
 
-      {/* ─── 1. THANH CHUYỂN PHÂN LOẠI TÁC CHIẾN ───────────────────────── */}
+      {/* ─── 1. THANH CHUYỂN PHÂN LOẠI HOẠT ĐỘNG CỨU HỘ ───────────────────────── */}
       <View style={styles.tabBarWrapper}>
         <View style={[styles.segmentedContainer, readableContent]}>
           {categories.map(({ id, label, icon, color, background }) => {

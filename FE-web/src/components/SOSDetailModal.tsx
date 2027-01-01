@@ -64,7 +64,7 @@ const EVENT_KIND_META: Record<string, { label: string; cls: string }> = {
   AI_DUPLICATE_LINKED: { label: 'Gộp bài Facebook trùng', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   WORSENED: { label: 'Tình hình xấu đi', cls: 'bg-red-100 text-red-800 border-red-200' },
   CREATED: { label: 'Tiếp nhận SOS', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
-  ASSIGNED: { label: 'Đã phân công đội', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  ASSIGNED: { label: 'Đã gửi thông báo hỗ trợ', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   RESOLVED: { label: 'Đã cứu trợ xong', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   VERIFY: { label: 'Admin xác minh', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   CANCEL: { label: 'Đã hủy SOS', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
@@ -503,7 +503,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
 
                       {canAssign && verification === 'VERIFIED' && (
                         <button type="button" onClick={() => setAssigning(true)} disabled={submitting} className="btn-primary w-full">
-                          Phân công đội
+                          Gửi thông báo hỗ trợ
                         </button>
                       )}
 
@@ -533,7 +533,7 @@ export default function SOSDetailModal({ sosId, isOpen, onClose, onUpdated, onVi
 
                       {canAssign && verification !== 'VERIFIED' && (
                         <button type="button" onClick={() => setAssigning(true)} disabled={submitting} className="btn-secondary w-full">
-                          Phân công đội
+                          Gửi thông báo hỗ trợ
                         </button>
                       )}
 

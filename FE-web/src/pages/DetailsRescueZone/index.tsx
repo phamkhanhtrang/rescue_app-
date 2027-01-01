@@ -51,7 +51,7 @@ function countMatchingTeams(missionsList: any[], team: string): number {
   }).length;
 }
 
-const ASSIGNED_MISSION_STATUSES = ["PENDING_ACCEPTANCE", "ACCEPTED", "ON_MY_WAY", "ACTIVE", "NEEDS_HELP"];
+const ASSIGNED_MISSION_STATUSES = ["ACCEPTED", "ON_MY_WAY", "ACTIVE", "NEEDS_HELP"];
 
 const STATUS: Record<string, string> = {
   ACTIVE: "Đang hoạt động",

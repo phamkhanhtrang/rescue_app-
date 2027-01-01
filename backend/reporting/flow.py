@@ -1,5 +1,7 @@
 """State transitions and ownership checks for rescue teams."""
+import logging
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
@@ -12,8 +14,68 @@ from rescue_operations.flow import OPEN, SUPPLY_SELECTION_TYPES, admin, event, o
 from .models import Mission, Resource, SupportRequest, MissionEvent
 from .serializers import MissionSerializer, ResourceSerializer
 
+logger = logging.getLogger(__name__)
+
 BUSY = ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ON_MY_WAY', 'ACTIVE', 'NEEDS_HELP']
 NEXT = {'PENDING_ACCEPTANCE': 'ACCEPTED', 'ACCEPTED': 'ON_MY_WAY', 'ON_MY_WAY': 'ACTIVE', 'NEEDS_HELP': 'ACTIVE'}
+
+
+def _rescore_zone(zone_id):
+    if not zone_id:
+        return
+    try:
+        from ai.priority_scorer import run_priority_scoring
+        run_priority_scoring(zone_ids=[str(zone_id)])
+    except Exception:
+        logger.exception('Không thể tính lại điểm ưu tiên cho zone %s', zone_id)
+
+
+def _revoke_pending_invites_if_zone_full(zone, actor, exclude_mission_id=None):
+    """Cancel remaining PENDING_ACCEPTANCE invites when a zone already has enough accepted teams."""
+    if not zone or not (zone.rescuers_needed or 0):
+        return 0
+    active_count = Mission.objects.filter(
+        zone=zone,
+        status__in=['ACCEPTED', 'ON_MY_WAY', 'ACTIVE', 'NEEDS_HELP'],
+    ).count()
+    if active_count < zone.rescuers_needed:
+        return 0
+
+    pending_qs = Mission.objects.select_for_update(of=('self',)).select_related('rescuer').filter(
+        zone=zone,
+        status='PENDING_ACCEPTANCE',
+    )
+    if exclude_mission_id:
+        pending_qs = pending_qs.exclude(pk=exclude_mission_id)
+
+    pending_list = list(pending_qs)
+    if not pending_list:
+        return 0
+
+    from communications.notify import notify_user
+    now = timezone.now()
+    for old_m in pending_list:
+        for sos in old_m.assigned_sos.select_for_update().filter(status__in=OPEN):
+            sos.assigned_mission = None
+            sos.status = 'PENDING'
+            sos.save(update_fields=['assigned_mission', 'status', 'updated_at'])
+            event(sos, 'HANDOVER', 'Thu hồi lời mời cũ do khu vực đã có đủ đội hỗ trợ.', actor)
+        old_m.status = 'CANCELLED'
+        old_m.completed_at = now
+        old_m.outcome_note = 'Khu vực đã có đủ đội hỗ trợ.'
+        old_m.save(update_fields=['status', 'completed_at', 'outcome_note'])
+        log(old_m, actor, 'Tự động thu hồi lời mời vì khu vực đã có đủ đội hỗ trợ.')
+        if old_m.rescuer_id:
+            notify_user(
+                old_m.rescuer,
+                f'Đã thu hồi lời mời: {zone.name}',
+                f'Khu vực {zone.name} đã có đủ đội hỗ trợ, bạn không cần phản hồi lời mời này nữa.',
+                category='system',
+                severity='LOW',
+                audience='RESCUER',
+                zone=zone,
+            )
+    return len(pending_list)
 
 
 def team_check(request, mission):
@@ -64,8 +126,11 @@ def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=Non
     
     targets = []
     if sos_ids:
-        qs = SOSSignal.objects.select_for_update().filter(status__in=OPEN,
-            assigned_mission__isnull=True).exclude(verification_status='INCORRECT')
+        qs = SOSSignal.objects.select_for_update().filter(
+            status__in=OPEN,
+        ).filter(
+            Q(assigned_mission__isnull=True) | Q(assigned_mission__status='PENDING_ACCEPTANCE')
+        ).exclude(verification_status='INCORRECT')
         qs = qs.filter(zone=zone) if zone else qs.filter(zone__isnull=True)
         qs = qs.filter(pk__in=sos_ids)
         targets = list(qs)
@@ -81,12 +146,15 @@ def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=Non
     if not supporting and targets:
         from communications.notify import notify_user
         team_name = team.full_name or team.username or 'cứu hộ'
+        displaced_mission_ids = set()
         for sos in targets:
+            if sos.assigned_mission_id and sos.assigned_mission_id != m.pk:
+                displaced_mission_ids.add(sos.assigned_mission_id)
             sos.assigned_mission = m
             if m.status == 'ACCEPTED':
                 sos.status = 'ACKNOWLEDGED'
             sos.save()
-            event(sos, 'ASSIGNED', 'Đã giao cho đội; ' + ('chờ xác nhận nhận việc.' if m.status == 'PENDING_ACCEPTANCE' else 'đội đã nhận.'), request.user)
+            event(sos, 'ASSIGNED', 'Đã gửi thông báo hỗ trợ tới đội; ' + ('chờ xác nhận nhận việc.' if m.status == 'PENDING_ACCEPTANCE' else 'đội đã nhận.'), request.user)
             if sos.citizen_id:
                 if m.status == 'ACCEPTED':
                     notify_user(
@@ -99,22 +167,44 @@ def do_create(request, zone_id, target_id, sos_ids=None, role='', supporting=Non
                 else:
                     notify_user(
                         sos.citizen,
-                        'Đã phân công đội cứu hộ cho SOS',
-                        f'Điều phối viên đã phân công đội {team_name} xử lý yêu cầu SOS của bạn (đang chờ đội xác nhận).',
+                        'Đã gửi thông báo hỗ trợ cho SOS',
+                        f'Điều phối viên đã gửi thông báo hỗ trợ tới đội {team_name} xử lý yêu cầu SOS của bạn (đang chờ đội xác nhận).',
                         category='sos_status',
                         severity='LOW',
+                    )
+        for old_mid in displaced_mission_ids:
+            old_m = Mission.objects.select_for_update(of=('self',)).select_related('rescuer').filter(pk=old_mid, status='PENDING_ACCEPTANCE').first()
+            if old_m and not old_m.zone_id and not old_m.assigned_sos.exists():
+                old_m.status = 'CANCELLED'
+                old_m.completed_at = timezone.now()
+                old_m.outcome_note = 'Đội khác đã tiếp nhận yêu cầu SOS này.'
+                old_m.save(update_fields=['status', 'completed_at', 'outcome_note'])
+                log(old_m, request.user, 'Tự động hủy lời mời vì đội khác đã tiếp nhận yêu cầu SOS.')
+                if old_m.rescuer_id:
+                    notify_user(
+                        old_m.rescuer,
+                        'Đã thu hồi lời mời hỗ trợ SOS',
+                        'Yêu cầu SOS này đã có đội khác tiếp nhận, bạn không cần phản hồi lời mời nữa.',
+                        category='system',
+                        severity='LOW',
+                        audience='RESCUER',
                     )
     if admin(request.user) and not supporting:
         from communications.notify import notify_user
         notify_user(
             team,
-            f'Nhiệm vụ mới: {zone.name}' if zone else 'Bạn được giao nhiệm vụ SOS mới',
-            f'Ban chỉ huy đã phân công đội của bạn phụ trách {zone.name if zone else "yêu cầu SOS đơn lẻ"}. Vui lòng vào mục Nhiệm vụ để xác nhận.',
+            f'Nhiệm vụ mới: {zone.name}' if zone else 'Mời tham gia hỗ trợ SOS mới',
+            f'Ban chỉ huy đã gửi thông báo hỗ trợ tới đội của bạn phụ trách {zone.name if zone else "yêu cầu SOS đơn lẻ"}. Vui lòng vào mục Nhiệm vụ để xác nhận.',
             category='team_assigned',
             severity='HIGH',
             audience='RESCUER',
+            zone=zone,
         )
-    log(m, request.user, 'Đã giao nhiệm vụ.' if admin(request.user) else 'Đội xác nhận nhận nhiệm vụ.')
+    log(m, request.user, 'Đã mời tham gia hỗ trợ.' if admin(request.user) else 'Đội xác nhận nhận nhiệm vụ.')
+    if m.zone_id and m.status == 'ACCEPTED':
+        _revoke_pending_invites_if_zone_full(zone, request.user, exclude_mission_id=m.pk)
+        zone_id = m.zone_id
+        transaction.on_commit(lambda: _rescore_zone(zone_id))
     return m
 
 
@@ -147,8 +237,11 @@ def _detail(request, pk, forced_action=None):
         if action == 'next':
             target = NEXT.get(m.status)
         if action in ['leave', 'decline']:
-            if m.status not in BUSY or not note:
+            is_decline_pending = action == 'decline' and m.status == 'PENDING_ACCEPTANCE'
+            if m.status not in BUSY or (not is_decline_pending and not note):
                 raise ValidationError('Cần nhiệm vụ đang mở và lý do bàn giao/từ chối.')
+            if is_decline_pending and not note:
+                note = 'Đội đã từ chối đề nghị hỗ trợ.'
             previous_status = m.status
             from communications.notify import notify_user
             for sos in m.assigned_sos.select_for_update().filter(status__in=OPEN):
@@ -159,7 +252,7 @@ def _detail(request, pk, forced_action=None):
                 if sos.citizen_id:
                     notify_user(
                         sos.citizen,
-                        'Yêu cầu SOS đang chờ phân công đội mới',
+                        'Yêu cầu SOS đang chờ gửi thông báo hỗ trợ mới',
                         f'Đội cứu hộ trước đó đã bàn giao lại nhiệm vụ ({note}). Hệ thống đang điều phối đội khác hỗ trợ bạn.',
                         category='sos_status',
                         severity='WARNING',
@@ -195,8 +288,12 @@ def _detail(request, pk, forced_action=None):
             target_sos_ids = request.data.get('sos_ids')
             if not target_sos_id and not target_sos_ids:
                 raise ValidationError('Hãy chọn ít nhất một SOS cụ thể cần tiếp cận.')
-            qs = SOSSignal.objects.select_for_update().filter(zone_id=m.zone_id,
-                assigned_mission__isnull=True, status__in=OPEN).exclude(verification_status='INCORRECT')
+            qs = SOSSignal.objects.select_for_update().filter(
+                zone_id=m.zone_id,
+                status__in=OPEN,
+            ).filter(
+                Q(assigned_mission__isnull=True) | Q(assigned_mission__status='PENDING_ACCEPTANCE')
+            ).exclude(verification_status='INCORRECT')
             if target_sos_id:
                 qs = qs.filter(pk=target_sos_id)
             elif target_sos_ids:
@@ -349,11 +446,9 @@ def _detail(request, pk, forced_action=None):
                 raise ValidationError('Đội chưa nhận SOS nào. Hãy chọn SOS cần xử lý hoặc rời vùng có lý do.')
             if m.support_requests.exclude(status='CLOSED').exists():
                 raise ValidationError('Cần đóng các yêu cầu chi viện trước khi hoàn thành.')
-            if not note:
-                raise ValidationError('Cần ghi báo cáo kết quả.')
             m.status = 'COMPLETED'
             m.completed_at = timezone.now()
-            m.outcome_note = note
+            m.outcome_note = note or 'Hoàn thành nhiệm vụ.'
         elif action == 'needs_help' or target == 'NEEDS_HELP':
             if m.status not in ['ON_MY_WAY', 'ACTIVE']:
                 raise ValidationError('Chỉ nhiệm vụ đang di chuyển hoặc ở hiện trường mới có thể xin chi viện.')
@@ -413,6 +508,11 @@ def _detail(request, pk, forced_action=None):
             'resume': 'Đã nhận hỗ trợ, tiếp tục xử lý'}
         key = target if action == 'next' or not action else action
         log(m, request.user, f'{labels.get(key, key)}: {note}'.rstrip(': '))
+        if m.zone_id and key == 'ACCEPTED':
+            _revoke_pending_invites_if_zone_full(m.zone, request.user, exclude_mission_id=m.pk)
+        if m.zone_id and key in ('ACCEPTED', 'leave', 'decline', 'complete', 'COMPLETED', 'resolve_sos', 'release_sos'):
+            zone_id = m.zone_id
+            transaction.on_commit(lambda: _rescore_zone(zone_id))
         return Response(mission_data(m))
 
 
@@ -516,8 +616,8 @@ def support_list(request):
                 zone_label = s.mission.zone.name if s.mission.zone else 'hiện trường'
                 notify_user(
                     m.rescuer,
-                    'Phân công chi viện đồng đội',
-                    f'Ban chỉ huy đã điều động đội bạn chi viện cho {requester_name} tại {zone_label}.',
+                    'Mời chi viện đồng đội',
+                    f'Ban chỉ huy đã gửi thông báo mời đội bạn chi viện cho {requester_name} tại {zone_label}.',
                     category='team_assigned',
                     severity='HIGH',
                     audience='RESCUER',

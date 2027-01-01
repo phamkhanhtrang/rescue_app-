@@ -106,7 +106,7 @@ class RescuerProfile(models.Model):
         null=True,
         verbose_name='Chuyên môn'
     )
-    is_on_duty = models.BooleanField(default=False, verbose_name='Đang trực / Sẵn sàng')
+    is_on_duty = models.BooleanField(default=False, verbose_name='Sẵn sàng hỗ trợ')
     # Vị trí GPS thời gian thực (TODO: nâng cấp PostGIS)
     current_lat = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='Vĩ độ hiện tại')
     current_lng = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='Kinh độ hiện tại')

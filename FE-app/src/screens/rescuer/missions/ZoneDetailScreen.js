@@ -21,6 +21,8 @@ import { useFocusEffect } from '@react-navigation/native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import MapView, { Marker, Circle, PROVIDER_GOOGLE } from '../../../components/common/AppMap';
 import RescuerHeader from '../../../components/rescuer/common/RescuerHeader';
+import CustomModal from '../../../components/common/CustomModal';
+import { useAuth } from '../../../context/AuthContext';
 import { RCOLORS, RFONTS, RSPACING, RRADIUS, RSHADOWS, RLAYOUT } from '../../../constants/rescuer/theme';
 import API from '../../../services/api';
 import {
@@ -73,6 +75,7 @@ const formatDistanceLabel = (km) => {
 
 const ZoneDetailScreen = ({ navigation, route }) => {
   const { zoneId, zoneName: initialZoneName } = route?.params ?? {};
+  const { userInfo } = useAuth();
   const [zone, setZone] = useState(null);
   const [sosSignals, setSosSignals] = useState([]);
   const [missionsCount, setMissionsCount] = useState(0);
@@ -81,7 +84,17 @@ const ZoneDetailScreen = ({ navigation, route }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [showSosList, setShowSosList] = useState(false);
+  const [showDutyModal, setShowDutyModal] = useState(false);
+  const [pendingOtherInvite, setPendingOtherInvite] = useState(null);
+  const [showPendingInviteModal, setShowPendingInviteModal] = useState(false);
+  const [isOnDuty, setIsOnDuty] = useState(
+    Boolean(userInfo?.rescuer_profile?.is_on_duty ?? userInfo?.profile?.is_on_duty)
+  );
   const [userLocation, setUserLocation] = useState(null);
+
+  useEffect(() => {
+    setIsOnDuty(Boolean(userInfo?.rescuer_profile?.is_on_duty ?? userInfo?.profile?.is_on_duty));
+  }, [userInfo?.rescuer_profile?.is_on_duty, userInfo?.profile?.is_on_duty]);
 
   useEffect(() => {
     let active = true;
@@ -108,19 +121,28 @@ const ZoneDetailScreen = ({ navigation, route }) => {
     }
     if (isRefresh) setRefreshing(true);
     try {
-      const [zoneData, sosData, missionData] = await Promise.all([
+      const [zoneData, sosData, missionData, profileData, myMissionsData] = await Promise.all([
         API.zones.getDetails(zoneId),
         API.sos.getAll({ zone: zoneId }),
         API.missions.getAll({ zone_id: zoneId }),
+        userInfo?.id ? API.rescuers.getProfile(userInfo.id).catch(() => null) : Promise.resolve(null),
+        userInfo?.id ? API.missions.getAll({ rescuer_id: userInfo.id }).catch(() => ({ results: [] })) : Promise.resolve({ results: [] }),
       ]);
       setZone(zoneData);
-      setSosSignals(sosData.results || []);
+      setSosSignals((sosData.results || []).filter(s => !['CANCELLED', 'RESOLVED'].includes(s.status)));
       const allMissions = missionData.results || [];
       const activeMissions = allMissions.filter(m =>
-        ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status)
+        ['ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status)
       );
       setMissions(allMissions);
       setMissionsCount(activeMissions.length);
+      if (profileData && typeof profileData.is_on_duty === 'boolean') {
+        setIsOnDuty(profileData.is_on_duty);
+      }
+      const otherInvite = (myMissionsData.results || []).find(
+        m => m.status === 'PENDING_ACCEPTANCE' && String(m.zone) !== String(zoneId)
+      ) || null;
+      setPendingOtherInvite(otherInvite);
     } catch (err) {
       console.error('Fetch detail error:', err);
       setError('Không thể tải thông tin vùng cứu hộ.');
@@ -128,7 +150,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [zoneId]);
+  }, [zoneId, userInfo?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -369,7 +391,7 @@ const ZoneDetailScreen = ({ navigation, route }) => {
                 const r = m.role?.toLowerCase() || '';
                 return (
                   (r.includes(n.label.toLowerCase()) || r.includes(n.roleName.toLowerCase())) &&
-                  ['PENDING_ACCEPTANCE', 'ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status)
+                  ['ACCEPTED', 'ACTIVE', 'ON_MY_WAY', 'NEEDS_HELP'].includes(m.status)
                 );
               }).length;
 
@@ -405,14 +427,22 @@ const ZoneDetailScreen = ({ navigation, route }) => {
 
         <TouchableOpacity
           style={styles.joinButton}
-          onPress={() =>
+          onPress={() => {
+            if (!isOnDuty) {
+              setShowDutyModal(true);
+              return;
+            }
+            if (pendingOtherInvite) {
+              setShowPendingInviteModal(true);
+              return;
+            }
             navigation.navigate('JoinConfirmScreen', {
               zoneId: displayZone.id,
               zoneName: cleanZoneName,
               missionsCount,
               rescuersNeeded: displayZone.rescuers_needed,
-            })
-          }
+            });
+          }}
         >
           <MaterialCommunityIcons name="lightning-bolt" size={20} color={P.amber200} />
           <Text style={styles.joinText}>Tham gia vùng cứu hộ</Text>
@@ -497,6 +527,49 @@ const ZoneDetailScreen = ({ navigation, route }) => {
           </SafeAreaView>
         </View>
       </Modal>
+
+      <CustomModal
+        visible={showDutyModal}
+        type="warning"
+        title="Cần đổi trạng thái đội để tham gia"
+        message="Đội cứu hộ hiện đang tạm ngừng hỗ trợ (OFF). Vui lòng đổi trạng thái đội sang Sẵn sàng hỗ trợ (ON) trong hồ sơ để tham gia vùng cứu hộ."
+        confirmText="Mở hồ sơ"
+        cancelText="Đóng"
+        onConfirm={() => {
+          setShowDutyModal(false);
+          navigation.navigate('RescuerProfileScreen');
+        }}
+        onCancel={() => setShowDutyModal(false)}
+      />
+
+      <CustomModal
+        visible={showPendingInviteModal}
+        type="warning"
+        title="Đang có lời mời tham gia khu vực khác"
+        message={`Bạn đang được gửi lời mời tham gia khu vực khác${pendingOtherInvite?.zone_name ? ` (${pendingOtherInvite.zone_name})` : ''} nên bạn cần hủy lời mời đó thì mới tham gia được zone này.`}
+        confirmText="Xem lời mời"
+        cancelText="Đóng"
+        onConfirm={async () => {
+          const invite = pendingOtherInvite;
+          setShowPendingInviteModal(false);
+          try {
+            const alertsRes = await API.alerts.getAll({ is_active: 'true' });
+            const alerts = alertsRes?.results || [];
+            const matchedAlert = alerts
+              .filter(a => a.category === 'team_assigned')
+              .sort((a, b) => new Date(b.published_at || b.created_at || 0) - new Date(a.published_at || a.created_at || 0))
+              .find(a => !invite?.zone || String(a.zone) === String(invite.zone));
+            if (matchedAlert?.id) {
+              navigation.navigate('AlertDetail', { alertId: matchedAlert.id });
+              return;
+            }
+          } catch {
+            // Fallback below if alerts lookup fails.
+          }
+          navigation.navigate('AlertsTab');
+        }}
+        onCancel={() => setShowPendingInviteModal(false)}
+      />
     </ScreenSafeArea>
   );
 };

@@ -2,8 +2,8 @@
  * src/screens/rescuer/missions/ActiveMissionScreen.js
  * ─────────────────────────────────────────────────────────────────────────────
  * Màn hình Đang thực hiện Nhiệm vụ (Screen 9).
- * Thiết kế Tác chiến Thực địa (Tactical Field Hub):
- *  - Thanh tiến trình 4 giai đoạn rõ ràng: Nhận lệnh -> Di chuyển -> Tác chiến -> Hoàn tất.
+ * Thiết kế Hoạt động cứu hộ Thực địa (Tactical Field Hub):
+ *  - Thanh tiến trình 4 giai đoạn rõ ràng: Nhận nhiệm vụ -> Di chuyển -> Hoạt động cứu hộ -> Hoàn tất.
  *  - Nút hành động chính kích thước lớn (>=48px) dễ bấm khi găng tay ướt/mưa.
  *  - Thẻ từng điểm SOS: Hiển thị số người, nút Gọi điện trực tiếp, Dẫn đường GPS.
  *  - Bộ đếm tiếp tế (Stepper -/+) chống nhầm lẫn, không cần gõ bàn phím số phức tạp.
@@ -45,7 +45,7 @@ const OPEN_SOS_STATUSES = ['PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS'];
 const SOS_PAGE_SIZE = 5;
 
 const MISSION_STEPS = [
-  { key: 'PENDING_ACCEPTANCE', label: 'Nhận lệnh', icon: 'clipboard-check-outline' },
+  { key: 'PENDING_ACCEPTANCE', label: 'Nhận nhiệm vụ', icon: 'clipboard-check-outline' },
   { key: 'ACCEPTED', label: 'Chuẩn bị', icon: 'account-clock-outline' },
   { key: 'ON_MY_WAY', label: 'Di chuyển', icon: 'run-fast' },
   { key: 'ACTIVE', label: 'Cứu hộ', icon: 'shield-alert-outline' },
@@ -53,7 +53,7 @@ const MISSION_STEPS = [
 ];
 
 const STATUS_TEXT = {
-  PENDING_ACCEPTANCE: 'Chờ nhận lệnh',
+  PENDING_ACCEPTANCE: 'Chờ phản hồi',
   ACCEPTED: 'Đã nhận nhiệm vụ',
   ON_MY_WAY: 'Đang di chuyển đến hiện trường',
   ACTIVE: 'Đang cứu hộ tại hiện trường',
@@ -145,6 +145,9 @@ const ActiveMissionScreen = ({ navigation, route }) => {
     type: 'info',
     title: '',
     message: '',
+    confirmText: 'Đồng ý',
+    cancelText: 'Hủy',
+    onConfirm: null,
   });
 
   const rawZoneName = mission?.zone_name || (mission && !mission.zone ? 'Điểm SOS Đơn Lẻ' : route?.params?.zoneName) || 'Khu vực cứu hộ';
@@ -172,7 +175,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
         ]);
         setCurrentZone(zoneData);
         setAvailableSos((zoneSos.results || []).filter(s =>
-          !s.assigned_mission &&
+          (!s.assigned_mission || s.mission_status === 'PENDING_ACCEPTANCE') &&
           !['RESOLVED', 'CANCELLED'].includes(s.status) &&
           s.verification_status !== 'INCORRECT'
         ));
@@ -202,7 +205,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
     fetchData();
   }, [route?.params?.missionId, userInfo?.id]);
 
-  // Polling đồng bộ trạng thái khi đang tác chiến
+  // Polling đồng bộ trạng thái khi đang hoạt động cứu hộ
   useEffect(() => {
     if (!mission || ['COMPLETED', 'CANCELLED'].includes(mission.status)) return;
     const timer = setInterval(() => {
@@ -253,7 +256,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
         if (m.zone) {
           const zoneSos = await API.sos.getAll({ zone: m.zone }).catch(() => ({ results: [] }));
           setAvailableSos((zoneSos.results || []).filter(s =>
-            !s.assigned_mission &&
+            (!s.assigned_mission || s.mission_status === 'PENDING_ACCEPTANCE') &&
             !['RESOLVED', 'CANCELLED'].includes(s.status) &&
             s.verification_status !== 'INCORRECT'
           ));
@@ -353,9 +356,6 @@ const ActiveMissionScreen = ({ navigation, route }) => {
       }
       setShowNoteModal(false);
       await act('leave');
-    } else if (type === 'complete' && note.trim()) {
-      setShowNoteModal(false);
-      await act('complete');
     }
   };
 
@@ -430,7 +430,7 @@ const ActiveMissionScreen = ({ navigation, route }) => {
           <MaterialCommunityIcons name="clipboard-check-outline" size={64} color={RCOLORS.statusGreen} />
           <Text style={styles.noMissionTitle}>Chưa có nhiệm vụ đang mở</Text>
           <Text style={styles.noMissionDesc}>
-            Bạn đang trực. Nhiệm vụ mới được Ban Chỉ Huy phân bổ sẽ hiển thị tại đây.
+            Bạn đang sẵn sàng hỗ trợ. Nhiệm vụ mới được Ban Chỉ Huy phân bổ sẽ hiển thị tại đây.
           </Text>
           <TouchableOpacity
             style={styles.backHubBtn}
@@ -738,7 +738,20 @@ const ActiveMissionScreen = ({ navigation, route }) => {
             <TouchableOpacity
               style={[styles.completeMissionBtn, pendingSosCount > 0 && styles.completeMissionBtnOff]}
               disabled={busy || pendingSosCount > 0}
-              onPress={() => handleOpenNoteModal('complete', null, 'Báo cáo hoàn thành nhiệm vụ')}
+              onPress={() =>
+                setModalConfig({
+                  visible: true,
+                  type: 'confirm',
+                  title: 'Xác nhận hoàn thành nhiệm vụ',
+                  message: 'Bạn xác nhận đã hoàn thành nhiệm vụ cứu hộ tại khu vực này?',
+                  confirmText: 'Đã xong',
+                  cancelText: 'Hủy',
+                  onConfirm: () => {
+                    setModalConfig(prev => ({ ...prev, visible: false, onConfirm: null }));
+                    void act('complete');
+                  },
+                })
+              }
             >
               <MaterialCommunityIcons name="check-all" size={20} color={P.white} />
               <Text style={styles.completeMissionBtnText}>Hoàn thành nhiệm vụ</Text>
@@ -924,8 +937,17 @@ const ActiveMissionScreen = ({ navigation, route }) => {
         type={modalConfig.type}
         title={modalConfig.title}
         message={modalConfig.message}
-        onConfirm={() => setModalConfig(prev => ({ ...prev, visible: false }))}
-        onCancel={() => setModalConfig(prev => ({ ...prev, visible: false }))}
+        confirmText={modalConfig.confirmText}
+        cancelText={modalConfig.cancelText}
+        onConfirm={() => {
+          const handler = modalConfig.onConfirm;
+          if (handler) {
+            handler();
+          } else {
+            setModalConfig(prev => ({ ...prev, visible: false }));
+          }
+        }}
+        onCancel={() => setModalConfig(prev => ({ ...prev, visible: false, onConfirm: null }))}
       />
     </ScreenSafeArea>
   );

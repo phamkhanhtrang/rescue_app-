@@ -36,7 +36,7 @@ const MISSION_STATUS_LABELS: Record<string, string> = {
   PENDING_ACCEPTANCE: "Chờ đội tiếp nhận",
   ACCEPTED: "Đã nhận nhiệm vụ",
   ON_MY_WAY: "Đang di chuyển",
-  ACTIVE: "Đang tác chiến",
+  ACTIVE: "Đang hoạt động cứu hộ",
   NEEDS_HELP: "Cần chi viện",
 };
 
@@ -44,7 +44,7 @@ const SPECIALTY_LABELS: Record<string, string> = {
   SEARCH_RESCUE: "Tìm kiếm & Cứu nạn",
   MEDICAL: "Y tế cấp cứu",
   LOGISTICS: "Hậu cần & Tiếp tế",
-  COMMAND: "Chỉ huy tác chiến",
+  COMMAND: "Chỉ huy hoạt động cứu hộ",
 };
 
 // Hàm tính khoảng cách Haversine giữa 2 tọa độ GPS (trả về km)
@@ -563,7 +563,7 @@ function TeamDetailModalContent({
   const rawLng = Number(computed?.lng ?? profile?.current_lng ?? teamData?.current_lng);
   const hasGps = !isNaN(rawLat) && !isNaN(rawLng) && rawLat !== 0 && rawLng !== 0;
 
-  // Trạng thái tác chiến
+  // Trạng thái hoạt động cứu hộ
   let computedStatus = toSafeString(computed?.status, "");
   if (!computedStatus) {
     if (activeMission) {
@@ -571,7 +571,7 @@ function TeamDetailModalContent({
       else if (activeMission.status === "ACTIVE") computedStatus = "Đang cứu hộ";
       else computedStatus = "Đang di chuyển";
     } else {
-      computedStatus = isOnDuty ? "Sẵn sàng" : "Nghỉ ca";
+      computedStatus = isOnDuty ? "Sẵn sàng" : "Tạm ngừng hỗ trợ";
     }
   }
 
@@ -758,7 +758,7 @@ function TeamDetailModalContent({
                 }`}
             >
               <Shield size={14} />
-              <span>Hồ sơ & Năng lực Tác chiến</span>
+              <span>Hồ sơ & Năng lực Hoạt động cứu hộ</span>
             </button>
             <button
               onClick={() => setActiveTab("history")}
@@ -782,12 +782,12 @@ function TeamDetailModalContent({
             </div>
           ) : activeTab === "profile" ? (
             <>
-              {/* Cảnh báo tác chiến nếu có */}
+              {/* Cảnh báo hoạt động cứu hộ nếu có */}
               {anomalies.length > 0 && (
                 <div className="bg-red-50 border border-red-200 p-4 rounded-2xl animate-in fade-in">
                   <div className="flex items-center gap-2 text-red-800 font-bold text-sm">
                     <AlertTriangle size={18} className="text-red-600 shrink-0" />
-                    <span>Phát hiện bất thường tác chiến</span>
+                    <span>Phát hiện bất thường hoạt động cứu hộ</span>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {anomalies.map((anom: any, i: number) => {
                         const text =
@@ -880,10 +880,10 @@ function TeamDetailModalContent({
                     </div>
 
                     <div className="flex justify-between items-center">
-                      <span className="text-slate-400 font-semibold">Trực ban tác chiến:</span>
+                      <span className="text-slate-400 font-semibold">Trực ban hoạt động cứu hộ:</span>
                       <span className={`font-bold px-2 py-0.5 rounded text-xs ${isOnDuty ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"
                         }`}>
-                        {isOnDuty ? "Đang trong ca trực" : "Nghỉ ca"}
+                        {isOnDuty ? "Sẵn sàng hỗ trợ" : "Tạm ngừng hỗ trợ"}
                       </span>
                     </div>
 
@@ -1070,7 +1070,7 @@ function TeamDetailModalContent({
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100 text-slate-800 font-bold text-xs">
                     <Activity size={16} className="text-amber-500" />
-                    <span>Nhiệm vụ Tác chiến Hiện tại</span>
+                    <span>Nhiệm vụ Hoạt động cứu hộ Hiện tại</span>
                   </div>
 
                   {activeMission ? (
@@ -1125,7 +1125,7 @@ function TeamDetailModalContent({
                       </div>
 
                       <div className="flex justify-between items-center">
-                        <span className="text-slate-400 font-semibold">Thời điểm nhận lệnh:</span>
+                        <span className="text-slate-400 font-semibold">Thời điểm nhận nhiệm vụ:</span>
                         <span className="text-slate-600">
                           {toSafeDateString(activeMission.joined_at || activeMission.created_at, true)}
                         </span>
@@ -1143,9 +1143,9 @@ function TeamDetailModalContent({
                   ) : (
                     <div className="py-6 text-center bg-slate-50 rounded-2xl">
                       <CheckCircle2 size={28} className="text-green-500 mx-auto mb-2" />
-                      <p className="text-sm font-bold text-slate-700">Đang sẵn sàng nhận lệnh mới</p>
+                      <p className="text-sm font-bold text-slate-700">Đang sẵn sàng nhận nhiệm vụ mới</p>
                       <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-                        Đội hiện không phụ trách nhiệm vụ nào và có thể nhận phân công tác chiến ngay lập tức.
+                        Đội hiện không phụ trách nhiệm vụ nào và có thể nhận phân công hoạt động cứu hộ ngay lập tức.
                       </p>
                     </div>
                   )}
@@ -1266,7 +1266,7 @@ function TeamDetailModalContent({
               {historyLoading ? (
                 <div className="py-16 text-center bg-white rounded-2xl border border-slate-200">
                   <RefreshCw size={28} className="animate-spin text-blue-600 mx-auto mb-2" />
-                  <p className="text-xs font-semibold text-slate-500">Đang tải lịch sử nhiệm vụ tác chiến...</p>
+                  <p className="text-xs font-semibold text-slate-500">Đang tải lịch sử nhiệm vụ hoạt động cứu hộ...</p>
                 </div>
               ) : history.length === 0 ? (
                 <div className="py-16 text-center bg-white rounded-2xl border border-slate-200">
@@ -1377,7 +1377,7 @@ function TeamDetailModalContent({
                 className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer"
               >
                 <UserPlus size={14} />
-                <span>Giao việc ngay</span>
+                <span>Mời hỗ trợ ngay</span>
               </button>
             )}
 

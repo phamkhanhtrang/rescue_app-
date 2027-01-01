@@ -12,7 +12,7 @@ interface TeamOption {
   name: string;
   /** Lý do chưa giao được; rỗng nghĩa là đội sẵn sàng. */
   blocked: string;
-  /** Đội đang nghỉ ca: vẫn giao được khi thật cần. */
+  /** Đội đang tạm ngừng hỗ trợ: vẫn giao được khi thật cần. */
   offDuty: boolean;
 }
 
@@ -81,7 +81,7 @@ export default function AssignTeamDialog({ sos, onClose, onAssigned, children }:
         role: sos.zone ? "Cứu hộ theo SOS trong vùng" : "Cứu hộ ca SOS đơn lẻ",
         ...(sos.zone ? { zone: sos.zone } : {}),
       });
-      toast.success("Đã giao đội. Đang chờ đội xác nhận nhận nhiệm vụ.");
+      toast.success("Đã gửi lời mời hỗ trợ. Đang chờ đội xác nhận nhận nhiệm vụ.");
       onAssigned();
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -101,7 +101,7 @@ export default function AssignTeamDialog({ sos, onClose, onAssigned, children }:
         }}
       >
         <div>
-          <h2 id="assign-team-title" className="text-base font-bold">Phân công đội</h2>
+          <h2 id="assign-team-title" className="text-base font-bold">Gửi thông báo hỗ trợ</h2>
           <p className="mt-1 text-sm text-slate-600">
             <BleBadge sos={sos} />{sos.contact_name || sos.citizen_name || "Người dân ẩn danh"} · {sos.people_count || 1} người
             {sos.zone && ` · ${sos.zone_name || "Trong vùng cứu hộ"}`}
@@ -111,7 +111,7 @@ export default function AssignTeamDialog({ sos, onClose, onAssigned, children }:
 
         {sos.verification_status !== "VERIFIED" && (
           <p className="rounded-btn border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            SOS này chưa được xác minh. Vẫn có thể giao đội đi kiểm tra thực địa.
+            SOS này chưa được xác minh. Vẫn có thể gửi thông báo hỗ trợ đi kiểm tra thực địa.
           </p>
         )}
 
@@ -127,7 +127,7 @@ export default function AssignTeamDialog({ sos, onClose, onAssigned, children }:
             <option value="">{teams ? `Chọn đội (${ready} đội sẵn sàng)` : error ? "Chưa có danh sách đội" : "Đang tải danh sách đội…"}</option>
             {teams?.map((team) => (
               <option key={team.id} value={team.id} disabled={Boolean(team.blocked)}>
-                {team.name}{team.blocked ? ` (${team.blocked})` : team.offDuty ? " (nghỉ ca)" : ""}
+                {team.name}{team.blocked ? ` (${team.blocked})` : team.offDuty ? " (tạm ngừng hỗ trợ)" : ""}
               </option>
             ))}
           </select>
@@ -138,7 +138,7 @@ export default function AssignTeamDialog({ sos, onClose, onAssigned, children }:
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Hủy</button>
           <button type="submit" className="btn-primary" disabled={!teamId || submitting}>
-            {submitting ? "Đang giao…" : "Giao đội"}
+            {submitting ? "Đang gửi…" : "Gửi lời mời hỗ trợ"}
           </button>
         </div>
         {children && <div className="border-t border-slate-100 pt-3">{children}</div>}
